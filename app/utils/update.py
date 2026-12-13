@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 from app.utils.logger import logger
 from app.common.config import cfg, Config
 from app.utils.crypto import crypto_manager
+from app.utils.release_notes import ensure_release_note
 from app.utils.network_error_helper import (
     NetworkErrorInfo,
     normalize_download_error,
@@ -799,7 +800,13 @@ class BaseUpdate(QThread):
         if isinstance(cdk_expired_time, int) and cdk_expired_time > 0:
             cfg.set(cfg.cdk_expired_time, cdk_expired_time)
         if data is not None and data.get("version_name") == version:
-            return {"status": "no_need", "msg": self.tr("current version is latest")}
+            # 把 data 一并带出去：检查结果虽然是 no_need，但这份响应里的
+            # release_note 仍是最新版本的正文，本地没有日志时可以直接复用。
+            return {
+                "status": "no_need",
+                "msg": self.tr("current version is latest"),
+                "data": data,
+            }
         return mirror_data
 
     def github_check(self, project_url: str, version: str):
@@ -828,9 +835,13 @@ class BaseUpdate(QThread):
 
             if update_dict.get("tag_name", None) == version:
                 logger.info("当前已是最新版本")
+                # 同一次响应里已经拿到了最新版本的正文，一并带出去给
+                # 「本地没有更新日志」的场景复用，避免再请求一次 API。
                 return {
                     "status": "no_need",
                     "msg": self.tr("current version is latest"),
+                    "tag_name": update_dict.get("tag_name"),
+                    "body": update_dict.get("body", ""),
                 }
 
             return update_dict
@@ -1713,6 +1724,25 @@ class Update(BaseUpdate):
                 except Exception as cleanup_err:
                     logger.debug("[步骤5] 清理资源备份目录失败: %s", cleanup_err)
 
+    def _persist_release_note_if_missing(self, version: str | None = None) -> None:
+        """把本次检查顺带拿到的更新日志正文落盘，本地已有同名日志则跳过。
+
+        全新下载的用户 interface.version 与最新 tag 相同，检查结果是 no_need，
+        这份 body 原本会被直接丢掉，本地 release_notes/ 又是空的，用户打开
+        更新日志只能看到“本地没有日志”。这里复用同一次检查的响应补一份，
+        不额外发起请求；任何异常都只记日志，不影响更新主流程。
+        """
+        content = str(self.release_note or "")
+        target_version = str(
+            version or self.latest_update_version or self.current_version or ""
+        )
+        if not content.strip() or not target_version:
+            return
+
+        saved = ensure_release_note(self.project_name, target_version, content)
+        if saved is not None:
+            logger.debug("  [检查更新] 本地更新日志: %s", saved)
+
     def check_update(self, fetch_download_url: bool = True) -> dict | bool:
         # 防止外部直接调用 check_update 时上下文未初始化
         self._init_run_context()
@@ -1779,6 +1809,8 @@ class Update(BaseUpdate):
                     logger.info("  [检查更新] Mirror: 当前已是最新版本")
                     self.latest_update_version = self.current_version
                     cfg.set(cfg.latest_update_version, self.latest_update_version)
+                    # 本地没有更新日志时，用这次 Mirror 响应里的正文补一份
+                    self._persist_release_note_if_missing()
                     self._mark_check_no_update()
                     return False
             elif mirror_status == "failed_info":
@@ -1891,6 +1923,9 @@ class Update(BaseUpdate):
                 logger.info("  [检查更新] GitHub: 当前已是最新版本")
                 self.latest_update_version = self.current_version
                 cfg.set(cfg.latest_update_version, self.latest_update_version)
+                # no_need 时 github_check 也会把 release 正文带回来，直接复用
+                self.release_note = str(github_result.get("body") or "")
+                self._persist_release_note_if_missing()
                 self._mark_check_no_update()
                 return False
 
