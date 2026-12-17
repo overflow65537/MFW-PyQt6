@@ -2,8 +2,8 @@ numpy
 qasync
 asyncify
 requests
-# 6.0 起 MaaAgent 协议升到 9（第三方 agent 需一起升级），暂不自动跟进
-MaaFw>=5.16.1,<6
+# 6.0 起 MaaAgent 协议升到 9，第三方 agent 需使用匹配的 MaaFw 版本
+MaaFw>=6.0.0,<7
 psutil
 PySide6-Fluent-Widgets
 keyboard
