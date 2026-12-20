@@ -4031,10 +4031,12 @@ class TaskFlowRunner(QObject):
         connect_coro_fn,
         retry_interval: int = 3,
     ) -> bool:
-        """启动程序后按原倒计时规则等待，同时周期性尝试连接，连接成功则提前返回 True。
+        """启动程序后等待初始启动时间，再周期性尝试连接，连接成功则提前返回 True。
+
+        首次尝试在 retry_interval 秒后进行，不会在程序刚启动的瞬间尝试连接。
 
         :param connect_coro_fn: 无参可调用对象，返回 awaitable，结果为 True 表示连接成功
-        :param retry_interval: 每次连接失败后等待的秒数
+        :param retry_interval: 等待启动的初始时长，以及每次连接失败后等待的秒数
         """
         if wait_seconds <= 0:
             return False
@@ -4045,7 +4047,9 @@ class TaskFlowRunner(QObject):
             if wait_seconds >= point:
                 log_points.add(point)
 
-        since_last_try = retry_interval  # 首次立即尝试
+        # 先给刚启动的程序留出初始启动时间，避免启动瞬间立刻尝试连接。
+        # 之后仍在等待窗口期内周期重试，连接成功可提前结束等待。
+        since_last_try = 0
 
         for remaining in range(wait_seconds, 0, -1):
             if remaining in log_points:
@@ -4056,21 +4060,23 @@ class TaskFlowRunner(QObject):
             if self.need_stop:
                 return False
 
-            since_last_try += 1
-            if since_last_try >= retry_interval:
-                since_last_try = 0
-                try:
-                    if await connect_coro_fn():
-                        self.log_output.emit(
-                            "INFO", self.tr("Device connected successfully")
-                        )
-                        return True
-                except Exception:
-                    pass
-
             await asyncio.sleep(1)
+            since_last_try += 1
+            if since_last_try < retry_interval:
+                continue
+            since_last_try = 0
+            try:
+                if await connect_coro_fn():
+                    self.log_output.emit(
+                        "INFO", self.tr("Device connected successfully")
+                    )
+                    return True
+            except Exception:
+                pass
 
-        # 最后再尝试一次
+        # 最后再尝试一次；若最后一秒已经尝试过（失败），无需重复。
+        if since_last_try == 0:
+            return False
         try:
             if await connect_coro_fn():
                 self.log_output.emit(

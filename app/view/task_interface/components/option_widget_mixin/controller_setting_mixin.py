@@ -1717,6 +1717,28 @@ class ControllerSettingWidget(QWidget):
 
     # 填充新的子选项信息
     def _fill_children_option(self, controller_name: str) -> None:
+        """回填控制器子选项，并把补齐的默认值写回配置。
+
+        回填控件会触发 textChanged/currentIndexChanged。这里必须屏蔽这些回调，
+        否则隐藏的其他控制器控件（例如共用 wait_time 的 gamepad_wait_time）
+        会在回填时把当前控制器的 wait_time 覆盖成 0。
+        """
+        previous_syncing = self._syncing
+        self._syncing = True
+        try:
+            self._fill_children_option_impl(controller_name)
+            controller_cfg = self.current_config.get(controller_name)
+            if isinstance(controller_cfg, dict) and controller_cfg:
+                if self.service_coordinator.options.update_controller_options(
+                    {controller_name: controller_cfg}
+                ):
+                    latest = self.service_coordinator.options.get_options()
+                    self.current_config.clear()
+                    self.current_config.update(latest)
+        finally:
+            self._syncing = previous_syncing
+
+    def _fill_children_option_impl(self, controller_name: str) -> None:
         """填充新的子选项信息"""
         controller_type: str | None = None
         self.current_config.setdefault("gpu", -1)
@@ -2398,4 +2420,3 @@ class ControllerSettingWidget(QWidget):
         # 清理字典
         self.resource_setting_widgets.clear()
         self.current_controller_type = None
-
