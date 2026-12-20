@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import cast
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import Qt as QtGui
+from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 from qfluentwidgets import ToolTip, ToolTipFilter, ToolTipPosition
 from qfluentwidgets.common.auto_wrap import TextWrap
@@ -14,18 +16,29 @@ _MAX_TOOLTIP_WIDTH_PX = 300
 _MAX_TOOLTIP_WRAP_CHARS = 32
 
 
+def _to_plain_text(text: str) -> str:
+    """把 interface 描述里的 HTML 转成纯文本，避免按标签字符测量排版。"""
+    if not text or not QtGui.mightBeRichText(text):
+        return text
+    document = QTextDocument()
+    document.setHtml(text)
+    return document.toPlainText()
+
+
 def _prepare_tooltip_text(text: str) -> str:
     """将过长文本拆成多行（含无空格长串）。"""
-    if not text:
+    plain = _to_plain_text(text)
+    if not plain:
         return ""
-    wrapped, _ = TextWrap.wrap(text, _MAX_TOOLTIP_WRAP_CHARS, once=False)
+    wrapped, _ = TextWrap.wrap(plain, _MAX_TOOLTIP_WRAP_CHARS, once=False)
     return wrapped
 
 
 def _fit_tooltip_label(label: QLabel, text: str) -> None:
     """按换行后的内容设置标签尺寸，避免只显示前两行或被横向裁切。"""
     prepared = _prepare_tooltip_text(text)
-    # 换行由 TextWrap 预先插入 \n；QLabel 无 setWordWrapMode，仅用于兜底折行
+    # 纯文本渲染：QLabel 不再把内容当富文本重新排版，字体度量与显示一致
+    label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -36,6 +49,9 @@ def _fit_tooltip_label(label: QLabel, text: str) -> None:
     content_width = max((fm.horizontalAdvance(line) for line in lines), default=0)
     use_width = min(_MAX_TOOLTIP_WIDTH_PX, max(content_width, 1))
 
+    label.setFixedWidth(use_width)
+    # QLabel 进入固定尺寸后 heightForWidth/sizeHint 不会随 setText 失效，
+    # 这里直接按纯文本重新测量，保证文本变短时 tooltip 也能缩回去
     bounds = fm.boundingRect(
         0,
         0,
@@ -44,7 +60,7 @@ def _fit_tooltip_label(label: QLabel, text: str) -> None:
         int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap),
         prepared,
     )
-    label.setFixedSize(use_width, max(bounds.height(), fm.height()))
+    label.setFixedHeight(max(bounds.height(), fm.height()))
 
 
 class _BorderlessToolTip(ToolTip):
@@ -84,15 +100,24 @@ class _BorderlessToolTip(ToolTip):
             """,
         )
         self._relayout_content(text)
+        self._adjust_size()
 
     def setText(self, text: str) -> None:
         self._ToolTip__text = text or ""
         self._relayout_content(self._ToolTip__text)
-        self.container.adjustSize()
-        self.adjustSize()
+        self._adjust_size()
 
     def _relayout_content(self, text: str) -> None:
         _fit_tooltip_label(self.label, text or "")
+
+    def _adjust_size(self) -> None:
+        """标签尺寸变化后刷新布局缓存，否则 tooltip 仍按旧尺寸显示会裁切。"""
+        for layout in (self.container.layout(), self.layout()):
+            if layout is not None:
+                layout.invalidate()
+                layout.activate()
+        self.container.adjustSize()
+        self.adjustSize()
 
 
 class _BorderlessToolTipFilter(ToolTipFilter):
