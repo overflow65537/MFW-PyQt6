@@ -2020,13 +2020,47 @@ class TaskFlowRunner(QObject):
             return ""
         return str(resource_task.task_option.get("resource", "") or "").strip()
 
+    @staticmethod
+    def _get_controller_display_name(controller: Dict[str, Any]) -> str:
+        """返回控制器面向用户的名称：优先 label，label 为空时回退 name。"""
+        label = controller.get("label")
+        if isinstance(label, str) and label.strip():
+            return label.strip()
+        name = controller.get("name")
+        if isinstance(name, str):
+            return name.strip()
+        return ""
+
+    def _get_controller_display_name_by_name(self, controller_name: str) -> str:
+        raw_name = str(controller_name or "").strip()
+        if not raw_name:
+            return ""
+        controller = self._get_interface_controller_entry(raw_name)
+        if not controller:
+            return raw_name
+        return self._get_controller_display_name(controller) or raw_name
+
     def _get_resource_supported_controller_names(self, resource_name: str) -> list[str]:
+        """列出资源支持的控制器，返回优先 label、其次 name 的展示名称。"""
         interface = self._runtime_interface or {}
-        all_controller_names = [
-            str(item.get("name", "") or "").strip()
-            for item in interface.get("controller", [])
-            if isinstance(item, dict) and str(item.get("name", "") or "").strip()
-        ]
+        display_names_by_name: Dict[str, str] = {}
+        all_controller_names: list[str] = []
+        for item in interface.get("controller", []):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "") or "").strip()
+            if not name:
+                continue
+            all_controller_names.append(name)
+            display_names_by_name[name.lower()] = (
+                self._get_controller_display_name(item) or name
+            )
+
+        def to_display_names(names: list[str]) -> list[str]:
+            return [
+                display_names_by_name.get(name.lower(), name)
+                for name in names
+            ]
 
         resource_def = None
         for item in interface.get("resource", []):
@@ -2036,21 +2070,27 @@ class TaskFlowRunner(QObject):
                 resource_def = item
                 break
         if not resource_def:
-            return all_controller_names
+            return to_display_names(all_controller_names)
 
         allowed = resource_def.get("controller")
         if allowed in (None, "", [], {}):
-            return all_controller_names
+            return to_display_names(all_controller_names)
         if isinstance(allowed, str):
-            return [allowed.strip()] if allowed.strip() else all_controller_names
+            if allowed.strip():
+                return to_display_names([allowed.strip()])
+            return to_display_names(all_controller_names)
         if isinstance(allowed, list):
             names = [
                 str(item or "").strip()
                 for item in allowed
                 if str(item or "").strip()
             ]
-            return names or all_controller_names
-        return all_controller_names
+            return (
+                to_display_names(names)
+                if names
+                else to_display_names(all_controller_names)
+            )
+        return to_display_names(all_controller_names)
 
     def _emit_controller_setup_hint(
         self,
@@ -2073,6 +2113,9 @@ class TaskFlowRunner(QObject):
             {
                 "reason": reason,
                 "controller_name": current_controller,
+                "controller_display_name": self._get_controller_display_name_by_name(
+                    current_controller
+                ),
                 "resource_name": current_resource,
                 "supported_controllers": self._get_resource_supported_controller_names(
                     current_resource

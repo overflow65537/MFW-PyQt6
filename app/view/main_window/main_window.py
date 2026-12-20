@@ -1372,7 +1372,11 @@ class MainWindow(MSFluentWindow):
         self._controller_hint_overlay = None
 
     def _controller_setup_hint_message(self, payload: dict) -> str:
-        controller_name = str(payload.get("controller_name", "") or "").strip()
+        controller_name = str(
+            payload.get("controller_display_name")
+            or payload.get("controller_name", "")
+            or ""
+        ).strip()
         if not controller_name:
             controller_name = self.tr("(empty)")
 
