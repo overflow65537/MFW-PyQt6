@@ -114,6 +114,9 @@ class OptionFacade:
     def get_current_speedrun_config(self) -> dict[str, Any]:
         return snapshot(self._service.get_current_speedrun_config())
 
+    def get_current_run_rule_state(self) -> dict[str, Any]:
+        return snapshot(self._service.get_current_run_rule_state())
+
     def update_speedrun_config(self, config: dict[str, Any]) -> bool:
         return self._service.update_speedrun_config(snapshot(config))
 

@@ -20,7 +20,7 @@ Cross-platform GUI built with **[PySide6](https://doc.qt.io/qtforpython-6)** and
 
 - [Overview](#overview)
 - [Highlights](#highlights)
-- [Speedrun Mode](#speedrun-mode)
+- [Run Rules](#run-rules)
 - [Development Guide](#development-guide)
 - [Common CLI Parameters](#common-cli-parameters)
 - [External Notifications](#external-notifications)
@@ -44,14 +44,14 @@ MFW-ChainFlow Assistant provides a ready-to-use visual orchestrator for MaaFrame
 - Built-in scheduler: once / daily / weekly / monthly with queue or force run
 - Dynamic custom actions and recognizers, with Agent support for tailored flows
 - Embedded Agent: enable built-in mode via `CFA_setting.json` to automatically convert to custom loading, using the UI's internal environment for a smaller and lighter footprint
-- Speedrun mode: limit runs per day/week/month with minimal intervals to avoid repeats
+- Run rules: limit successful runs per period, or allow / block runs within a daily, weekly, or monthly time window
 - Hot update: automatically enabled when `update_flag` in `CFA_setting.json` matches between resource repo and local, faster and no restart required
 
-## Speedrun Mode
+## Run Rules
 
-- Add a `speedrun` block under each task in `interface.json`, and set `speedrun.enabled: true` to activate the limits.
-- Supports daily / weekly / monthly cycles with run counts and minimal intervals; will skip when quota is exhausted.
-- Full field reference and examples: `docs/speedrun_mode.md`.
+- Enable the rule in the task's **Run Rules** page, then choose **Period quota** or **Time window**. The page explains the rule and the current decision in plain language.
+- A run rule only decides whether a task is allowed to run when it is triggered. It never starts a task by itself; use the Schedule page for timed launches.
+- `interface.json` tasks still use the `speedrun` block to preset rules (schema v2). Legacy configs migrate automatically. See [docs/run_rules.md](docs/run_rules.md) for fields, examples, and the migration table (Chinese).
 
 ## Development Guide
 

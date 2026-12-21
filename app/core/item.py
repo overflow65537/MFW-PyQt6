@@ -117,10 +117,14 @@ class TaskItem:
         )
         
         if temp_task.is_base_task() and item_id != _PRETASK_:
-            # 基础任务不应该包含 speedrun_config
-            if isinstance(task_option, dict) and "_speedrun_config" in task_option:
+            # 基础任务不应该包含运行规则配置与状态
+            rule_keys = ("_speedrun_config", "_run_rule_state", "_speedrun_state")
+            if isinstance(task_option, dict) and any(
+                key in task_option for key in rule_keys
+            ):
                 task_option = dict(task_option)  # 创建副本避免修改原始数据
-                del task_option["_speedrun_config"]
+                for key in rule_keys:
+                    task_option.pop(key, None)
             
             # Setting 任务不应该包含资源/控制器专用字段
             if item_id == _SETTING_:

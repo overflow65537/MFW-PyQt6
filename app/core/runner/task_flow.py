@@ -54,7 +54,19 @@ from app.core.utils.resource_pipeline_check import (
     format_pipeline_issue,
 )
 from app.core.service.task_service import TaskService
-from app.core.speedrun import evaluate_speedrun, record_speedrun_runtime
+from app.core.run_rule import (
+    CODE_INVALID_RULE,
+    NOTIFY_WHEN_ALLOWED,
+    NOTIFY_WHEN_SKIPPED,
+    default_run_rule_config,
+    evaluate_run_rule,
+    format_decision_zh,
+    get_task_run_rule_state,
+    merge_run_rule_configs,
+    migrate_task_state,
+    normalize_run_rule_config,
+    record_run_rule_success,
+)
 from app.core.runner.embedded_agent_log_bridge import EmbeddedAgentLogBridge
 from app.core.runner.maafw import (
     MaaFW,
@@ -2558,42 +2570,38 @@ class TaskFlowRunner(QObject):
         if task.is_builtin_task():
             return await self._run_builtin_task(task)
         speedrun_cfg = self._resolve_speedrun_config(task)
-        # 仅依据任务自身的速通开关，不再依赖全局 speedrun_mode；单任务执行可跳过校验
+        # 仅依据任务自身的运行规则开关；单任务手动执行绕过判定，且不计入次数（D2）。
         if (not skip_speedrun) and speedrun_cfg and speedrun_cfg.get("enabled"):
-            condition = speedrun_cfg.get("condition", {})
-            condition_type = condition.get("type", "run_count") if isinstance(condition, dict) else "run_count"
-            action = speedrun_cfg.get("action", {})
-            action_type = action.get("type", "normal_run") if isinstance(action, dict) else "normal_run"
+            state = get_task_run_rule_state(task)
+            decision = evaluate_run_rule(speedrun_cfg, state, datetime.now())
             logger.debug(
-                f"任务 '{task.name}' 开始速通条件评估: 条件类型={condition_type}, 执行类型={action_type}"
+                "任务 '%s' 运行规则判定: code=%s allow=%s %s",
+                task.name,
+                decision.code,
+                decision.allow,
+                format_decision_zh(decision),
             )
-            def _update_speedrun_task(t: TaskItem) -> None:
-                self._persist_runtime_task_update(t)
-
-            speedrun_result = evaluate_speedrun(
-                task,
-                speedrun_cfg,
-                _update_speedrun_task,
-                notify_system=lambda message: self.runner_events.focus_notification.emit(
-                    str(message)
-                ),
-                notify_external=lambda title, text: send_all_enabled_channels(
-                    str(title), str(text)
-                ),
-            )
-            if not speedrun_result.should_run:
+            self._notify_run_rule_outcome(task, speedrun_cfg, decision)
+            if decision.code == CODE_INVALID_RULE:
+                self.log_output.emit(
+                    "WARNING",
+                    self.tr(
+                        "Run rule for task '{}' is invalid ({}); running without restriction."
+                    ).format(task.name, decision.error or ""),
+                )
+            if not decision.allow:
                 self.log_output.emit(
                     "INFO",
-                    self.tr("Task ")
-                    + task.name
-                    + self.tr(" follows speedrun limit, skipping this run: ")
-                    + speedrun_result.reason,
+                    self.tr("Run rule skipped task '{}': {}").format(
+                        task.name, format_decision_zh(decision)
+                    ),
                 )
                 return "skipped"
-            else:
-                logger.debug(
-                    f"任务 '{task.name}' 速通条件评估通过, 允许执行: {speedrun_result.reason or '无条件通过'}"
-                )
+            logger.debug(
+                "任务 '%s' 运行规则放行: %s",
+                task.name,
+                format_decision_zh(decision),
+            )
 
         raw_info = self._get_task_execution_info(task_id)
         logger.info(f"任务 '{task.name}' 的执行信息: {raw_info}")
@@ -2654,9 +2662,16 @@ class TaskFlowRunner(QObject):
             return
 
         self._stop_task_timeout()
-        # 仅在任务未被 abort 且正常完成时记录速通耗时
-        if self._current_task_ok and speedrun_cfg and speedrun_cfg.get("enabled"):
-            record_speedrun_runtime(task, speedrun_cfg, self._persist_runtime_task_update)
+        # 仅在任务未被 abort 且正常完成时记录一次成功；手动单任务执行不计数。
+        if (
+            self._current_task_ok
+            and speedrun_cfg
+            and speedrun_cfg.get("enabled")
+            and not skip_speedrun
+        ):
+            record_run_rule_success(
+                task, speedrun_cfg, self._persist_runtime_task_update
+            )
 
     async def _run_builtin_task(self, task: TaskItem):
         """执行 Core 外部模块声明的内置任务。"""
@@ -4750,13 +4765,27 @@ class TaskFlowRunner(QObject):
         except Exception as exc:
             logger.error(f"执行关机命令失败: {exc}")
 
-    def _resolve_speedrun_config(self, task: TaskItem) -> Dict[str, Any] | None:
-        """Merge speedrun settings from the runtime interface and snapshot."""
+    def _notify_run_rule_outcome(self, task: TaskItem, config: dict, decision) -> None:
+        """按实际判定结果（放行 / 跳过）与 notify.when 设置发送通知。"""
+        notify = config.get("notify") if isinstance(config, dict) else None
+        if not isinstance(notify, dict):
+            return
+        when = str(notify.get("when") or NOTIFY_WHEN_SKIPPED)
+        outcome = NOTIFY_WHEN_ALLOWED if decision.allow else NOTIFY_WHEN_SKIPPED
+        if when != outcome:
+            return
+        message = f"任务 {task.name}：{format_decision_zh(decision)}"
         try:
-            from app.core.service.task_service import DEFAULT_SPEEDRUN_CONFIG
-            from app.core.speedrun.config import normalize_speedrun_config
-            from app.core.utils.pipeline_helper import _deep_merge_dict
+            if notify.get("system"):
+                self.runner_events.focus_notification.emit(message)
+            if notify.get("external"):
+                send_all_enabled_channels("任务条件通知", message)
+        except Exception as exc:
+            logger.warning("发送运行规则通知失败: %s", exc)
 
+    def _resolve_speedrun_config(self, task: TaskItem) -> Dict[str, Any] | None:
+        """合并 interface 与运行时快照里的运行规则，并把旧配置/状态迁移到 v2。"""
+        try:
             if not isinstance(task.task_option, dict):
                 task.task_option = {}
             interface_task = self._get_task_by_name(task.name)
@@ -4765,30 +4794,33 @@ class TaskFlowRunner(QObject):
                 if isinstance(interface_task, dict)
                 else {}
             )
-            merged = deepcopy(DEFAULT_SPEEDRUN_CONFIG)
-            legacy_condition = bool(interface_cfg) and not isinstance(
-                interface_cfg.get("condition"), dict
-            )
-            if isinstance(interface_cfg, dict):
-                _deep_merge_dict(merged, deepcopy(interface_cfg))
+            base = default_run_rule_config()
+            if isinstance(interface_cfg, dict) and interface_cfg:
+                base = normalize_run_rule_config(interface_cfg)
             existing = task.task_option.get("_speedrun_config")
-            if isinstance(existing, dict):
-                _deep_merge_dict(merged, deepcopy(existing))
-            normalized = normalize_speedrun_config(
-                merged, force_legacy_condition=legacy_condition
+            normalized = (
+                merge_run_rule_configs(base, normalize_run_rule_config(existing))
+                if isinstance(existing, dict)
+                else base
             )
+            state_changed = migrate_task_state(task.task_option, existing)
             if existing != normalized:
                 task.task_option["_speedrun_config"] = normalized
+            if existing != normalized or state_changed:
                 self._persist_runtime_task_update(task)
             return normalized
         except Exception as exc:
-            logger.warning(f"合成速通配置失败，使用 interface 数据: {exc}")
+            logger.warning("合成运行规则配置失败，使用可迁移的 interface 数据: %s", exc)
             interface_task = self._get_task_by_name(task.name)
-            return (
+            raw = (
                 interface_task.get("speedrun")
                 if interface_task and isinstance(interface_task, dict)
                 else {}
             )
+            try:
+                return normalize_run_rule_config(raw)
+            except Exception:
+                return default_run_rule_config()
 
     def _get_task_by_name(self, name: str) -> Dict[str, Any]:
         interface = self._runtime_interface

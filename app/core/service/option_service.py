@@ -7,6 +7,12 @@ import jsonc
 from app.core.service.task_service import TaskService
 from app.core.item import CoreSignalBus, TaskItem
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
+from app.core.run_rule import (
+    STATE_KEY,
+    default_state,
+    migrate_task_state,
+    normalize_state,
+)
 
 
 _CONTROLLER_BASE_FIELDS = {
@@ -97,8 +103,9 @@ class OptionService:
         # 基础任务不应该包含 speedrun_config
         from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION
 
-        if task.is_base_task() and "_speedrun_config" in task.task_option:
-            del task.task_option["_speedrun_config"]
+        if task.is_base_task():
+            for key in ("_speedrun_config", STATE_KEY, "_speedrun_state"):
+                task.task_option.pop(key, None)
 
         success = self.task_service.update_task(task)
 
@@ -525,6 +532,16 @@ class OptionService:
         )
         return self.task_service.build_speedrun_config(task.name, existing)
 
+    def get_current_run_rule_state(self) -> Dict[str, Any]:
+        """返回当前普通任务的运行规则成功记录（只读）。"""
+        if not self.current_task_id:
+            return default_state()
+        task = self.task_service.get_task(self.current_task_id)
+        if not task or task.is_base_task() or task.is_builtin_task():
+            return default_state()
+        options = task.task_option if isinstance(task.task_option, dict) else {}
+        return normalize_state(options.get(STATE_KEY))
+
     def update_speedrun_config(self, config: Dict[str, Any]) -> bool:
         """标准化并保存当前任务的条件执行配置。"""
         if not self.current_task_id:
@@ -532,7 +549,10 @@ class OptionService:
         task = self.task_service.get_task(self.current_task_id)
         if not task or task.is_base_task() or task.is_builtin_task():
             return False
+        old_raw = task.task_option.get("_speedrun_config")
         normalized = self.task_service.build_speedrun_config(task.name, config)
+        # 旧运行记录先迁移，避免被新配置覆盖后丢失本周期已用次数。
+        migrate_task_state(task.task_option, old_raw)
         return self.update_option("_speedrun_config", normalized)
 
     def update_setting_options(self, options: Dict[str, Any]) -> bool:
@@ -1153,8 +1173,9 @@ class OptionService:
             if re.match(r"^entry_\d+_", key):
                 del task.task_option[key]
 
-        if task.is_base_task() and "_speedrun_config" in task.task_option:
-            del task.task_option["_speedrun_config"]
+        if task.is_base_task():
+            for key in ("_speedrun_config", STATE_KEY, "_speedrun_state"):
+                task.task_option.pop(key, None)
 
         success = self.task_service.update_task(task)
 

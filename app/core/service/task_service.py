@@ -12,28 +12,19 @@ from app.core.builtin_task_loader import (
     BuiltinTaskDefinition,
     BuiltinTaskLoader,
 )
-from app.core.speedrun.config import (
-    DEFAULT_ACTION,
-    DEFAULT_CONDITION,
-    normalize_speedrun_config,
+from app.core.run_rule import (
+    LEGACY_STATE_KEY,
+    STATE_KEY,
+    default_run_rule_config,
+    merge_run_rule_configs,
+    migrate_task_state,
+    normalize_run_rule_config,
 )
 from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, POST_ACTION
 from app.core.utils.option_branches_compat import get_option_branches, set_option_branches
 
-# 速通配置默认值
-DEFAULT_SPEEDRUN_CONFIG: Dict[str, Any] = {
-    "enabled": False,
-    "force": False,
-    "condition": deepcopy(DEFAULT_CONDITION),
-    "action": deepcopy(DEFAULT_ACTION),
-    "mode": "daily",
-    "trigger": {
-        "daily": {"hour_start": 0},
-        "weekly": {"weekday": [1], "hour_start": 0},
-        "monthly": {"day": [1], "hour_start": 0},
-    },
-    "run": {"count": 1, "min_interval_hours": 0},
-}
+# 运行规则默认值（schema v2）。旧名保留为别名，避免外部代码 import 失败。
+DEFAULT_SPEEDRUN_CONFIG: Dict[str, Any] = default_run_rule_config()
 
 
 def _option_value(raw: Any) -> str:
@@ -839,21 +830,16 @@ class TaskService:
     def build_speedrun_config(
         self, task_name: str, existing: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
-        """
-        合成 speedrun 配置：默认值 <- interface 配置 <- 已保存配置
-        """
-        config: Dict[str, Any] = deepcopy(DEFAULT_SPEEDRUN_CONFIG)
+        """合成运行规则：默认值 <- interface 配置 <- 已保存配置（v1 自动迁移）。"""
+        config = default_run_rule_config()
         interface_cfg = self._get_interface_speedrun(task_name)
-        interface_has_legacy_condition = bool(interface_cfg) and not isinstance(
-            interface_cfg.get("condition"), dict
-        )
-        if interface_cfg:
-            self._deep_merge_dict(config, interface_cfg)
+        if isinstance(interface_cfg, dict) and interface_cfg:
+            config = normalize_run_rule_config(interface_cfg)
         if isinstance(existing, dict):
-            self._deep_merge_dict(config, deepcopy(existing))
-        return normalize_speedrun_config(
-            config, force_legacy_condition=interface_has_legacy_condition
-        )
+            config = merge_run_rule_configs(
+                config, normalize_run_rule_config(existing)
+            )
+        return config
 
     def ensure_speedrun_config_for_task(
         self, task: TaskItem, persist: bool = False
@@ -863,24 +849,29 @@ class TaskService:
         
         注意：基础任务（Controller, Resource, Post-Action）不需要 speedrun_config
         """
-        # 基础任务不需要 speedrun_config
+        # 基础任务不需要运行规则配置与状态
         if task.is_base_task() or task.is_builtin_task():
-            # 如果基础任务中有 speedrun_config，删除它
-            if isinstance(task.task_option, dict) and "_speedrun_config" in task.task_option:
-                del task.task_option["_speedrun_config"]
-                if persist:
+            if isinstance(task.task_option, dict):
+                removed = False
+                for key in ("_speedrun_config", STATE_KEY, LEGACY_STATE_KEY):
+                    if key in task.task_option:
+                        del task.task_option[key]
+                        removed = True
+                if removed and persist:
                     self.update_task(task)
             return {}
-        
+
         if not isinstance(task.task_option, dict):
             task.task_option = {}
 
-        existing = task.task_option.get("_speedrun_config")
-        normalized = self.build_speedrun_config(task.name, existing)
-        if existing != normalized:
+        existing_raw = task.task_option.get("_speedrun_config")
+        normalized = self.build_speedrun_config(task.name, existing_raw)
+        changed = existing_raw != normalized
+        if changed:
             task.task_option["_speedrun_config"] = normalized
-            if persist:
-                self.update_task(task)
+        state_changed = migrate_task_state(task.task_option, existing_raw)
+        if (changed or state_changed) and persist:
+            self.update_task(task)
         return normalized
 
     def add_task(self, task_name: str) -> bool:

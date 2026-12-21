@@ -3,7 +3,7 @@
 提供动态生成选项界面的框架
 """
 from .option_form_widget import OptionFormWidget
-from .speedrun_config_widget import SpeedrunConfigWidget
+from .run_rule_config_widget import RunRuleConfigWidget
 from .items import (
     OptionItemBase,
     OptionItemRegistry,
@@ -16,7 +16,7 @@ from .items import (
 
 __all__ = [
     "OptionFormWidget",
-    "SpeedrunConfigWidget",
+    "RunRuleConfigWidget",
     "OptionItemBase",
     "OptionItemRegistry",
     "TooltipComboBox",

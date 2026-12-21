@@ -3221,6 +3221,10 @@ interface.name 欄位可能與 multi_config.json 中的套件金鑰不符。請�
             <source>No</source>
             <translation type="vanished">否</translation>
         </message>
+        <message>
+            <source>Run Rules</source>
+            <translation>運作規則</translation>
+        </message>
     </context>
     <context>
         <name>PathLineEdit</name>
@@ -5058,290 +5062,302 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
     </context>
     <context>
-        <name>SpeedrunConfigWidget</name>
+        <name>RunRuleConfigWidget</name>
         <message>
-            <source>Speedrun Configuration</source>
-            <translation type="vanished">快速執行設定</translation>
+            <source>Run Rule</source>
+            <translation>運行規則</translation>
         </message>
         <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="78" />
-            <source>Daily</source>
-            <translation>每日</translation>
+            <source>The run rule only decides whether a task is allowed to run when it is triggered. It never starts a task by itself. For timed launches, use Schedule.</source>
+            <translation>運作規則只在任務被觸發時決定是否放行，不會定時啟動任務。需要按時間自動啟動請使用「排程」。</translation>
         </message>
         <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="79" />
-            <source>Weekly</source>
-            <translation>每週</translation>
+            <source>Enable run rule</source>
+            <translation>啟用運作規則</translation>
         </message>
         <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="80" />
-            <source>Monthly</source>
-            <translation>每月</translation>
-        </message>
-        <message>
-            <source>Mode</source>
-            <translation type="vanished">模式</translation>
-        </message>
-        <message>
-            <source>Refresh Hour</source>
-            <translation type="vanished">更新時間</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="208" />
-            <source>Monday</source>
-            <translation>星期一</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="209" />
-            <source>Tuesday</source>
-            <translation>星期二</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="210" />
-            <source>Wednesday</source>
-            <translation>星期三</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="211" />
-            <source>Thursday</source>
-            <translation>星期四</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="212" />
-            <source>Friday</source>
-            <translation>星期五</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="213" />
-            <source>Saturday</source>
-            <translation>星期六</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="214" />
-            <source>Sunday</source>
-            <translation>星期日</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="84" />
-            <source>Weekday</source>
-            <translation>工作日</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="39" />
-            <source>Condition Execution</source>
-            <translation>條件執行</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="53" />
-            <source>Condition</source>
-            <translation>條件</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="62" />
-            <source>Always</source>
-            <translation>總是</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="63" />
-            <source>Run Count</source>
-            <translation>執行次數</translation>
-        </message>
-        <message>
-            <source>Month Day</source>
-            <translation type="vanished">月份日期</translation>
-        </message>
-        <message>
-            <source>After Time</source>
-            <translation type="vanished">時間之後</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="64" />
-            <source>Cron</source>
-            <translation>Cron</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="65" />
-            <source>Condition Type</source>
-            <translation>條件類型</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="68" />
-            <source>Condition Configuration</source>
-            <translation>條件配置</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="81" />
-            <source>Period</source>
-            <translation>週期</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="90" />
-            <source>Refresh Timeline</source>
-            <translation>重新整理時間軸</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="87" />
-            <source>Day</source>
-            <translation>日</translation>
-        </message>
-        <message>
-            <source>Hour</source>
-            <translation type="vanished">小時</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="95" />
-            <source>Run Once Per Period</source>
-            <translation>每周期執行一次</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="107" />
-            <source>开启：每周期内仅运行一次（首次确认），后续同周期跳过。
-关闭：切换为条件窗口模式，根据周期和刷新时间线划定 24 小时窗口。
-窗口内条件命中，窗口外条件未命中，具体行为由执行类型决定：
-  执行=运行 → 窗口内运行，窗口外不运行
-  执行=跳过 → 窗口内跳过，窗口外运行</source>
-            <translation>開啟：每週期內僅執行一次（首次確認），後續同週期跳過。
-關閉：切換為條件視窗模式，根據週期和重新整理時間線劃定 24 小時視窗。
-視窗內條件命中，視窗外條件未命中，具體行為由執行型別決定：
-  執行=執行 → 視窗內執行，視窗外不執行
-  執行=跳過 → 視窗內跳過，視窗外執行</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="117" />
-            <source>选择周期类型。
-天：每日刷新，结合刷新时间线判断窗口。
-周：每周在所选星期几刷新，结合刷新时间线判断窗口。
-月：每月在所选日期刷新，结合刷新时间线判断窗口。</source>
-            <translation>選擇週期型別。
-天：每日重新整理，結合重新整理時間線判斷視窗。
-周：每週在所選星期幾重新整理，結合重新整理時間線判斷視窗。
-月：每月在所選日期重新整理，結合重新整理時間線判斷視窗。</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="125" />
-            <source>周模式下，选择每周的哪一天作为周期锚点。</source>
-            <translation>週模式下，選擇每週的哪一天作為週期錨點。</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="129" />
-            <source>月模式下，选择每月的哪一天作为周期锚点。</source>
-            <translation>月模式下，選擇每月的哪一天作為週期錨點。</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="137" />
-            <source>刷新时间线，每日从此时间开始新周期和 24 小时条件窗口。
-仅首次开启：超过此时间线后本周期可运行一次。
-仅首次关闭：此时间线起 24 小时为条件窗口。</source>
-            <translation>重新整理時間線，每日從此時間開始新週期和 24 小時條件視窗。
-僅首次開啟：超過此時間線後本週期可執行一次。
-僅首次關閉：此時間線起 24 小時為條件視窗。</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="142" />
-            <source>刷新时间线，每周在所选星期几的此时间开始新周期和 24 小时条件窗口。
-仅首次开启：本周超过此时间线后可运行一次。
-仅首次关闭：星期几此时间线起 24 小时为条件窗口。
-例：周二 05:00 → 窗口为周二 05:00 至周三 04:59:59</source>
-            <translation>重新整理時間線，每週在所選星期幾的此時間開始新週期和 24 小時條件視窗。
-僅首次開啟：本週超過此時間線後可執行一次。
-僅首次關閉：星期幾此時間線起 24 小時為條件視窗。
-例：週二 05:00 → 視窗為週二 05:00 至週三 04:59:59</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="148" />
-            <source>刷新时间线，每月在所选日期的此时间开始新周期和 24 小时条件窗口。
-仅首次开启：本月超过此时间线后可运行一次。
-仅首次关闭：此日期此时间线起 24 小时为条件窗口。</source>
-            <translation>重新整理時間線，每月在所選日期的此時間開始新週期和 24 小時條件視窗。
-僅首次開啟：本月超過此時間線後可執行一次。
-僅首次關閉：此日期此時間線起 24 小時為條件視窗。</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="161" />
-            <source>minute hour day month weekday, e.g. 0 9 * * *</source>
-            <translation>分鐘 小時 日 月 星期，例如 0 9 * * *</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="164" />
-            <source>Cron Expression</source>
-            <translation>Cron 表達式</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="169" />
-            <source>Execution</source>
-            <translation>執行</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="178" />
-            <source>Run</source>
-            <translation>執行</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="179" />
-            <source>Skip</source>
-            <translation>跳過</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="180" />
-            <source>Execution Type</source>
-            <translation>執行類型</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="183" />
-            <source>Execution Configuration</source>
-            <translation>執行配置</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="191" />
-            <source>Notify</source>
-            <translation>通知</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="196" />
-            <source>External Notify</source>
-            <translation>外部通知</translation>
-        </message>
-        <message>
-            <source>General</source>
-            <translation type="vanished">一般</translation>
-        </message>
-        <message>
-            <source>Refresh Count</source>
-            <translation type="vanished">更新次數</translation>
-        </message>
-        <message>
-            <source>Min Interval (hours)</source>
-            <translation type="vanished">最小間隔（小時）</translation>
-        </message>
-        <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="93" />
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="189" />
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="194" />
             <source>Enabled</source>
             <translation>已啟用</translation>
         </message>
         <message>
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="94" />
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="190" />
-            <location filename="../view/task_interface/components/option_framework/speedrun_config_widget.py" line="195" />
             <source>Disabled</source>
-            <translation>已停用</translation>
+            <translation>未啟用</translation>
         </message>
         <message>
-            <source>Enable Speedrun</source>
-            <translation type="vanished">啟用快速執行</translation>
+            <source>Rule type</source>
+            <translation>規則類型</translation>
         </message>
         <message>
-            <source>N/A</source>
-            <translation type="vanished">N/A</translation>
+            <source>Period quota</source>
+            <translation>週期限次</translation>
         </message>
         <message>
-            <source>Current Count</source>
-            <translation type="vanished">目前計數</translation>
+            <source>Time window</source>
+            <translation>時段限制</translation>
         </message>
         <message>
-            <source>Last Run Time</source>
-            <translation type="vanished">上次執行時間</translation>
+            <source>By period</source>
+            <translation>按週期</translation>
+        </message>
+        <message>
+            <source>Cron expression (advanced)</source>
+            <translation>Cron 表達式（進階）</translation>
+        </message>
+        <message>
+            <source>Daily</source>
+            <translation>每天</translation>
+        </message>
+        <message>
+            <source>Weekly</source>
+            <translation>每週</translation>
+        </message>
+        <message>
+            <source>Monthly</source>
+            <translation>每月</translation>
+        </message>
+        <message>
+            <source>minute hour day month weekday, e.g. 0 9 * * *</source>
+            <translation>分鐘 小時 日 月 星期，例如 0 9 * * *</translation>
+        </message>
+        <message>
+            <source>Allowed to run</source>
+            <translation>允許運行</translation>
+        </message>
+        <message>
+            <source>Blocked from running</source>
+            <translation>禁止運行</translation>
+        </message>
+        <message>
+            <source>Notification</source>
+            <translation>通知</translation>
+        </message>
+        <message>
+            <source>When this run is skipped</source>
+            <translation>本次被跳過時</translation>
+        </message>
+        <message>
+            <source>When this run is allowed</source>
+            <translation>本次被放行時</translation>
+        </message>
+        <message>
+            <source>Current status</source>
+            <translation>目前狀態</translation>
+        </message>
+        <message>
+            <source>none</source>
+            <translation>無</translation>
+        </message>
+        <message>
+            <source>croniter is not installed, so the Cron rule cannot be evaluated; the task will run without restriction.</source>
+            <translation>未安裝 croniter，無法計算 Cron 規則；任務將按不限制放行。</translation>
+        </message>
+        <message>
+            <source>Blocked from running all day; this run will be skipped.</source>
+            <translation>全天禁止運行；本次將被跳過。</translation>
+        </message>
+        <message>
+            <source>Maximum runs per period</source>
+            <translation>每個週期最多運行</translation>
+        </message>
+        <message>
+            <source>Window based on</source>
+            <translation>時段來源</translation>
+        </message>
+        <message>
+            <source>Period</source>
+            <translation>週期</translation>
+        </message>
+        <message>
+            <source>Start time</source>
+            <translation>起算時間</translation>
+        </message>
+        <message>
+            <source>End time</source>
+            <translation>結束時間</translation>
+        </message>
+        <message>
+            <source>Monday</source>
+            <translation>週一</translation>
+        </message>
+        <message>
+            <source>Tuesday</source>
+            <translation>週二</translation>
+        </message>
+        <message>
+            <source>Wednesday</source>
+            <translation>週三</translation>
+        </message>
+        <message>
+            <source>Thursday</source>
+            <translation>週四</translation>
+        </message>
+        <message>
+            <source>Friday</source>
+            <translation>週五</translation>
+        </message>
+        <message>
+            <source>Saturday</source>
+            <translation>週六</translation>
+        </message>
+        <message>
+            <source>Sunday</source>
+            <translation>週日</translation>
+        </message>
+        <message>
+            <source>Weekday</source>
+            <translation>星期幾</translation>
+        </message>
+        <message>
+            <source>Day of month</source>
+            <translation>每月幾號</translation>
+        </message>
+        <message>
+            <source>Cron expression</source>
+            <translation>Cron 表達式</translation>
+        </message>
+        <message>
+            <source>Within the window</source>
+            <translation>在時段內</translation>
+        </message>
+        <message>
+            <source>System notification</source>
+            <translation>系統通知</translation>
+        </message>
+        <message>
+            <source>External notification</source>
+            <translation>外部通知</translation>
+        </message>
+        <message>
+            <source>Notify when</source>
+            <translation>通知時機</translation>
+        </message>
+        <message>
+            <source>Run rule is off: the task runs every time it is triggered.</source>
+            <translation>未啟用運作規則：任務每次被觸發都會運行。</translation>
+        </message>
+        <message>
+            <source>every month on day {} at {}</source>
+            <translation>每月 {} 日 {}</translation>
+        </message>
+        <message>
+            <source>{} to {}</source>
+            <translation>{} 至 {}</translation>
+        </message>
+        <message>
+            <source>Invalid Cron expression. The rule is inactive and the task will run without restriction.</source>
+            <translation>Cron 表達式不合法。規則暫不生效，任務將按不限制放行。</translation>
+        </message>
+        <message>
+            <source>Today's Cron trigger time has arrived; this run will be skipped. Re-evaluated at 00:00.</source>
+            <translation>今天已到達 Cron 觸發時刻；本次將被跳過。次日 00:00 重新判斷。</translation>
+        </message>
+        <message>
+            <source>Allowed to run all day; this run is allowed.</source>
+            <translation>全天允許運行；本次允許運行。</translation>
+        </message>
+        <message>
+            <source>Blocked window: {} – {}. This run will be skipped; allowed again at: {}.</source>
+            <translation>禁止時段：{} 至 {}。本次將被跳過；{} 起恢復允許運行。</translation>
+        </message>
+        <message>
+            <source>A new period starts {}. Maximum runs per period: {}.</source>
+            <translation>{} 開始新週期；每個週期最多運行 {} 次。</translation>
+        </message>
+        <message>
+            <source>From today's Cron trigger time until the end of the day: allowed to run. Re-evaluated at 00:00.</source>
+            <translation>今天到達 Cron 觸發時刻後到當天結束允許運行；次日 00:00 重新判斷。</translation>
+        </message>
+        <message>
+            <source>From today's Cron trigger time until the end of the day: not allowed to run. Re-evaluated at 00:00.</source>
+            <translation>今天到達 Cron 觸發時刻後到當天結束禁止運行；次日 00:00 重新判斷。</translation>
+        </message>
+        <message>
+            <source>every day at {}</source>
+            <translation>每天 {}</translation>
+        </message>
+        <message>
+            <source>every {} at {}</source>
+            <translation>每{} {}</translation>
+        </message>
+        <message>
+            <source>{} for 24 hours</source>
+            <translation>{} 起 24 小時</translation>
+        </message>
+        <message>
+            <source>{} to {} the next day</source>
+            <translation>{} 至次日 {}</translation>
+        </message>
+        <message>
+            <source>Today's trigger: {}. Next trigger: {}.</source>
+            <translation>今日觸發時刻：{}。下次觸發：{}。</translation>
+        </message>
+        <message>
+            <source>Current period: {} – {}. Used {} of {} runs, limit reached; this run will be skipped. Next reset: {}.</source>
+            <translation>目前週期：{} 至 {}。已運行 {} 次，上限 {} 次，已達上限；本次將被跳過。下次重置：{}。</translation>
+        </message>
+        <message>
+            <source>Today's Cron trigger time has arrived; this run is allowed. Re-evaluated at 00:00.</source>
+            <translation>今天已到達 Cron 觸發時刻；本次允許運行。次日 00:00 重新判斷。</translation>
+        </message>
+        <message>
+            <source>Today's Cron trigger time has not arrived; this run will be skipped. Next trigger: {}.</source>
+            <translation>今天尚未到達 Cron 觸發時刻；本次將被跳過。下次觸發：{}。</translation>
+        </message>
+        <message>
+            <source>Allowed window: {} – {}. This run will be skipped; next window starts: {}.</source>
+            <translation>允許時段：{} 至 {}。本次將被跳過；下一個時段開始：{}。</translation>
+        </message>
+        <message>
+            <source>Blocked window: {} – {}. This run is allowed; next blocked window starts: {}.</source>
+            <translation>禁止時段：{} 至 {}。本次允許運行；下一個禁止時段開始：{}。</translation>
+        </message>
+        <message>
+            <source>Allowed to run all day.</source>
+            <translation>全天允許運行。</translation>
+        </message>
+        <message>
+            <source>Blocked from running all day.</source>
+            <translation>全天禁止運行。</translation>
+        </message>
+        <message>
+            <source>If the month has no day {}, the period starts on its last day.</source>
+            <translation>如當月沒有 {} 日，則從當月最後一天起算。</translation>
+        </message>
+        <message>
+            <source>Current period: {} – {}. Used {} of {} runs; this run is allowed. Next reset: {}.</source>
+            <translation>目前週期：{} 至 {}。已運行 {} 次，上限 {} 次；本次允許運行。下次重置：{}。</translation>
+        </message>
+        <message>
+            <source>Today's Cron trigger time has not arrived; this run is allowed. Next trigger: {}.</source>
+            <translation>今天尚未到達 Cron 觸發時刻；本次允許運行。下次觸發：{}。</translation>
+        </message>
+        <message>
+            <source>Allowed window: {} – {}. This run is allowed; window ends: {}.</source>
+            <translation>允許時段：{} 至 {}。本次允許運行；時段結束：{}。</translation>
+        </message>
+        <message>
+            <source>Allowed to run: {}. Skipped at other times.</source>
+            <translation>允許運行的時段：{}；其餘時間跳過。</translation>
+        </message>
+        <message>
+            <source>Blocked from running: {}. Allowed at other times.</source>
+            <translation>禁止運行的時段：{}；其餘時間正常運行。</translation>
+        </message>
+        <message>
+            <source>Run rule for task '{}' is invalid ({}); running without restriction.</source>
+            <translation>任務「{}」的運作規則無效（{}），將按不限制運行。</translation>
+        </message>
+        <message>
+            <source>Run rule skipped task '{}': {}</source>
+            <translation>任務「{}」被運作規則跳過：{}</translation>
+        </message>
+        <message>
+            <source>Run Rules</source>
+            <translation>運作規則</translation>
+        </message>
+        <message>
+            <source>This rule came from an old configuration that could never run. It has been migrated to unrestricted (rule off). Please review and reconfigure it.</source>
+            <translation>這條規則來自舊設定，舊行為是永遠不執行；已遷移為不限制（規則關閉）。請重新檢查並設定。</translation>
         </message>
     </context>
     <context>
@@ -5879,16 +5895,6 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <translation>管線檢查失敗：{}</translation>
         </message>
         <message>
-            <location filename="../core/runner/task_flow.py" line="2369" />
-            <source>Task </source>
-            <translation>任務</translation>
-        </message>
-        <message>
-            <location filename="../core/runner/task_flow.py" line="2371" />
-            <source> follows speedrun limit, skipping this run: </source>
-            <translation>遵循速通限制，跳過此執行：</translation>
-        </message>
-        <message>
             <location filename="../core/runner/task_flow.py" line="2433" />
             <source>Task '{}' execution failed.</source>
             <translation>任務「{}」執行失敗。</translation>
@@ -6145,6 +6151,14 @@ You can copy the detailed stack trace below and report it to the developer.</sou
         <message>
             <source> hours.</source>
             <translation type="vanished"> 小時。</translation>
+        </message>
+        <message>
+            <source>Run rule for task '{}' is invalid ({}); running without restriction.</source>
+            <translation>任務「{}」的運作規則無效（{}），將按不限制運行。</translation>
+        </message>
+        <message>
+            <source>Run rule skipped task '{}': {}</source>
+            <translation>任務「{}」被運作規則跳過：{}</translation>
         </message>
     </context>
     <context>

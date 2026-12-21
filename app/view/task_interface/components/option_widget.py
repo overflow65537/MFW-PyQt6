@@ -28,7 +28,7 @@ from app.view.task_interface.animations.optionwidget import (
 from app.view.task_interface.components.image_preview_dialog import ImagePreviewDialog
 from app.view.task_interface.components.option_framework import (
     OptionFormWidget,
-    SpeedrunConfigWidget,
+    RunRuleConfigWidget,
 )
 from app.view.task_interface.components.option_widget_mixin.post_action_setting_mixin import (
     PostActionSettingMixin,
@@ -141,7 +141,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             "_on_controller_changed_callback",
             on_controller_type_changed,
         )
-        self.speedrun_widget.config_changed.connect(self._on_speedrun_changed)
+        self.run_rule_widget.config_changed.connect(self._on_run_rule_changed)
 
         # 监听由 ServiceCoordinator 转发的域状态事件
         service_coordinator.view_signals.options_loaded.connect(self._on_options_loaded)
@@ -199,7 +199,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self.option_area_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.option_area_layout.setContentsMargins(10, 10, 10, 10)  # 添加内边距
 
-        # 堆叠页面：0 选项；1 条件执行
+        # 堆叠页面：0 选项；1 运行规则
         self.option_stack = QStackedWidget()
         self.option_area_layout.addWidget(self.option_stack)
 
@@ -216,17 +216,17 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self.option_form_widget = OptionFormWidget()
         self.option_page_layout.addWidget(self.option_form_widget)
 
-        # 条件执行配置页
-        self.speedrun_widget = SpeedrunConfigWidget()
-        speedrun_page = QWidget()
-        speedrun_layout = QVBoxLayout(speedrun_page)
-        speedrun_layout.setContentsMargins(0, 0, 0, 0)
-        speedrun_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        speedrun_layout.addWidget(self.speedrun_widget)
-        speedrun_layout.addStretch()
+        # 运行规则配置页
+        self.run_rule_widget = RunRuleConfigWidget()
+        run_rule_page = QWidget()
+        run_rule_layout = QVBoxLayout(run_rule_page)
+        run_rule_layout.setContentsMargins(0, 0, 0, 0)
+        run_rule_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        run_rule_layout.addWidget(self.run_rule_widget)
+        run_rule_layout.addStretch()
 
         self.option_stack.addWidget(self.option_page)
-        self.option_stack.addWidget(speedrun_page)
+        self.option_stack.addWidget(run_rule_page)
         self.option_stack.setCurrentIndex(0)
 
         # 将容器widget设置到滚动区域
@@ -237,7 +237,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         # 底部分段切换（固定在卡片底部，不随滚动）
         self.segmented_switcher = SegmentedWidget(self)
         self.segmented_switcher.addItem(routeKey="options", text=self.tr("Options"))
-        self.segmented_switcher.addItem(routeKey="speedrun", text=self.tr("Conditions"))
+        self.segmented_switcher.addItem(routeKey="run_rule", text=self.tr("Run Rules"))
         self.segmented_switcher.currentItemChanged.connect(self._on_segmented_changed)
         self.segmented_switcher.setCurrentItem("options")
         # 初始化时隐藏，待任务加载后按需显示
@@ -356,43 +356,43 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         )
 
     def _on_segmented_changed(self, key: str) -> None:
-        """通过分段控件切换主选项/条件执行页"""
-        if key == "speedrun":
+        """通过分段控件切换主选项/运行规则页"""
+        if key == "run_rule":
             self.option_stack.setCurrentIndex(1)
         else:
             self.option_stack.setCurrentIndex(0)
 
-    def _set_speedrun_visible(self, visible: bool) -> None:
-        """控制条件执行页显隐（资源/完成后任务隐藏）"""
+    def _set_run_rule_visible(self, visible: bool) -> None:
+        """控制运行规则页显隐（资源/完成后任务隐藏）"""
         self.segmented_switcher.setVisible(visible)
         if not visible:
             # 只显示常规选项页
             self.option_stack.setCurrentIndex(0)
             self.segmented_switcher.setCurrentItem("options")
-            self.speedrun_widget.set_config(None, emit=False)
+            self.run_rule_widget.set_config(None, emit=False)
 
-    def _apply_speedrun_config(self) -> None:
-        """加载当前任务的条件执行配置到 UI"""
+    def _apply_run_rule_config(self) -> None:
+        """加载当前任务的运行规则配置与成功记录到 UI"""
         option_service = self.service_coordinator.options
         merged_cfg = option_service.get_current_speedrun_config()
         if not merged_cfg:
-            self.speedrun_widget.set_config(None, emit=False)
+            self.run_rule_widget.set_config(None, emit=False)
             return
 
-        state = option_service.get_option("_speedrun_state") or {}
+        state = option_service.get_current_run_rule_state() or {}
 
-        self.speedrun_widget.set_config(merged_cfg, emit=False)
+        self.run_rule_widget.set_config(merged_cfg, emit=False)
         try:
-            self.speedrun_widget.set_runtime_state(state, merged_cfg)
+            self.run_rule_widget.set_runtime_state(state, merged_cfg)
         except Exception as exc:
-            logger.warning(f"设置速通运行时信息失败: {exc}")
+            logger.warning(f"设置运行规则运行时信息失败: {exc}")
 
-    def _on_speedrun_changed(self, config: Dict[str, Any]) -> None:
-        """条件执行配置修改后立即保存到当前任务"""
+    def _on_run_rule_changed(self, config: Dict[str, Any]) -> None:
+        """运行规则配置修改后立即保存到当前任务"""
         try:
             self.service_coordinator.options.update_speedrun_config(config)
         except Exception as exc:
-            logger.error(f"保存条件执行配置失败: {exc}")
+            logger.error(f"保存运行规则配置失败: {exc}")
 
     def set_description(self, description: str, has_options: bool = True):
         """设置描述内容
@@ -562,7 +562,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self.segmented_switcher.setCurrentItem("options")
         self.segmented_switcher.setVisible(False)
         self.option_stack.setCurrentIndex(0)
-        self.speedrun_widget.set_config(None, emit=False)
+        self.run_rule_widget.set_config(None, emit=False)
         # 显示选项区域，因为已经专门的方法清除选项
         self.option_splitter_widget.show()
 
@@ -864,16 +864,16 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             self.reset()
             logger.info("没有提供form_structure，已清除界面")
 
-        # 同步条件执行配置到堆叠页（资源/完成后隐藏条件执行页）
-        speedrun_visible = not (
+        # 同步运行规则配置到堆叠页（资源/完成后隐藏运行规则页）
+        run_rule_visible = not (
             form_structure
             and form_structure.get("type")
             in ["resource", "setting", "controller", "post_action", "pretask"]
         )
 
-        if not speedrun_visible:
-            # 资源/完成后：隐藏分段与条件执行页
-            self._set_speedrun_visible(False)
+        if not run_rule_visible:
+            # 资源/完成后：隐藏分段与运行规则页
+            self._set_run_rule_visible(False)
             self.segmented_switcher.setVisible(False)
             self.option_stack.setCurrentIndex(0)
             self.segmented_switcher.setCurrentItem("options")
@@ -892,16 +892,16 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         if has_valid_options:
             # 有选项：显示分段，默认落在选项页
             self.segmented_switcher.setVisible(True)
-            self._set_speedrun_visible(True)
-            self._apply_speedrun_config()
+            self._set_run_rule_visible(True)
+            self._apply_run_rule_config()
             self.option_stack.setCurrentIndex(0)
             self.segmented_switcher.setCurrentItem("options")
         else:
-            # 无选项：隐藏分段，直接展示条件执行配置
+            # 无选项：隐藏分段，直接展示运行规则配置
             self.segmented_switcher.setVisible(False)
             self.option_stack.setCurrentIndex(1)
-            self._apply_speedrun_config()
-            self.segmented_switcher.setCurrentItem("speedrun")
+            self._apply_run_rule_config()
+            self.segmented_switcher.setCurrentItem("run_rule")
         
         # 更新选项的启用/禁用状态（在所有选项加载完成后）
         self._update_options_enabled()
@@ -1094,9 +1094,9 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         for form_widget in getattr(self, "global_option_form_widgets", []):
             self._set_widget_enabled(form_widget, enabled)
         
-        # 禁用/启用条件执行配置控件
-        if hasattr(self, 'speedrun_widget'):
-            self._set_widget_enabled(self.speedrun_widget, enabled)
+        # 禁用/启用运行规则配置控件
+        if hasattr(self, 'run_rule_widget'):
+            self._set_widget_enabled(self.run_rule_widget, enabled)
 
     def _set_widget_enabled(self, widget, enabled: bool):
         """递归设置控件及其子控件的启用/禁用状态
@@ -1142,4 +1142,3 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             elif item.layout():
                 # 递归处理子布局
                 self._set_layout_enabled(item.layout(), enabled)
-
