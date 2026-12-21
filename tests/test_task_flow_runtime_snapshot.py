@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
-from app.common.constants import _CONTROLLER_, _RESOURCE_
+from app.common.constants import _CONTROLLER_, _RESOURCE_, POST_ACTION
 from app.core.item import ConfigItem, RunnerEvents, TaskItem
 from app.core.runner.task_flow import TaskFlowExecutionError, TaskFlowRunner
 from app.core.service.i18n_service import I18nService
@@ -328,6 +328,146 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.runner._is_running)
         self.assertEqual("run_cancelled", telemetry[-1]["event"])
         send_notice_mock.assert_not_called()
+
+    def _post_action_state(self, **overrides) -> dict:
+        state = {
+            "none": False,
+            "shutdown": False,
+            "close_controller": False,
+            "close_software": False,
+            "run_other": False,
+            "run_program": False,
+            "always_run": False,
+            "target_config": "",
+            "program_path": "",
+            "program_args": "",
+        }
+        state.update(overrides)
+        return state
+
+    async def _run_flow_for_post_action(
+        self,
+        post_action: dict,
+        *,
+        task_elapsed: float,
+        setup_elapsed: float = 0.0,
+    ) -> list[tuple[str, str]]:
+        self.config_a.tasks.append(
+            TaskItem(
+                name="Post-Action",
+                item_id=POST_ACTION,
+                is_checked=True,
+                task_option={"post_action": post_action},
+            )
+        )
+        clock = {"now": 1_000.0}
+
+        async def fake_run_task(*_args, **_kwargs):
+            clock["now"] += task_elapsed
+            return True
+
+        async def fake_load_resources(*_args, **_kwargs):
+            clock["now"] += setup_elapsed
+            return True
+
+        self.task_service.refresh_hidden_flags = Mock()
+        self.runner.load_resources = AsyncMock(side_effect=fake_load_resources)
+        self.runner.connect_device = AsyncMock(return_value=True)
+        self.runner.run_task = AsyncMock(side_effect=fake_run_task)
+        self.runner.stop_task = AsyncMock()
+        self.runner._get_notice_screenshot_bytes = AsyncMock(return_value=None)
+        self.runner._get_telemetry_screenshot_bytes = AsyncMock(return_value=None)
+        self.runner._validate_base_controller_and_resource = Mock(return_value=None)
+        self.runner._handle_post_action = AsyncMock(return_value=None)
+        # 兜底：任何测试都绝不能在本机真的执行关机或退出软件。
+        self.runner._shutdown_system = Mock()
+        self.runner._shutdown_system_after_notice = AsyncMock()
+        self.runner._close_software = AsyncMock()
+        self.runner.maafw.screencap_test = AsyncMock()
+
+        user_logs: list[tuple[str, str]] = []
+        self.runner.runner_events.log_output.connect(
+            lambda level, text: user_logs.append((level, text))
+        )
+
+        with (
+            patch("app.core.runner.task_flow.send_notice"),
+            patch(
+                "app.core.runner.task_flow.emit_holiday_startup_logs",
+                new=AsyncMock(),
+            ),
+            patch(
+                "app.core.runner.task_flow.is_resource_run_acknowledged",
+                return_value=True,
+            ),
+            patch(
+                "app.core.runner.task_flow._time.monotonic",
+                side_effect=lambda: clock["now"],
+            ),
+        ):
+            await self.runner.run_tasks_flow()
+        return user_logs
+
+    @staticmethod
+    def _post_action_skip_warnings(
+        user_logs: list[tuple[str, str]],
+    ) -> list[str]:
+        return [
+            text
+            for level, text in user_logs
+            if level == "WARNING"
+            and ("Post-actions were skipped." in text or "跳过完成后操作" in text)
+        ]
+
+    async def test_short_runtime_skips_post_action_and_warns_user_log(self):
+        user_logs = await self._run_flow_for_post_action(
+            self._post_action_state(shutdown=True),
+            task_elapsed=0.4,
+        )
+
+        self.runner._handle_post_action.assert_not_awaited()
+        self.runner._shutdown_system.assert_not_called()
+        self.runner._shutdown_system_after_notice.assert_not_awaited()
+        self.assertEqual(len(self._post_action_skip_warnings(user_logs)), 1)
+        self.assertFalse(self.runner._is_running)
+        self.assertIsNone(self.runner._task_flow_started_at)
+
+    async def test_runtime_at_least_three_seconds_runs_post_action(self):
+        user_logs = await self._run_flow_for_post_action(
+            self._post_action_state(shutdown=True),
+            task_elapsed=3.0,
+        )
+
+        self.runner._handle_post_action.assert_awaited_once()
+        self.assertEqual(self._post_action_skip_warnings(user_logs), [])
+
+    async def test_flow_setup_time_counts_toward_runtime(self):
+        user_logs = await self._run_flow_for_post_action(
+            self._post_action_state(shutdown=True),
+            setup_elapsed=2.6,
+            task_elapsed=0.5,
+        )
+
+        self.runner._handle_post_action.assert_awaited_once()
+        self.assertEqual(self._post_action_skip_warnings(user_logs), [])
+
+    async def test_short_runtime_skips_post_action_even_when_always_run_enabled(self):
+        user_logs = await self._run_flow_for_post_action(
+            self._post_action_state(shutdown=True, always_run=True),
+            task_elapsed=0.5,
+        )
+
+        self.runner._handle_post_action.assert_not_awaited()
+        self.assertEqual(len(self._post_action_skip_warnings(user_logs)), 1)
+
+    async def test_short_runtime_without_configured_action_does_not_warn(self):
+        user_logs = await self._run_flow_for_post_action(
+            self._post_action_state(none=True),
+            task_elapsed=0.2,
+        )
+
+        self.runner._handle_post_action.assert_awaited_once()
+        self.assertEqual(self._post_action_skip_warnings(user_logs), [])
 
     def test_builtin_loader_translation_is_frozen_per_runner(self):
         source_i18n = self.task_service.builtin_task_loader.i18n_service

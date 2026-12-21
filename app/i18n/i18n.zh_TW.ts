@@ -5719,6 +5719,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <translation>所有任務已完成</translation>
         </message>
         <message>
+            <location filename="../core/runner/task_flow.py" line="4438" />
+            <source>Task flow ran for {elapsed:.1f} seconds, which is less than {minimum:.0f} seconds. Post-actions were skipped.</source>
+            <translation>任務流執行了 {elapsed:.1f} 秒，不足 {minimum:.0f} 秒，已跳過完成後操作。</translation>
+        </message>
+        <message>
             <location filename="../core/runner/task_flow.py" line="1309" />
             <source>Task flow error: </source>
             <translation>任務流程錯誤：</translation>

@@ -88,6 +88,16 @@ _sleep_lock = _threading.Lock()
 
 CACHED_IMAGE_ERROR = "Failed to get cached image."
 
+# 任务流运行不足该时长时，跳过完成后动作，避免刚启动就触发关机、退出软件等操作。
+_MIN_POST_ACTION_RUNTIME_SECONDS = 3.0
+_RUNNABLE_POST_ACTION_KEYS = (
+    "close_controller",
+    "run_program",
+    "run_other",
+    "close_software",
+    "shutdown",
+)
+
 
 class TaskFlowExecutionError(RuntimeError):
     """任务流失败。user_notified 为真表示用户日志里已经有这条原因。"""
@@ -200,6 +210,8 @@ class TaskFlowRunner(QObject):
         self._current_running_task_id: str | None = None
         # 任务开始时间：task_id -> 开始时间戳
         self._task_start_times: dict[str, float] = {}
+        # 本次任务流开始执行的单调时钟，用于完成后动作的最短运行时间判断
+        self._task_flow_started_at: float | None = None
         # 是否处于单任务模式（单任务模式下不进行长期任务检查）
         self._is_single_task_mode: bool = False
         # 标记是否为"手动停止"，用于控制是否发送完成通知
@@ -885,6 +897,7 @@ class TaskFlowRunner(QObject):
         self._task_start_times.clear()
         # 跟踪任务流是否成功启动并执行了任务
         self._tasks_started = False
+        self._task_flow_started_at = None
         # 重置本次任务流的结果摘要
         self._task_results.clear()
         # 重置超时状态
@@ -979,6 +992,7 @@ class TaskFlowRunner(QObject):
                 logger.info("用户取消首次资源运行确认，已停止任务流")
                 self.log_output.emit("INFO", self.tr("Resource run cancelled"))
                 return
+            self._task_flow_started_at = _time.monotonic()
             logger.info("[RUN_RECORD] TASK_FLOW_START")
             send_notice(
                 NoticeTiming.WHEN_FLOW_STARTED,
@@ -1406,6 +1420,7 @@ class TaskFlowRunner(QObject):
                 )
             mark_user_facing_error(exc)
         finally:
+            flow_runtime_seconds = self._consume_task_flow_runtime()
             # 任务流退出信号优先发出，让监控和按钮立即结束运行态展示。
             if not self._task_flow_finished_emitted:
                 self._task_flow_finished_emitted = True
@@ -1470,7 +1485,14 @@ class TaskFlowRunner(QObject):
                     )
                 )
                 if should_run_post_action:
-                    terminal_post_action = await self._handle_post_action()
+                    if (
+                        flow_runtime_seconds is not None
+                        and flow_runtime_seconds < _MIN_POST_ACTION_RUNTIME_SECONDS
+                        and self._has_runnable_post_action(post_cfg)
+                    ):
+                        self._warn_post_action_skipped(flow_runtime_seconds)
+                    else:
+                        terminal_post_action = await self._handle_post_action()
             except Exception as post_action_error:
                 logger.exception("完成后操作执行失败")
                 if flow_error is None:
@@ -4395,6 +4417,37 @@ class TaskFlowRunner(QObject):
 
         except Exception as e:
             logger.error(f"保存设备配置时出错: {e}")
+
+    def _consume_task_flow_runtime(self) -> float | None:
+        """结束本次任务流计时并返回运行秒数。"""
+        started_at = self._task_flow_started_at
+        self._task_flow_started_at = None
+        if started_at is None:
+            return None
+        return max(0.0, _time.monotonic() - started_at)
+
+    @staticmethod
+    def _has_runnable_post_action(post_cfg: Any) -> bool:
+        """完成后配置里是否存在会实际执行的动作。"""
+        if not isinstance(post_cfg, dict) or post_cfg.get("none"):
+            return False
+        return any(bool(post_cfg.get(key)) for key in _RUNNABLE_POST_ACTION_KEYS)
+
+    def _warn_post_action_skipped(self, elapsed_seconds: float) -> None:
+        """提示用户因任务流运行过短而跳过完成后动作。"""
+        message = self.tr(
+            "Task flow ran for {elapsed:.1f} seconds, which is less than "
+            "{minimum:.0f} seconds. Post-actions were skipped."
+        ).format(
+            elapsed=elapsed_seconds,
+            minimum=_MIN_POST_ACTION_RUNTIME_SECONDS,
+        )
+        self.log_output.emit("WARNING", message)
+        logger.warning(
+            "任务流运行 %.2f 秒，不足 %.0f 秒，跳过完成后操作",
+            elapsed_seconds,
+            _MIN_POST_ACTION_RUNTIME_SECONDS,
+        )
 
     async def _handle_post_action(self) -> str | None:
         """
