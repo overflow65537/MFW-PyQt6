@@ -194,6 +194,11 @@ try:
 except ImportError:
     MacOSController = None
 
+try:
+    from maa.controller import CustomController
+except ImportError:
+    CustomController = None
+
 class MaaContextSink(ContextEventSink):
     def __init__(self, emit_callback=None):
         self._emit_callback = emit_callback
@@ -1137,6 +1142,19 @@ class MaaFW(QObject):
         return self._connect_controller(
             controller,
             f"连接 PlayCover 失败: {address} {uuid}",
+        )
+
+    @asyncify
+    def connect_custom_controller(
+        self, library_path: str, config: Dict | None = None
+    ) -> bool:
+        """从项目提供的原生动态库创建并连接 Custom 控制器。"""
+        if CustomController is None:
+            raise RuntimeError("当前安装的 maa 版本不支持 CustomController")
+        controller = CustomController.from_library(library_path, config or {})
+        return self._connect_controller(
+            controller,
+            f"连接 Custom 控制器失败: {library_path}",
         )
 
     @asyncify

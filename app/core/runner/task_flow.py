@@ -418,6 +418,33 @@ class TaskFlowRunner(QObject):
             bundle_base = bundle_base.resolve()
         return bundle_base
 
+    def _resolve_interface_base_dir(self) -> Path:
+        """入口 interface.json 所在目录（Custom 控制器 library 相对它解析）。"""
+        manager = self._runtime_interface_manager
+        interface_dir = (
+            getattr(manager, "_interface_dir", None)
+            if manager is not None
+            else None
+        )
+        if interface_dir:
+            base = Path(interface_dir)
+            if not base.is_absolute():
+                base = Path.cwd() / base
+            return base.resolve()
+        return self._resolve_current_bundle_base()
+
+    def _resolve_custom_library_path(self, library: str) -> Path | None:
+        """解析 interface.custom.library 为绝对路径，支持 {PROJECT_DIR} 占位符。"""
+        raw = str(library or "").strip()
+        if not raw:
+            return None
+        base_dir = self._resolve_interface_base_dir()
+        raw = raw.replace("{PROJECT_DIR}", str(base_dir))
+        path = Path(raw)
+        if not path.is_absolute():
+            path = base_dir / path
+        return path.resolve()
+
     def _resolve_current_bundle_interface_path(self) -> Path | None:
         bundle_base = self._resolve_current_bundle_base()
         for file_name in ("interface.jsonc", "interface.json"):
@@ -583,7 +610,7 @@ class TaskFlowRunner(QObject):
         interface = self._runtime_interface or {}
 
         # PI_INTERFACE_VERSION: Client 实现的 PI 扩展能力版本
-        env_vars["PI_INTERFACE_VERSION"] = "v2.10.1"
+        env_vars["PI_INTERFACE_VERSION"] = "v2.12.0"
 
         # PI_CLIENT_NAME
         env_vars["PI_CLIENT_NAME"] = "MFW"
@@ -2362,6 +2389,8 @@ class TaskFlowRunner(QObject):
                 controller = await self._connect_wlroots_controller(controller_raw)
             elif controller_type == "macos":
                 controller = await self._connect_macos_controller(controller_raw)
+            elif controller_type == "custom":
+                controller = await self._connect_custom_controller(controller_raw)
             else:
                 raise ValueError("不支持的控制器类型")
         finally:
@@ -3624,6 +3653,126 @@ class TaskFlowRunner(QObject):
         self.log_output.emit("ERROR", self.tr("Failed to connect to WlRoots"))
         return False
 
+    async def _connect_custom_controller(self, controller_raw: Dict[str, Any]):
+        """连接 Custom 控制器（从项目提供的原生动态库创建）。"""
+        if not isinstance(controller_raw, dict):
+            logger.error(
+                f"控制器配置格式错误(Custom)，期望 dict，实际 {type(controller_raw)}: {controller_raw}"
+            )
+            return False
+
+        activate_controller = controller_raw.get("controller_type")
+        if activate_controller is None:
+            logger.error(f"未找到控制器配置: {controller_raw}")
+            return False
+
+        controller_type = self._get_controller_type(controller_raw)
+        controller_name = self._get_controller_name(controller_raw)
+
+        if controller_name in controller_raw:
+            controller_config = controller_raw[controller_name]
+        elif controller_type in controller_raw:
+            controller_config = controller_raw[controller_type]
+            controller_raw[controller_name] = controller_config
+        else:
+            controller_config = {}
+            controller_raw[controller_name] = controller_config
+        if not isinstance(controller_config, dict):
+            controller_config = {}
+
+        controller_entry = self._get_interface_controller_entry(controller_name) or {}
+        custom_cfg = controller_entry.get("custom")
+        if not isinstance(custom_cfg, dict):
+            custom_cfg = {}
+
+        library_raw = str(custom_cfg.get("library") or "").strip()
+        if not library_raw:
+            error_msg = self.tr(
+                "Custom controller library path is empty, please check interface.json"
+            )
+            logger.error("Custom 控制器动态库路径为空")
+            self.log_output.emit("ERROR", error_msg)
+            self._emit_controller_setup_hint(
+                reason="custom_library_empty",
+                controller_name=controller_name,
+            )
+            return False
+
+        custom_config = custom_cfg.get("config")
+        if custom_config is None:
+            custom_config = {}
+        elif not isinstance(custom_config, dict):
+            logger.warning("Custom 控制器 config 不是对象，已按空配置处理")
+            custom_config = {}
+
+        # 信任闸门：加载动态库即执行项目代码，必须先由用户在控制器设置中显式确认信任
+        if not bool(controller_config.get("trust_custom_controller", False)):
+            error_msg = self.tr(
+                "Custom controller is not trusted. Enable 'Trust and load custom controller library' in controller settings to continue"
+            )
+            logger.error("Custom 控制器未开启信任，拒绝加载动态库: %s", library_raw)
+            self.log_output.emit("ERROR", error_msg)
+            self._emit_controller_setup_hint(
+                reason="custom_controller_not_trusted",
+                controller_name=controller_name,
+            )
+            return False
+
+        library_path = self._resolve_custom_library_path(library_raw)
+        if library_path is None:
+            error_msg = self.tr("Custom controller library path is invalid")
+            logger.error("Custom 控制器动态库路径无效: %s", library_raw)
+            self.log_output.emit("ERROR", error_msg)
+            return False
+
+        logger.info(
+            "正在连接 Custom 控制器: library=%s, config=%s",
+            library_path,
+            custom_config,
+        )
+        msg = self.tr("Connecting to Custom controller: {library}").format(
+            library=str(library_path)
+        )
+        self.log_output.emit("INFO", msg)
+
+        try:
+            connected = await self.maafw.connect_custom_controller(
+                str(library_path), custom_config
+            )
+        except (ImportError, AttributeError):
+            error_msg = self.tr(
+                "The installed maa version does not support CustomController"
+            )
+            logger.error("当前安装的 maa 版本不支持 CustomController")
+            self.log_output.emit("ERROR", error_msg)
+            return False
+        except RuntimeError as exc:
+            error_msg = self.tr(
+                "Failed to load Custom controller library: {error}"
+            ).format(error=str(exc))
+            logger.error("加载 Custom 控制器动态库失败: %s", exc)
+            self.log_output.emit("ERROR", error_msg)
+            return False
+        except Exception as exc:
+            logger.exception("连接 Custom 控制器异常: %s", exc)
+            self.log_output.emit(
+                "ERROR", self.tr("Failed to connect to Custom controller")
+            )
+            return False
+
+        if connected:
+            logger.info("Custom 控制器连接成功: %s", library_path)
+            self.log_output.emit(
+                "INFO", self.tr("Custom controller connected successfully")
+            )
+            return True
+
+        logger.error("Custom 控制器连接失败: %s", library_path)
+        self.log_output.emit(
+            "ERROR", self.tr("Failed to connect to Custom controller")
+        )
+        return False
+
     async def _connect_macos_controller(self, controller_raw: Dict[str, Any]):
         """连接 MacOS 控制器"""
         if sys.platform != "darwin":
@@ -4838,7 +4987,7 @@ class TaskFlowRunner(QObject):
         elif controller_type == "playcover":
             # 关闭 PlayCover 控制器：什么都不做
             logger.debug("PlayCover 控制器无需关闭操作")
-        elif controller_type in ("wlroots", "macos"):
+        elif controller_type in ("wlroots", "macos", "custom"):
             logger.debug("%s 控制器无需额外关闭操作", controller_type)
         else:
             logger.warning(f"未知的控制器类型: {controller_type}")

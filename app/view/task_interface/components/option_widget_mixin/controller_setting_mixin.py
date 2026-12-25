@@ -604,6 +604,8 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(True)
         elif ctrl_type == "macos":
             self._toggle_macos_children_option(True)
+        elif ctrl_type == "custom":
+            self._toggle_custom_children_option(True)
 
     def _rebuild_interface_data(self):
         """重新构建基于interface的数据结构（用于多配置模式下interface更新时）"""
@@ -631,6 +633,7 @@ class ControllerSettingWidget(QWidget):
             if ctrl_type == "macos" and sys.platform != "darwin":
                 continue
             # ADB 控制器在所有平台都显示（不需要过滤）
+            # Custom 控制器不按平台过滤：动态库由项目按平台提供
             filtered_controllers.append(ctrl)
 
         self.controller_type_mapping = {
@@ -648,6 +651,7 @@ class ControllerSettingWidget(QWidget):
                 "gamepad": ctrl.get("gamepad", {}),  # 保存 gamepad 配置
                 "macos": ctrl.get("macos", {}),  # 保存 macos 配置
                 "wlroots": ctrl.get("wlroots", {}),  # 保存 wlroots 配置
+                "custom": ctrl.get("custom", {}),  # 保存 custom 配置
             }
             for ctrl in filtered_controllers
         }
@@ -716,6 +720,7 @@ class ControllerSettingWidget(QWidget):
             self._create_playcover_children_option()
             self._create_wlroots_children_option()
             self._create_macos_children_option()
+            self._create_custom_children_option()
             # 默认隐藏所有子选项
             self._toggle_win32_children_option(False)
             self._toggle_adb_children_option(False)
@@ -723,6 +728,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(False)
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
             # 设置初始值为当前配置中的控制器类型
             ctrl_combo: ComboBox = self.resource_setting_widgets["ctrl_combo"]
             controller_list = list(self.controller_type_mapping)
@@ -1578,6 +1584,27 @@ class ControllerSettingWidget(QWidget):
             placeholder="/path/to/wayland-0",
         )
 
+    def _create_custom_children_option(self):
+        """创建 Custom 控制器子选项（信任闸门）"""
+        trust_label = BodyLabel(
+            self.tr("Trust and load custom controller library")
+        )
+        trust_switch = SwitchButton(self)
+        trust_switch.setOnText(self.tr("On"))
+        trust_switch.setOffText(self.tr("Off"))
+        trust_layout = QHBoxLayout()
+        trust_layout.addWidget(trust_label)
+        trust_layout.addStretch()
+        trust_layout.addWidget(trust_switch)
+        self.parent_layout.addLayout(trust_layout)
+        self.resource_setting_widgets["trust_custom_controller_label"] = trust_label
+        self.resource_setting_widgets["trust_custom_controller"] = trust_switch
+        trust_switch.checkedChanged.connect(
+            lambda checked: self._on_child_option_changed(
+                "trust_custom_controller", bool(checked)
+            )
+        )
+
     def _create_macos_children_option(self):
         """创建 MacOS 子选项"""
         self._create_resource_line_edit(
@@ -1840,6 +1867,10 @@ class ControllerSettingWidget(QWidget):
             }
             self._ensure_defaults(controller_cfg, macos_defaults)
             self._ensure_macos_input_defaults(controller_cfg, controller_name)
+        elif controller_type == "custom":
+            self._ensure_defaults(
+                controller_cfg, {"trust_custom_controller": False}
+            )
         else:
             logger.warning(f"未识别的控制器类型: {controller_type}")
             return
@@ -1911,6 +1942,14 @@ class ControllerSettingWidget(QWidget):
                         jsonc.dumps(value) if isinstance(value, dict) else str(value)
                     )
             elif isinstance(widget, CheckBox) and name in self.current_config[
+                controller_name
+            ]:
+                widget.blockSignals(True)
+                widget.setChecked(
+                    bool(self.current_config[controller_name][name])
+                )
+                widget.blockSignals(False)
+            elif isinstance(widget, SwitchButton) and name in self.current_config[
                 controller_name
             ]:
                 widget.blockSignals(True)
@@ -2183,6 +2222,10 @@ class ControllerSettingWidget(QWidget):
         ]
         self._toggle_children_visible(wlroots_widgets, visible)
 
+    def _toggle_custom_children_option(self, visible: bool):
+        """控制 Custom 控制器子选项的隐藏和显示"""
+        self._toggle_children_visible(["trust_custom_controller"], visible)
+
     def _toggle_macos_children_option(self, visible: bool):
         macos_widgets = [
             "macos_window_id",
@@ -2228,8 +2271,8 @@ class ControllerSettingWidget(QWidget):
         search_option: DeviceFinderWidget = self.resource_setting_widgets[
             "search_combo"
         ]
-        if new_type == "playcover" or new_type == "wlroots":
-            # playcover / wlroots 不显示搜索设备
+        if new_type in ("playcover", "wlroots", "custom"):
+            # playcover / wlroots / custom 不显示搜索设备
             search_option.setVisible(False)
             if "search_combo_label" in self.resource_setting_widgets:
                 self.resource_setting_widgets["search_combo_label"].setVisible(False)
@@ -2296,6 +2339,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(False)
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
         elif new_type == "win32":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(True)
@@ -2303,6 +2347,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(False)
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
         elif new_type == "gamepad":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2310,6 +2355,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(False)
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
         elif new_type == "playcover":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2317,6 +2363,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(True)
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
         elif new_type == "wlroots":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2324,6 +2371,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(False)
             self._toggle_wlroots_children_option(True)
             self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
         elif new_type == "macos":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2331,6 +2379,15 @@ class ControllerSettingWidget(QWidget):
             self._toggle_playcover_children_option(False)
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(True)
+            self._toggle_custom_children_option(False)
+        elif new_type == "custom":
+            self._toggle_adb_children_option(False)
+            self._toggle_win32_children_option(False)
+            self._toggle_gamepad_children_option(False)
+            self._toggle_playcover_children_option(False)
+            self._toggle_wlroots_children_option(False)
+            self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(True)
 
     def _on_search_combo_changed(self, device_name):
         if self._syncing:
