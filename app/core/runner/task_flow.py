@@ -3541,8 +3541,7 @@ class TaskFlowRunner(QObject):
             logger.error(f"未找到控制器配置: {controller_raw}")
             return False
 
-        # 获取控制器类型和名称
-        controller_type = self._get_controller_type(controller_raw)
+        # 获取控制器名称
         controller_name = self._get_controller_name(controller_raw)
 
         controller_config = controller_raw.setdefault(controller_name, {})
@@ -3616,7 +3615,6 @@ class TaskFlowRunner(QObject):
             logger.error(f"未找到控制器配置: {controller_raw}")
             return False
 
-        controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
         controller_config = controller_raw.setdefault(controller_name, {})
@@ -3666,7 +3664,6 @@ class TaskFlowRunner(QObject):
             logger.error(f"未找到控制器配置: {controller_raw}")
             return False
 
-        controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
         controller_config = controller_raw.setdefault(controller_name, {})
@@ -3813,7 +3810,6 @@ class TaskFlowRunner(QObject):
             logger.error(f"未找到控制器配置: {controller_raw}")
             return False
 
-        controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
         controller_config = controller_raw.setdefault(controller_name, {})
@@ -4008,7 +4004,6 @@ class TaskFlowRunner(QObject):
             logger.error(f"未找到控制器配置: {controller_raw}")
             return False
 
-        controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
         controller_config = controller_raw.setdefault(controller_name, {})
