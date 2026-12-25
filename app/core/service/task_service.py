@@ -1093,7 +1093,7 @@ class TaskService:
         # 但基础任务的名称可能不同，所以我们需要通过其他方式判断
         # 实际上，基础任务不会在 interface 的 task 列表中，所以这里不需要特殊处理
         # 但为了安全，我们检查 task_name 是否可能是基础任务
-        is_base_task_name = task_name in ["Controller", "Resource", "Post-Action", "Pre-Configuration", "PreTask"]
+        is_base_task_name = task_name in ["Controller", "Resource", "Post-Action", "PreTask"]
         is_builtin_task = bool(task.get("builtin") or task.get("task_source") == TASK_SOURCE_BUILTIN)
         if not is_base_task_name and not is_builtin_task:
             task_default_option["_speedrun_config"] = self.build_speedrun_config(task_name)
@@ -1176,7 +1176,7 @@ class TaskService:
                     insert_pos = original_len + idx + 1
                 else:
                     # 列表太短，插入到倒数第二个位置（确保不插入到位置 0）
-                    # 例如：len=2, idx=-2 -> 插入到位置 1（在 Pre-Configuration 和 Post-Action 之间）
+                    # 例如：len=2, idx=-2 -> 插入到位置 1（在 Post-Action 之前）
                     insert_pos = original_len - 1
                 config.tasks.insert(insert_pos, incoming)
                 logger.info(f"插入新任务 '{incoming.name}' 到位置 {insert_pos} (负数索引: {idx}, 原列表长度: {original_len}, 新列表长度: {len(config.tasks)})")

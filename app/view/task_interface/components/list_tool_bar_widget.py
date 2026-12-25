@@ -30,7 +30,7 @@ from app.view.task_interface.components.panel_splitter import PANEL_SECTION_SPAC
 from app.view.task_interface.components.list_item import TaskListItem, ConfigListItem
 from app.common.signal_bus import signalBus
 from app.common.config import cfg
-from app.common.constants import _RESOURCE_, _CONTROLLER_, PRE_CONFIGURATION
+from app.common.constants import _RESOURCE_, _CONTROLLER_
 
 
 class BaseListToolBarWidget(QWidget):
@@ -367,19 +367,10 @@ class TaskListToolBarWidget(BaseListToolBarWidget):
         current_resource_name = ""
         current_controller_type = ""
         try:
-            # 新版本：资源选项位于固定基础任务 `Resource`
+            # 资源选项位于固定基础任务 `Resource`
             resource_task = self.service_coordinator.tasks.get_task(_RESOURCE_)
             if resource_task and isinstance(resource_task.task_option, dict):
                 current_resource_name = resource_task.task_option.get("resource", "")
-            # 向后兼容：旧版本可能把 resource 放在 `Pre-Configuration`
-            if not current_resource_name:
-                pre_config_task = self.service_coordinator.tasks.get_task(
-                    PRE_CONFIGURATION
-                )
-                if pre_config_task and isinstance(pre_config_task.task_option, dict):
-                    current_resource_name = pre_config_task.task_option.get(
-                        "resource", ""
-                    )
 
             # 控制器类型优先从固定基础任务 `Controller` 读取
             controller_task = self.service_coordinator.tasks.get_task(_CONTROLLER_)
@@ -387,15 +378,6 @@ class TaskListToolBarWidget(BaseListToolBarWidget):
                 current_controller_type = controller_task.task_option.get(
                     "controller_type", ""
                 )
-            # 向后兼容：旧版本可能把 controller_type 放在 `Pre-Configuration`
-            if not current_controller_type:
-                pre_config_task = self.service_coordinator.tasks.get_task(
-                    PRE_CONFIGURATION
-                )
-                if pre_config_task and isinstance(pre_config_task.task_option, dict):
-                    current_controller_type = pre_config_task.task_option.get(
-                        "controller_type", ""
-                    )
         except Exception:
             pass
 
@@ -465,4 +447,3 @@ class TaskListToolBarWidget(BaseListToolBarWidget):
             return False
         # 删除通过服务层执行，视图会通过fs系列信号刷新
         self.service_coordinator.delete_task(task_id)
-
