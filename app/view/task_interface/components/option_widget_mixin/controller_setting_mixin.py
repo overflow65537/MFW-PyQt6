@@ -1507,6 +1507,24 @@ class ControllerSettingWidget(QWidget):
         if isinstance(wait_time_edit, LineEdit):
             wait_time_edit.setValidator(QIntValidator(0, 2147483647, wait_time_edit))
 
+        # 延迟绑定（MaaFw 6.0）：空句柄连接，由 pipeline 的 BindTarget 绑定窗口
+        deferred_label = BodyLabel(self.tr("Deferred window bind (BindTarget)"))
+        deferred_switch = SwitchButton(self)
+        deferred_switch.setOnText(self.tr("On"))
+        deferred_switch.setOffText(self.tr("Off"))
+        deferred_layout = QHBoxLayout()
+        deferred_layout.addWidget(deferred_label)
+        deferred_layout.addStretch()
+        deferred_layout.addWidget(deferred_switch)
+        self.parent_layout.addLayout(deferred_layout)
+        self.resource_setting_widgets["win32_deferred_bind_label"] = deferred_label
+        self.resource_setting_widgets["win32_deferred_bind"] = deferred_switch
+        deferred_switch.checkedChanged.connect(
+            lambda checked: self._on_child_option_changed(
+                "win32_deferred_bind", bool(checked)
+            )
+        )
+
         # 鼠标输入方式
         self._create_resource_combobox(
             self.tr("Mouse Input Method"),
@@ -1850,6 +1868,7 @@ class ControllerSettingWidget(QWidget):
                 "program_path": "",
                 "program_params": "",
                 "wait_time": 30,  # 默认等待程序启动 30s
+                "win32_deferred_bind": False,
             }
             self._ensure_defaults(controller_cfg, win32_defaults)
             self._ensure_win32_input_defaults(controller_cfg, controller_name)
@@ -2260,6 +2279,7 @@ class ControllerSettingWidget(QWidget):
             "program_path",
             "program_params",
             "win32_wait_time",
+            "win32_deferred_bind",
         ]
         win32_hide_widgets = [
             "mouse_input_methods",

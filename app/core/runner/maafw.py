@@ -1118,11 +1118,12 @@ class MaaFW(QObject):
     @asyncify
     def connect_win32hwnd(
         self,
-        hwnd: int,
+        hwnd: int | None,
         screencap_method: int = MaaWin32ScreencapMethodEnum.DXGI_DesktopDup,
         mouse_method: int = MaaWin32InputMethodEnum.Seize,
         keyboard_method: int = MaaWin32InputMethodEnum.Seize,
     ) -> bool:
+        # hwnd 可为 None：以空句柄连接本机，之后由 pipeline 的 BindTarget 绑定窗口
         screencap_method = (
             screencap_method or MaaWin32ScreencapMethodEnum.DXGI_DesktopDup
         )

@@ -3267,6 +3267,44 @@ class TaskFlowRunner(QObject):
             )
             return hwnd_value, screencap, mouse, keyboard
 
+        # 延迟绑定（MaaFw 6.0）：不搜索/轮询窗口，空句柄连接，由 pipeline 的
+        # StartApp + BindTarget 完成窗口绑定。
+        if bool(controller_config.get("win32_deferred_bind", False)):
+            _, screencap_method, mouse_method, keyboard_method = (
+                _collect_win32_params()
+            )
+            program_path = (controller_config.get("program_path") or "").strip()
+            if program_path:
+                program_params = controller_config.get("program_params", "")
+                logger.info("Win32 延迟绑定：启动程序 %s", program_path)
+                self.log_output.emit("INFO", self.tr("try to start program"))
+                self.process = self._start_process(program_path, program_params)
+            else:
+                logger.info(
+                    "Win32 延迟绑定：未配置启动程序，使用空句柄连接（由 pipeline StartApp 或外部启动兜底）"
+                )
+                self.log_output.emit(
+                    "INFO",
+                    self.tr(
+                        "Win32 deferred bind: connecting with empty handle; start the app via pipeline or externally"
+                    ),
+                )
+            logger.info(
+                "Win32 延迟绑定参数: hwnd=None screencap=%s mouse=%s keyboard=%s",
+                screencap_method,
+                mouse_method,
+                keyboard_method,
+            )
+            connect_success = await self.maafw.connect_win32hwnd(
+                None,
+                screencap_method,
+                mouse_method,
+                keyboard_method,
+            )
+            if not connect_success:
+                self.log_output.emit("ERROR", self.tr("Device connection failed"))
+            return bool(connect_success)
+
         logger.info("每次连接前自动搜索 Win32 窗口...")
         self.log_output.emit("INFO", self.tr("Auto searching Win32 windows..."))
         found_device = await self._auto_find_win32_window(
