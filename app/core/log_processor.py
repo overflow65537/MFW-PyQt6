@@ -87,8 +87,8 @@ class CallbackLogProcessor(QObject):
             self.runner_events.log_output.emit("ERROR", message)
 
     def _handle_task_signal(self, status: int, task: str):
-        """处理任务执行信号 - 只输出开始和失败"""
-        # status: 1=Starting, 2=Succeeded, 3=Failed
+        """处理任务执行信号 - 输出开始、失败与取消"""
+        # status: 1=Starting, 2=Succeeded, 3=Failed, 4=Cancelled
         task_text = task if task else self.tr("Unknown Task")
         # 跳过停止任务信号
         if task_text in ["MaaNS::Tasker::post_stop", "MaaTaskerPostStop"]:
@@ -99,6 +99,9 @@ class CallbackLogProcessor(QObject):
         elif status == 3:
             message = self.tr("Task execution failed: ") + task_text
             self.runner_events.log_output.emit("ERROR", message)
+        elif status == 4:
+            message = self.tr("Task execution cancelled: ") + task_text
+            self.runner_events.log_output.emit("INFO", message)
 
     @staticmethod
     def _apply_context_placeholders(message: str, meta: object) -> str:

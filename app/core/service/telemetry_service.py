@@ -422,13 +422,20 @@ class TelemetryService(QObject):
                 logger.debug("创建任务遥测 Span 失败: %s", exc)
 
     def on_task_finished(
-        self, task_id: int, failed: bool = False, *, _state: _TraceState | None = None
+        self,
+        task_id: int,
+        failed: bool = False,
+        *,
+        status: str | None = None,
+        _state: _TraceState | None = None,
     ) -> None:
         state = _state or self._default_trace_state
         with self._lock:
             span = state.task_spans.pop(task_id, None)
             if span is not None:
-                self._finish_span(span, "internal_error" if failed else "ok")
+                self._finish_span(
+                    span, status or ("internal_error" if failed else "ok")
+                )
             state.step_starts.pop(task_id, None)
             state.traced_nodes.pop(task_id, None)
             if state.active_task_id == task_id:
@@ -616,6 +623,11 @@ class TelemetryService(QObject):
             elif status in (2, 3):
                 self.on_task_finished(
                     task_id, failed=status == 3, _state=state
+                )
+            elif status == 4:
+                # MaaFw 6.0：外部停止任务后终态为 Cancelled(6000)，通知状态为 4
+                self.on_task_finished(
+                    task_id, status="cancelled", _state=state
                 )
 
     # Direct-slot compatibility for callers/tests that invoke the original slots.

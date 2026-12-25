@@ -151,10 +151,28 @@ class MaaFWError(Enum):
     AGENT_CONNECTION_TIMEOUT = 9
 
 
+class TaskRunResult(str, Enum):
+    """单次任务运行的三态结果（MaaFw 6.0 起取消为独立终态）。"""
+
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+    def __bool__(self) -> bool:
+        # 兼容既有按 bool 成功位判断的调用方
+        return self is TaskRunResult.SUCCEEDED
+
+    def __str__(self) -> str:
+        return self.value
+
+
 from maa.controller import ControllerEventSink, Controller, NotificationType
 from maa.resource import ResourceEventSink, Resource
 from maa.tasker import TaskerEventSink, Tasker
 from maa.context import ContextEventSink, Context
+
+# MaaFw 6.0 新增 Cancelled 通知；旧版绑定没有该枚举，按 None 兜底。
+_NOTIFICATION_CANCELLED = getattr(NotificationType, "Cancelled", None)
 
 try:
     from maa.controller import PlayCoverController
@@ -285,7 +303,7 @@ class MaaContextSink(ContextEventSink):
             )
             return
 
-        if noti_type == NotificationType.Failed:
+        if noti_type in (NotificationType.Failed, _NOTIFICATION_CANCELLED):
             self._emit(
                 {
                     "name": "recognition_roi",
@@ -1490,26 +1508,32 @@ class MaaFW(QObject):
         entry: str,
         pipeline_override: dict | None = None,
         save_draw: bool = False,
-    ) -> bool:
+    ) -> TaskRunResult:
         with self._lifecycle_operation():
             if not self.resource or not self.controller:
                 self._send_custom_info(
                     MaaFWError.RESOURCE_OR_CONTROLLER_NOT_INITIALIZED
                 )
-                return False
+                return TaskRunResult.FAILED
 
             tasker = self._init_tasker()
 
             if self.agent_data_raw and not self._init_agent(self.agent_data_raw):
-                return False
+                return TaskRunResult.FAILED
             if not tasker.inited:
                 self._send_custom_info(MaaFWError.TASKER_NOT_INITIALIZED)
-                return False
+                return TaskRunResult.FAILED
             tasker.set_save_draw(save_draw)
             request = tasker.post_task(entry, pipeline_override or {})
 
         # wait 期间允许 stop_task 获取生命周期锁并向 Tasker 发送停止请求。
-        return request.wait().succeeded
+        # MaaFw 6.0：外部停止后终态为 Cancelled(6000)，succeeded 为 False，需单独区分。
+        task_status = request.wait()
+        if getattr(task_status, "cancelled", False):
+            return TaskRunResult.CANCELLED
+        if getattr(task_status, "succeeded", False):
+            return TaskRunResult.SUCCEEDED
+        return TaskRunResult.FAILED
 
     @asyncify
     def stop_task(self, *, post_stop: bool = True):

@@ -481,5 +481,40 @@ class TestFailureAttachmentsAndRunFailed(unittest.TestCase):
         self.assertTrue(fake_sentry.transaction.finished)
 
 
+class TestTaskTerminalStatus(unittest.TestCase):
+    def _emit_task_status(self, status: int) -> tuple[TelemetryService, FakeSentry, FakeSpan]:
+        fake_sentry = FakeSentry()
+        service = _make_service(fake_sentry)
+        service.on_run_start(["Task"])
+        events = service.runner_events
+        events.callback.emit(
+            {"name": "task", "task_id": 7, "status": 1, "task": "Entry"}
+        )
+        events.callback.emit(
+            {"name": "task", "task_id": 7, "status": status, "task": "Entry"}
+        )
+        transaction = fake_sentry.transaction
+        self.assertIsNotNone(transaction)
+        return service, fake_sentry, transaction
+
+    def test_cancelled_status_finishes_task_span_as_cancelled(self):
+        _service, _fake_sentry, transaction = self._emit_task_status(4)
+        task_span = transaction.children[0]
+        self.assertEqual("cancelled", task_span.status)
+        self.assertTrue(task_span.finished)
+
+    def test_succeeded_status_keeps_ok_span_status(self):
+        _service, _fake_sentry, transaction = self._emit_task_status(2)
+        task_span = transaction.children[0]
+        self.assertEqual("ok", task_span.status)
+        self.assertTrue(task_span.finished)
+
+    def test_failed_status_keeps_internal_error_span_status(self):
+        _service, _fake_sentry, transaction = self._emit_task_status(3)
+        task_span = transaction.children[0]
+        self.assertEqual("internal_error", task_span.status)
+        self.assertTrue(task_span.finished)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,65 @@
+"""MaaFW 事件 sink 适配单元测试（MaaFw 6.0 语义）。"""
+
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from maa.event_sink import NotificationType
+
+from app.common.config import cfg
+from app.core.runner.maafw import MaaContextSink, TaskRunResult
+
+
+class TaskRunResultTests(unittest.TestCase):
+    def test_bool_semantics_only_succeeded_is_truthy(self):
+        self.assertTrue(TaskRunResult.SUCCEEDED)
+        self.assertFalse(TaskRunResult.FAILED)
+        self.assertFalse(TaskRunResult.CANCELLED)
+
+    def test_value_matches_string(self):
+        self.assertEqual("succeeded", TaskRunResult.SUCCEEDED)
+        self.assertEqual("failed", TaskRunResult.FAILED)
+        self.assertEqual("cancelled", TaskRunResult.CANCELLED)
+
+
+class MaaContextSinkRecognitionRoiTests(unittest.TestCase):
+    def setUp(self):
+        self.payloads: list[dict] = []
+        self.sink = MaaContextSink(self.payloads.append)
+
+    def test_cancelled_recognition_clears_roi(self):
+        detail = SimpleNamespace(name="NodeA")
+        with patch.object(cfg, "get", return_value=True):
+            self.sink.on_node_recognition(
+                None, NotificationType.Cancelled, detail
+            )
+
+        self.assertEqual(
+            [{"name": "recognition_roi", "clear": True, "node": "NodeA"}],
+            self.payloads,
+        )
+
+    def test_failed_recognition_still_clears_roi(self):
+        detail = SimpleNamespace(name="NodeA")
+        with patch.object(cfg, "get", return_value=True):
+            self.sink.on_node_recognition(None, NotificationType.Failed, detail)
+
+        self.assertEqual(
+            [{"name": "recognition_roi", "clear": True, "node": "NodeA"}],
+            self.payloads,
+        )
+
+    def test_cancelled_recognition_skipped_when_roi_monitor_disabled(self):
+        detail = SimpleNamespace(name="NodeA")
+        with patch.object(cfg, "get", return_value=False):
+            self.sink.on_node_recognition(
+                None, NotificationType.Cancelled, detail
+            )
+
+        self.assertEqual([], self.payloads)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -71,6 +71,7 @@ from app.core.runner.embedded_agent_log_bridge import EmbeddedAgentLogBridge
 from app.core.runner.maafw import (
     MaaFW,
     MaaFWError,
+    TaskRunResult,
     should_start_external_agent,
 )
 from app.utils.controller_utils import ControllerHelper
@@ -152,6 +153,26 @@ def _ndarray_to_png_bytes(ndarray) -> bytes | None:
         return buf.getvalue()
     except Exception:
         return None
+
+
+def _maafw_task_outcome(result: Any) -> str:
+    """归一 MaaFW.run_task 的三态结果，兼容旧调用方/测试返回的 bool。"""
+    if result is True:
+        return TaskRunResult.SUCCEEDED.value
+    if result is False or result is None:
+        return TaskRunResult.FAILED.value
+    value = getattr(result, "value", result)
+    if value in (
+        TaskRunResult.SUCCEEDED.value,
+        TaskRunResult.FAILED.value,
+        TaskRunResult.CANCELLED.value,
+    ):
+        return str(value)
+    return (
+        TaskRunResult.SUCCEEDED.value
+        if result
+        else TaskRunResult.FAILED.value
+    )
 
 
 class TaskFlowRunner(QObject):
@@ -863,7 +884,8 @@ class TaskFlowRunner(QObject):
         self._cached_image_error_seen = False
         self._start_task_timeout(entry)
 
-        if await self.maafw.run_task(entry, pipeline_override, save_draw):
+        retry_result = await self.maafw.run_task(entry, pipeline_override, save_draw)
+        if _maafw_task_outcome(retry_result) == TaskRunResult.SUCCEEDED.value:
             self._stop_task_timeout()
             return True
 
@@ -1312,6 +1334,17 @@ class TaskFlowRunner(QObject):
                         self._task_results[task.item_id] = "skipped"
                         self.task_status_changed.emit(task.item_id, "skipped")
                         continue
+                    # 取消终态（MaaFw 6.0 Cancelled 或已请求停止）：不得记为 completed，
+                    # 不发送 WHEN_TASK_SUCCESS，并尽快结束任务流。
+                    if (
+                        task_result == TaskRunResult.CANCELLED.value
+                        or self.need_stop
+                        or self._manual_stop
+                    ):
+                        logger.info("任务执行已取消: %s，终止流程", task.name)
+                        self._task_results[task.item_id] = "cancelled"
+                        self.task_status_changed.emit(task.item_id, "")
+                        break
                     # 如果任务显式返回 False，视为致命失败，终止整个任务流
                     if task_result is False:
                         msg = f"任务执行失败: {task.name}, 返回 False，终止流程"
@@ -2660,17 +2693,30 @@ class TaskFlowRunner(QObject):
             }
         )
         task_ok = await self.maafw.run_task(entry, pipeline_override, save_draw)
-        if not task_ok:
+        task_outcome = _maafw_task_outcome(task_ok)
+        if task_outcome == TaskRunResult.CANCELLED.value or (
+            task_outcome != TaskRunResult.SUCCEEDED.value
+            and (self.need_stop or self._manual_stop)
+        ):
+            # 取消终态：不再尝试恢复，也不输出执行失败/发送失败通知
+            self._stop_task_timeout()
+            logger.info("任务 '%s' 已取消", task.name)
+            return TaskRunResult.CANCELLED.value
+
+        if task_outcome != TaskRunResult.SUCCEEDED.value:
             self._stop_task_timeout()
             recovery = await self._try_recover_from_cached_image_failure(
                 entry, pipeline_override, save_draw
             )
             if recovery is True:
-                task_ok = True
+                task_outcome = TaskRunResult.SUCCEEDED.value
             elif recovery is False:
                 return False
+            elif self.need_stop or self._manual_stop:
+                logger.info("任务 '%s' 已取消", task.name)
+                return TaskRunResult.CANCELLED.value
 
-        if not task_ok:
+        if task_outcome != TaskRunResult.SUCCEEDED.value:
             logger.error(f"任务 '{task.name}' 执行失败")
             # 发送任务失败通知
             if not self._manual_stop:
@@ -2914,7 +2960,10 @@ class TaskFlowRunner(QObject):
         return (
             not self.need_stop
             and not self._manual_stop
-            and all(status != "failed" for status in self._task_results.values())
+            and all(
+                status not in ("failed", "cancelled")
+                for status in self._task_results.values()
+            )
         )
 
     def _user_error_already_logged(self) -> bool:
