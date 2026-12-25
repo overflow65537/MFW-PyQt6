@@ -199,6 +199,11 @@ try:
 except ImportError:
     CustomController = None
 
+try:
+    from maa.controller import LinuxController
+except ImportError:
+    LinuxController = None
+
 class MaaContextSink(ContextEventSink):
     def __init__(self, emit_callback=None):
         self._emit_callback = emit_callback
@@ -1184,6 +1189,17 @@ class MaaFW(QObject):
         return self._connect_controller(
             controller,
             f"连接 wlroots socket 失败: {wlr_socket_path}",
+        )
+
+    @asyncify
+    def connect_linux(self, config: Dict) -> bool:
+        """按 config 字典创建并连接 Linux 控制器（Wlr/ExtImage/Weston 等）。"""
+        if LinuxController is None:
+            raise RuntimeError("当前安装的 maa 版本不支持 LinuxController")
+        controller = LinuxController(config)
+        return self._connect_controller(
+            controller,
+            f"连接 Linux 控制器失败: {config}",
         )
 
     @asyncify

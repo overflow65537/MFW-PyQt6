@@ -312,6 +312,8 @@ class OptionService:
             "gamepad_program_params": "program_params",
             "playcover_address": "address",
             "wlroots_socket_path": "wlr_socket_path",
+            "linux_wlr_socket_path": "wlr_socket_path",
+            "linux_weston_socket_path": "weston_socket_path",
             "macos_window_id": "window_id",
             "macos_program_path": "program_path",
             "macos_program_params": "program_params",

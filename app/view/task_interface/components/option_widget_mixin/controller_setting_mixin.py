@@ -606,6 +606,8 @@ class ControllerSettingWidget(QWidget):
             self._toggle_macos_children_option(True)
         elif ctrl_type == "custom":
             self._toggle_custom_children_option(True)
+        elif ctrl_type == "linux":
+            self._toggle_linux_children_option(True)
 
     def _rebuild_interface_data(self):
         """重新构建基于interface的数据结构（用于多配置模式下interface更新时）"""
@@ -628,6 +630,9 @@ class ControllerSettingWidget(QWidget):
                 continue
             # WlRoots 控制器只在 Linux 上显示
             if ctrl_type == "wlroots" and not sys.platform.startswith("linux"):
+                continue
+            # Linux 控制器只在 Linux 上显示
+            if ctrl_type == "linux" and not sys.platform.startswith("linux"):
                 continue
             # MacOS 控制器只在 macOS 上显示
             if ctrl_type == "macos" and sys.platform != "darwin":
@@ -652,6 +657,7 @@ class ControllerSettingWidget(QWidget):
                 "macos": ctrl.get("macos", {}),  # 保存 macos 配置
                 "wlroots": ctrl.get("wlroots", {}),  # 保存 wlroots 配置
                 "custom": ctrl.get("custom", {}),  # 保存 custom 配置
+                "linux": ctrl.get("linux", {}),  # 保存 linux 配置
             }
             for ctrl in filtered_controllers
         }
@@ -721,6 +727,7 @@ class ControllerSettingWidget(QWidget):
             self._create_wlroots_children_option()
             self._create_macos_children_option()
             self._create_custom_children_option()
+            self._create_linux_children_option()
             # 默认隐藏所有子选项
             self._toggle_win32_children_option(False)
             self._toggle_adb_children_option(False)
@@ -729,6 +736,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
             # 设置初始值为当前配置中的控制器类型
             ctrl_combo: ComboBox = self.resource_setting_widgets["ctrl_combo"]
             controller_list = list(self.controller_type_mapping)
@@ -1605,6 +1613,39 @@ class ControllerSettingWidget(QWidget):
             )
         )
 
+    def _create_linux_children_option(self):
+        """创建 Linux 控制器子选项"""
+        self._create_resource_line_edit(
+            self.tr("Wlr/ExtImage Wayland Socket Path"),
+            "linux_wlr_socket_path",
+            lambda text: self._on_child_option_changed("linux_wlr_socket_path", text),
+            placeholder="/run/user/1000/wayland-0",
+        )
+        self._create_resource_line_edit(
+            self.tr("Weston Socket Path"),
+            "linux_weston_socket_path",
+            lambda text: self._on_child_option_changed(
+                "linux_weston_socket_path", text
+            ),
+            placeholder="/run/user/1000/wayland-0",
+        )
+        vk_label = BodyLabel(self.tr("Use Win32 VK Key Codes"))
+        vk_switch = SwitchButton(self)
+        vk_switch.setOnText(self.tr("On"))
+        vk_switch.setOffText(self.tr("Off"))
+        vk_layout = QHBoxLayout()
+        vk_layout.addWidget(vk_label)
+        vk_layout.addStretch()
+        vk_layout.addWidget(vk_switch)
+        self.parent_layout.addLayout(vk_layout)
+        self.resource_setting_widgets["use_win32_vk_code_label"] = vk_label
+        self.resource_setting_widgets["use_win32_vk_code"] = vk_switch
+        vk_switch.checkedChanged.connect(
+            lambda checked: self._on_child_option_changed(
+                "use_win32_vk_code", bool(checked)
+            )
+        )
+
     def _create_macos_children_option(self):
         """创建 MacOS 子选项"""
         self._create_resource_line_edit(
@@ -1871,6 +1912,22 @@ class ControllerSettingWidget(QWidget):
             self._ensure_defaults(
                 controller_cfg, {"trust_custom_controller": False}
             )
+        elif controller_type == "linux":
+            linux_info = {}
+            for ctrl_info in self.controller_type_mapping.values():
+                if ctrl_info["name"] == controller_name:
+                    linux_info = ctrl_info.get("linux", {}) or {}
+                    break
+            linux_defaults = {
+                "wlr_socket_path": str(linux_info.get("wlr_socket_path", "") or ""),
+                "weston_socket_path": str(
+                    linux_info.get("weston_socket_path", "") or ""
+                ),
+                "use_win32_vk_code": bool(
+                    linux_info.get("use_win32_vk_code", False)
+                ),
+            }
+            self._ensure_defaults(controller_cfg, linux_defaults)
         else:
             logger.warning(f"未识别的控制器类型: {controller_type}")
             return
@@ -1933,6 +1990,22 @@ class ControllerSettingWidget(QWidget):
                         str(
                             self.current_config[controller_name].get(
                                 "wlr_socket_path", ""
+                            )
+                        )
+                    )
+                elif name == "linux_wlr_socket_path":
+                    widget.setText(
+                        str(
+                            self.current_config[controller_name].get(
+                                "wlr_socket_path", ""
+                            )
+                        )
+                    )
+                elif name == "linux_weston_socket_path":
+                    widget.setText(
+                        str(
+                            self.current_config[controller_name].get(
+                                "weston_socket_path", ""
                             )
                         )
                     )
@@ -2226,6 +2299,15 @@ class ControllerSettingWidget(QWidget):
         """控制 Custom 控制器子选项的隐藏和显示"""
         self._toggle_children_visible(["trust_custom_controller"], visible)
 
+    def _toggle_linux_children_option(self, visible: bool):
+        """控制 Linux 控制器子选项的隐藏和显示"""
+        linux_widgets = [
+            "linux_wlr_socket_path",
+            "linux_weston_socket_path",
+            "use_win32_vk_code",
+        ]
+        self._toggle_children_visible(linux_widgets, visible)
+
     def _toggle_macos_children_option(self, visible: bool):
         macos_widgets = [
             "macos_window_id",
@@ -2271,8 +2353,8 @@ class ControllerSettingWidget(QWidget):
         search_option: DeviceFinderWidget = self.resource_setting_widgets[
             "search_combo"
         ]
-        if new_type in ("playcover", "wlroots", "custom"):
-            # playcover / wlroots / custom 不显示搜索设备
+        if new_type in ("playcover", "wlroots", "custom", "linux"):
+            # playcover / wlroots / custom / linux 不显示搜索设备
             search_option.setVisible(False)
             if "search_combo_label" in self.resource_setting_widgets:
                 self.resource_setting_widgets["search_combo_label"].setVisible(False)
@@ -2340,6 +2422,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
         elif new_type == "win32":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(True)
@@ -2348,6 +2431,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
         elif new_type == "gamepad":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2356,6 +2440,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
         elif new_type == "playcover":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2364,6 +2449,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
         elif new_type == "wlroots":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2372,6 +2458,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(True)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
         elif new_type == "macos":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2380,6 +2467,7 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(True)
             self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(False)
         elif new_type == "custom":
             self._toggle_adb_children_option(False)
             self._toggle_win32_children_option(False)
@@ -2388,6 +2476,16 @@ class ControllerSettingWidget(QWidget):
             self._toggle_wlroots_children_option(False)
             self._toggle_macos_children_option(False)
             self._toggle_custom_children_option(True)
+            self._toggle_linux_children_option(False)
+        elif new_type == "linux":
+            self._toggle_adb_children_option(False)
+            self._toggle_win32_children_option(False)
+            self._toggle_gamepad_children_option(False)
+            self._toggle_playcover_children_option(False)
+            self._toggle_wlroots_children_option(False)
+            self._toggle_macos_children_option(False)
+            self._toggle_custom_children_option(False)
+            self._toggle_linux_children_option(True)
 
     def _on_search_combo_changed(self, device_name):
         if self._syncing:

@@ -29,6 +29,8 @@ from maa.define import (
     MaaAdbScreencapMethodEnum,
     MaaMacOSScreencapMethodEnum,
     MaaMacOSInputMethodEnum,
+    MaaLinuxScreencapMethodEnum,
+    MaaLinuxInputMethodEnum,
 )
 from app.utils.notice import (
     NoticeTiming,
@@ -2391,6 +2393,8 @@ class TaskFlowRunner(QObject):
                 controller = await self._connect_macos_controller(controller_raw)
             elif controller_type == "custom":
                 controller = await self._connect_custom_controller(controller_raw)
+            elif controller_type == "linux":
+                controller = await self._connect_linux_controller(controller_raw)
             else:
                 raise ValueError("不支持的控制器类型")
         finally:
@@ -3773,6 +3777,242 @@ class TaskFlowRunner(QObject):
         )
         return False
 
+    @staticmethod
+    def _resolve_linux_enum_value(enum_cls, value: Any) -> int | None:
+        """把 Linux 控制方式名称（忽略大小写）或数值解析为枚举值。"""
+        if value is None or isinstance(value, bool):
+            return None
+        members = getattr(enum_cls, "__members__", {})
+        valid_values = {
+            int(member.value)
+            for name, member in members.items()
+            if name != "Null"
+        }
+        if isinstance(value, int):
+            return value if value in valid_values else None
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            int_value = int(text)
+        except ValueError:
+            int_value = None
+        if int_value is not None:
+            return int_value if int_value in valid_values else None
+        lowered = text.lower()
+        for name, member in members.items():
+            if name != "Null" and name.lower() == lowered:
+                return int(member.value)
+        return None
+
+    async def _connect_linux_controller(self, controller_raw: Dict[str, Any]):
+        """连接 Linux 控制器（PI type: Linux，支持 Wlr/ExtImage/PipeWire/Weston）"""
+        if not sys.platform.startswith("linux"):
+            error_msg = self.tr("Linux controller is only supported on Linux")
+            logger.error("Linux 控制器仅在 Linux 上支持")
+            self.log_output.emit("ERROR", error_msg)
+            return False
+
+        if not isinstance(controller_raw, dict):
+            logger.error(
+                f"控制器配置格式错误(Linux)，期望 dict，实际 {type(controller_raw)}: {controller_raw}"
+            )
+            return False
+
+        activate_controller = controller_raw.get("controller_type")
+        if activate_controller is None:
+            logger.error(f"未找到控制器配置: {controller_raw}")
+            return False
+
+        controller_type = self._get_controller_type(controller_raw)
+        controller_name = self._get_controller_name(controller_raw)
+
+        if controller_name in controller_raw:
+            controller_config = controller_raw[controller_name]
+        elif controller_type in controller_raw:
+            controller_config = controller_raw[controller_type]
+            controller_raw[controller_name] = controller_config
+        else:
+            controller_config = {}
+            controller_raw[controller_name] = controller_config
+        if not isinstance(controller_config, dict):
+            controller_config = {}
+
+        controller_entry = self._get_interface_controller_entry(controller_name) or {}
+        linux_cfg = controller_entry.get("linux")
+        if not isinstance(linux_cfg, dict):
+            linux_cfg = {}
+
+        def _pick(key: str, default: Any = None) -> Any:
+            """用户配置优先（即使为空串也覆盖），其次是 interface.linux 默认。"""
+            if key in controller_config and controller_config.get(key) is not None:
+                return controller_config.get(key)
+            if key in linux_cfg and linux_cfg.get(key) is not None:
+                return linux_cfg.get(key)
+            return default
+
+        screencap_raw = _pick("screencap")
+        if screencap_raw is None:
+            screencap_raw = controller_config.get("screencap_method")
+        input_raw = _pick("input")
+        if input_raw is None:
+            input_raw = controller_config.get("input_method")
+
+        # PI 未提供时按既有客户端约定回退：PipeWire 截图 / Libei 输入
+        if screencap_raw is None or str(screencap_raw).strip() == "":
+            screencap_value = int(MaaLinuxScreencapMethodEnum.PipeWire.value)
+        else:
+            screencap_value = self._resolve_linux_enum_value(
+                MaaLinuxScreencapMethodEnum, screencap_raw
+            )
+            if screencap_value is None:
+                available = "/".join(
+                    name
+                    for name in MaaLinuxScreencapMethodEnum.__members__
+                    if name != "Null"
+                )
+                error_msg = self.tr(
+                    "Unsupported Linux screencap method: {value}"
+                ).format(value=screencap_raw)
+                logger.error(
+                    "不支持的 Linux 截图方式: %s（可用: %s）", screencap_raw, available
+                )
+                self.log_output.emit("ERROR", error_msg)
+                self._emit_controller_setup_hint(
+                    reason="linux_screencap_invalid",
+                    controller_name=controller_name,
+                )
+                return False
+
+        if input_raw is None or str(input_raw).strip() == "":
+            input_value = int(MaaLinuxInputMethodEnum.Libei.value)
+        else:
+            input_value = self._resolve_linux_enum_value(
+                MaaLinuxInputMethodEnum, input_raw
+            )
+            if input_value is None:
+                available = "/".join(
+                    name
+                    for name in MaaLinuxInputMethodEnum.__members__
+                    if name != "Null"
+                )
+                error_msg = self.tr(
+                    "Unsupported Linux input method: {value}"
+                ).format(value=input_raw)
+                logger.error(
+                    "不支持的 Linux 输入方式: %s（可用: %s）", input_raw, available
+                )
+                self.log_output.emit("ERROR", error_msg)
+                self._emit_controller_setup_hint(
+                    reason="linux_input_invalid",
+                    controller_name=controller_name,
+                )
+                return False
+
+        wlr_socket_path = str(_pick("wlr_socket_path", "") or "").strip()
+        weston_socket_path = str(_pick("weston_socket_path", "") or "").strip()
+
+        if (
+            screencap_value
+            in (
+                int(MaaLinuxScreencapMethodEnum.Wlr.value),
+                int(MaaLinuxScreencapMethodEnum.ExtImage.value),
+            )
+            or input_value == int(MaaLinuxInputMethodEnum.Wlr.value)
+        ) and not wlr_socket_path:
+            error_msg = self.tr(
+                "Linux Wayland socket path (wlr_socket_path) is required for Wlr/ExtImage"
+            )
+            logger.error("Linux 控制器缺少 wlr_socket_path（Wlr/ExtImage 必填）")
+            self.log_output.emit("ERROR", error_msg)
+            self._emit_controller_setup_hint(
+                reason="linux_wlr_socket_empty",
+                controller_name=controller_name,
+            )
+            return False
+
+        if (
+            screencap_value == int(MaaLinuxScreencapMethodEnum.Weston.value)
+            and not weston_socket_path
+        ):
+            error_msg = self.tr(
+                "Linux Weston socket path (weston_socket_path) is required for Weston screencap"
+            )
+            logger.error("Linux 控制器缺少 weston_socket_path（Weston 必填）")
+            self.log_output.emit("ERROR", error_msg)
+            self._emit_controller_setup_hint(
+                reason="linux_weston_socket_empty",
+                controller_name=controller_name,
+            )
+            return False
+
+        raw_vk = _pick("use_win32_vk_code", False)
+        if isinstance(raw_vk, str):
+            use_win32_vk_code = raw_vk.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            use_win32_vk_code = bool(raw_vk)
+
+        config: Dict[str, Any] = {
+            "screencap_method": int(screencap_value),
+            "input_method": int(input_value),
+            "use_win32_vk_code": use_win32_vk_code,
+        }
+        if wlr_socket_path:
+            config["wlr_socket_path"] = wlr_socket_path
+        if weston_socket_path:
+            config["weston_socket_path"] = weston_socket_path
+        for key in (
+            "pw_socket_fd",
+            "pw_node_id",
+            "uinput_screen_width",
+            "uinput_screen_height",
+            "uinput_path",
+            "eis_socket_path",
+        ):
+            value = _pick(key)
+            if value is not None and value != "":
+                config[key] = value
+
+        logger.info("正在连接 Linux 控制器: %s", config)
+        msg = self.tr("Connecting to Linux controller: {config}").format(config=config)
+        self.log_output.emit("INFO", msg)
+
+        try:
+            connected = await self.maafw.connect_linux(config)
+        except (ImportError, AttributeError):
+            error_msg = self.tr(
+                "The installed maa version does not support LinuxController"
+            )
+            logger.error("当前安装的 maa 版本不支持 LinuxController")
+            self.log_output.emit("ERROR", error_msg)
+            return False
+        except RuntimeError as exc:
+            error_msg = self.tr(
+                "Failed to create Linux controller: {error}"
+            ).format(error=str(exc))
+            logger.error("创建 Linux 控制器失败: %s", exc)
+            self.log_output.emit("ERROR", error_msg)
+            return False
+        except Exception as exc:
+            logger.exception("连接 Linux 控制器异常: %s", exc)
+            self.log_output.emit(
+                "ERROR", self.tr("Failed to connect to Linux controller")
+            )
+            return False
+
+        if connected:
+            logger.info("Linux 控制器连接成功")
+            self.log_output.emit(
+                "INFO", self.tr("Linux controller connected successfully")
+            )
+            return True
+
+        logger.error("Linux 控制器连接失败")
+        self.log_output.emit(
+            "ERROR", self.tr("Failed to connect to Linux controller")
+        )
+        return False
+
     async def _connect_macos_controller(self, controller_raw: Dict[str, Any]):
         """连接 MacOS 控制器"""
         if sys.platform != "darwin":
@@ -4987,7 +5227,7 @@ class TaskFlowRunner(QObject):
         elif controller_type == "playcover":
             # 关闭 PlayCover 控制器：什么都不做
             logger.debug("PlayCover 控制器无需关闭操作")
-        elif controller_type in ("wlroots", "macos", "custom"):
+        elif controller_type in ("wlroots", "macos", "custom", "linux"):
             logger.debug("%s 控制器无需额外关闭操作", controller_type)
         else:
             logger.warning(f"未知的控制器类型: {controller_type}")
