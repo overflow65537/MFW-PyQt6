@@ -1522,6 +1522,42 @@ class SettingInterface(QWidget):
 
         self.taskGroup.addSettingCard(self.reco_image_cache_limit_card)
 
+        self.wechat_ocr_enabled_card = SwitchSettingCard(
+            FIF.SEARCH,
+            self.tr("Enable WeChatOCR"),
+            self.tr(
+                "Use the optional WeChatOCR engine for recognition. Requires the "
+                "WeChatOCR SDK (Windows x64 / Linux x64); usually slower than PPOCR."
+            ),
+            configItem=cfg.wechat_ocr_enabled,
+            parent=self.taskGroup,
+        )
+
+        self.taskGroup.addSettingCard(self.wechat_ocr_enabled_card)
+
+        self.wechat_ocr_config_card = LineEditCard(
+            FIF.EDIT,
+            self.tr("WeChatOCR config (JSON)"),
+            content=self.tr(
+                "Optional JSON object passed to configure_wechat_ocr; "
+                "leave empty for auto discovery."
+            ),
+            parent=self.taskGroup,
+            num_only=False,
+        )
+        self.wechat_ocr_config_card.lineEdit.setPlaceholderText(
+            self.tr('Optional JSON object, e.g. {"model_dir": "..."}')
+        )
+        self.wechat_ocr_config_card.lineEdit.setText(
+            str(cfg.get(cfg.wechat_ocr_config) or "")
+        )
+        self.wechat_ocr_config_card.lineEdit.setClearButtonEnabled(True)
+        self.wechat_ocr_config_card.lineEdit.editingFinished.connect(
+            self._on_wechat_ocr_config_edited
+        )
+
+        self.taskGroup.addSettingCard(self.wechat_ocr_config_card)
+
         self.reset_task_layout_card = PrimaryPushSettingCard(
             text=self.tr("Reset"),
             icon=FIF.SYNC,
@@ -2508,6 +2544,11 @@ class SettingInterface(QWidget):
     def _on_save_screenshot_changed(self, checked: bool):
         """保存截图开关，无需二次确认。"""
         cfg.set(cfg.save_screenshot, bool(checked))
+
+    def _on_wechat_ocr_config_edited(self):
+        """WeChatOCR 配置 JSON 文本先原样落盘，加载资源时再校验解析。"""
+        text = self.wechat_ocr_config_card.lineEdit.text().strip()
+        cfg.set(cfg.wechat_ocr_config, text)
 
     def _on_log_max_images_changed(self, value: int):
         """日志图片数量改变时的回调，动态更新描述"""

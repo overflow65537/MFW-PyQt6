@@ -8,6 +8,7 @@ MFW-ChainFlow Assistant MaaFW核心
 
 import ast
 import importlib
+import json
 from contextlib import contextmanager
 import os
 import re
@@ -197,6 +198,43 @@ def apply_reco_image_cache_limit() -> bool | None:
         return False
     if not applied:
         logger.warning("设置识别图缓存上限未生效（%s MB）", limit_mb)
+    return applied
+
+
+def parse_wechat_ocr_config(raw: Any) -> dict:
+    """解析 WeChatOCR 配置 JSON；留空或非法时按 {}（自动发现）处理。"""
+    if isinstance(raw, dict):
+        return raw
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        logger.warning("WeChatOCR 配置不是合法 JSON，按自动发现处理: %s", exc)
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning("WeChatOCR 配置必须是 JSON 对象，按自动发现处理")
+        return {}
+    return parsed
+
+
+def apply_wechat_ocr_config(resource: Any) -> bool | None:
+    """在 Resource.post_* 前按配置启用 WeChatOCR；未启用返回 None。"""
+    if not cfg.get(cfg.wechat_ocr_enabled):
+        return None
+    configure = getattr(resource, "configure_wechat_ocr", None)
+    if not callable(configure):
+        logger.warning("当前 MaaFw 版本不支持 configure_wechat_ocr，已忽略 WeChatOCR 配置")
+        return None
+    config = parse_wechat_ocr_config(cfg.get(cfg.wechat_ocr_config))
+    try:
+        applied = bool(configure(config))
+    except Exception as exc:
+        logger.warning("配置 WeChatOCR 失败: %s", exc)
+        return False
+    if not applied:
+        logger.warning("配置 WeChatOCR 未生效，继续加载资源")
     return applied
 
 
@@ -1573,6 +1611,8 @@ class MaaFW(QObject):
             else:
                 logger.debug(f"设置GPU推理: {gpu_index}")
                 resource.use_directml(gpu_index)
+            # MaaFw 6.0：WeChatOCR 配置必须在本地 Resource 的 post_* 之前应用
+            apply_wechat_ocr_config(resource)
             return resource.post_bundle(dir).wait().succeeded
 
     @asyncify

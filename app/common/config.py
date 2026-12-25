@@ -205,6 +205,11 @@ class Config(QConfig):
     reco_image_cache_limit_mb = RangeConfigItem(
         "Task", "reco_image_cache_limit_mb", 0, RangeValidator(0, 4096)
     )  # 每个 Tasker 的识别图缓存字节上限（MB），0 表示不限制
+    wechat_ocr_enabled = ConfigItem(
+        "Task", "wechat_ocr_enabled", False, BoolValidator()
+    )  # 启用 WeChatOCR 推理引擎（默认关闭，需另装 WeChatOCR SDK）
+    wechat_ocr_config = ConfigItem("Task", "wechat_ocr_config", "")
+    # WeChatOCR 配置 JSON 对象字符串；留空表示自动发现
     monitor_recognition_roi_enabled = ConfigItem(
         "Task", "monitor_recognition_roi_enabled", True, BoolValidator()
     )  # 监控预览叠加识别命中框（占用较多资源）
