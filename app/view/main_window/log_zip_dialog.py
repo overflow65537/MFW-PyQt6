@@ -39,6 +39,7 @@ class LogZipOptions:
     include_vision_images: bool = True
     include_screenshot_images: bool = True
     include_other_images: bool = True
+    include_live_images: bool = True
     maafw_logs_time_range: TimeRangeValue = None
     gui_logs_time_range: TimeRangeValue = None
     other_text_logs_time_range: TimeRangeValue = None
@@ -58,6 +59,7 @@ class LogZipOptions:
                 self.include_vision_images,
                 self.include_screenshot_images,
                 self.include_other_images,
+                self.include_live_images,
             )
         )
 
@@ -72,6 +74,7 @@ class LogZipPreview:
     vision_images_size: int = 0
     screenshot_images_size: int = 0
     other_images_size: int = 0
+    live_images_size: int = 0
     total_size: int = 0
 
 
@@ -201,6 +204,13 @@ class LogZipDialog(MessageBoxBase):
             row.addWidget(combo, 0)
             layout.addLayout(row)
 
+        self.live_images_checkbox = CheckBox(self.tr("live"), card)
+        self.live_images_checkbox.setChecked(True)
+        self.live_images_checkbox.setToolTip(
+            self.tr("Screenshots cached in the log panel, limited by Max log images.")
+        )
+        layout.addWidget(self.live_images_checkbox)
+
         return card
 
     def _build_images_card(self) -> SimpleCardWidget:
@@ -312,6 +322,9 @@ class LogZipDialog(MessageBoxBase):
                 self.other_text_logs_checkbox.setText(
                     f"{self.tr('other .log/.txt')} ({self._format_size(preview.other_text_logs_size)})"
                 )
+                self.live_images_checkbox.setText(
+                    f"{self.tr('live')} ({self._format_size(preview.live_images_size)})"
+                )
                 self.other_files_checkbox.setText(
                     f"{self.tr('other files')} ({self._format_size(preview.other_files_size)})"
                 )
@@ -349,6 +362,7 @@ class LogZipDialog(MessageBoxBase):
         self.cancel_button.clicked.connect(self._on_cancel_clicked)
 
         self.other_files_checkbox.toggled.connect(self._refresh_preview)
+        self.live_images_checkbox.toggled.connect(self._refresh_preview)
 
         for checkbox, combo in (
             (self.maafw_logs_checkbox, self.maafw_logs_combo),
@@ -373,6 +387,7 @@ class LogZipDialog(MessageBoxBase):
             include_vision_images=self.vision_images_checkbox.isChecked(),
             include_screenshot_images=self.screenshot_images_checkbox.isChecked(),
             include_other_images=self.other_images_checkbox.isChecked(),
+            include_live_images=self.live_images_checkbox.isChecked(),
             maafw_logs_time_range=self._combo_to_time_range(self.maafw_logs_combo),
             gui_logs_time_range=self._combo_to_time_range(self.gui_logs_combo),
             other_text_logs_time_range=self._combo_to_time_range(self.other_text_logs_combo),
@@ -392,6 +407,7 @@ class LogZipDialog(MessageBoxBase):
             self.gui_logs_checkbox,
             self.other_text_logs_checkbox,
             self.other_files_checkbox,
+            self.live_images_checkbox,
             self.on_error_images_checkbox,
             self.vision_images_checkbox,
             self.screenshot_images_checkbox,

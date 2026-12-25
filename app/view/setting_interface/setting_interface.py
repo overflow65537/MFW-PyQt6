@@ -1698,16 +1698,6 @@ class SettingInterface(QWidget):
             self.compatibility_group,
         )
 
-        self.log_zip_include_images_card = SwitchSettingCard(
-            FIF.PHOTO,
-            self.tr("Include images in log zip"),
-            self.tr(
-                "Include log images when generating log zip package. The number of images included equals the number displayed in the log interface."
-            ),
-            cfg.log_zip_include_images,
-            self.compatibility_group,
-        )
-
         # 初始化时计算描述（按每张图片200KB计算）
         initial_count = (
             cfg.get(cfg.log_max_images) if hasattr(cfg, "log_max_images") else 25
@@ -1738,7 +1728,6 @@ class SettingInterface(QWidget):
         self.compatibility_group.addSettingCard(self.multi_instance_card)
         self.compatibility_group.addSettingCard(self.multi_resource_adaptation_card)
         self.compatibility_group.addSettingCard(self.save_screenshot_card)
-        self.compatibility_group.addSettingCard(self.log_zip_include_images_card)
         self.compatibility_group.addSettingCard(self.log_max_images_card)
         self.add_setting_group(self.compatibility_group)
 

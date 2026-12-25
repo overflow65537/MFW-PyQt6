@@ -1714,7 +1714,7 @@ class MainWindow(MSFluentWindow):
             )
 
         live_entries = (
-            self._collect_live_images_for_zip(options) if options.include_other_images else []
+            self._collect_live_images_for_zip() if options.include_live_images else []
         )
         return file_entries, live_entries
 
@@ -1813,8 +1813,8 @@ class MainWindow(MSFluentWindow):
                 )
             )
 
-    def _collect_live_images_for_zip(self, options: LogZipOptions) -> list[LogZipLiveEntry]:
-        """收集日志面板中的实时图片，归入「其他图片」。"""
+    def _collect_live_images_for_zip(self) -> list[LogZipLiveEntry]:
+        """收集日志面板中的实时截图，作为独立的 live 分类打包。"""
         try:
             log_widget = getattr(
                 getattr(self, "TaskInterface", None), "log_output_widget", None
@@ -1900,7 +1900,7 @@ class MainWindow(MSFluentWindow):
             elif cat == "other_images":
                 preview.other_images_size += size
 
-        preview.other_images_size += sum(len(e.image_bytes) for e in live_entries)
+        preview.live_images_size += sum(len(e.image_bytes) for e in live_entries)
         preview.total_size = (
             preview.maafw_logs_size
             + preview.gui_logs_size
@@ -1910,6 +1910,7 @@ class MainWindow(MSFluentWindow):
             + preview.vision_images_size
             + preview.screenshot_images_size
             + preview.other_images_size
+            + preview.live_images_size
         )
         return preview
 
@@ -2009,92 +2010,6 @@ class MainWindow(MSFluentWindow):
             if not chunk:
                 break
             dest.write(chunk)
-
-    def _save_log_images_to_zip(self, zf: zipfile.ZipFile, errors: list[str]) -> None:
-        """将日志组件中的图片保存到压缩包的 live 文件夹中。"""
-        try:
-            # 获取日志组件实例
-            # 检查配置：如果未启用打包图片功能，则跳过
-            if not cfg.get(cfg.log_zip_include_images):
-                logger.debug("日志压缩包图片打包功能已关闭，跳过图片保存")
-                return
-
-            log_widget = getattr(
-                getattr(self, "TaskInterface", None), "log_output_widget", None
-            )
-            if not log_widget or not hasattr(log_widget, "collect_log_images"):
-                return
-
-            # 收集所有图片
-            image_map = log_widget.collect_log_images()
-            if not image_map:
-                return
-
-            # 获取所有日志条目的时间戳和任务名（用于文件名）
-            log_items = getattr(log_widget, "_log_items", [])
-            timestamps = []
-            task_names = []
-            for item in log_items:
-                data = getattr(item, "_data", None)
-                if data:
-                    timestamps.append(data.timestamp)
-                    task_names.append(data.task_name)
-                else:
-                    timestamps.append("")
-                    task_names.append("")
-
-            # 保存每张图片
-            for img_hash, (image_bytes, indices) in image_map.items():
-                if not image_bytes or image_bytes.isEmpty():
-                    continue
-
-                # 生成文件名
-                min_idx = min(indices)
-                max_idx = max(indices)
-
-                # 使用最小索引对应的时间戳和任务名
-                timestamp_str = (
-                    timestamps[min_idx]
-                    if min_idx < len(timestamps)
-                    else datetime.now().strftime("%H%M%S")
-                )
-                # 将时间戳中的冒号替换为下划线（文件名安全）
-                timestamp_str = timestamp_str.replace(":", "_")
-
-                # 获取任务名（如果多条日志共享，使用最小索引的任务名）
-                task_name = (
-                    task_names[min_idx] if min_idx < len(task_names) else "Unknown"
-                )
-                # 清理任务名中的文件名不安全字符（替换为下划线）
-                import re
-
-                safe_task_name = re.sub(r'[<>:"/\\|?*]', "_", task_name).strip()
-                safe_task_name = safe_task_name.replace(" ", "_")  # 空格也替换为下划线
-                if not safe_task_name:
-                    safe_task_name = "Unknown"
-
-                if len(indices) == 1:
-                    # 单条日志：序号+任务名+时间
-                    filename = f"{min_idx:04d}_{safe_task_name}_{timestamp_str}.jpg"
-                else:
-                    # 多条日志共享：最小序号+[最小序号-最大序号]+任务名+时间
-                    filename = f"{min_idx:04d}_[{min_idx:04d}-{max_idx:04d}]_{safe_task_name}_{timestamp_str}.jpg"
-
-                arcname = f"live/{filename}"
-
-                # 写入压缩包
-                try:
-                    raw_bytes = image_bytes.data()
-                    zf.writestr(arcname, raw_bytes)
-                    logger.debug(
-                        f"已保存日志图片到压缩包: {arcname} (绑定 {len(indices)} 条日志)"
-                    )
-                except Exception as exc:
-                    errors.append(f"{arcname} ({exc})")
-                    logger.warning(f"保存日志图片失败：{arcname} ({exc})")
-        except Exception as exc:
-            logger.exception("保存日志图片到压缩包时出错")
-            errors.append(f"live/图片保存失败 ({exc})")
 
     def _build_log_zip_filename(self) -> str:
         """生成日志压缩包文件名：资源名-资源版本-时间.zip"""
