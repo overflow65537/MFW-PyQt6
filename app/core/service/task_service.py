@@ -22,9 +22,6 @@ from app.core.run_rule import (
 )
 from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, POST_ACTION
 
-# 运行规则默认值（schema v2）。旧名保留为别名，避免外部代码 import 失败。
-DEFAULT_SPEEDRUN_CONFIG: Dict[str, Any] = default_run_rule_config()
-
 
 def _option_value(raw: Any) -> str:
     """读取 task_option 中的基础任务取值，兼容历史配置的 ``{"value": ...}`` 形态。"""

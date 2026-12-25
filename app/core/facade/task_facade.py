@@ -2,7 +2,7 @@ from typing import Any
 
 from app.core.facade._snapshot import snapshot
 from app.core.item import TaskItem
-from app.core.service.task_service import DEFAULT_SPEEDRUN_CONFIG, TaskService
+from app.core.service.task_service import TaskService
 
 
 class TaskFacade:
@@ -56,4 +56,4 @@ class TaskFacade:
         )
 
 
-__all__ = ["DEFAULT_SPEEDRUN_CONFIG", "TaskFacade"]
+__all__ = ["TaskFacade"]
