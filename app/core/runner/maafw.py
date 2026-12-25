@@ -174,6 +174,32 @@ from maa.context import ContextEventSink, Context
 # MaaFw 6.0 新增 Cancelled 通知；旧版绑定没有该枚举，按 None 兜底。
 _NOTIFICATION_CANCELLED = getattr(NotificationType, "Cancelled", None)
 
+
+def apply_reco_image_cache_limit() -> bool | None:
+    """按配置设置 MaaFw 识别图缓存字节上限；0 表示不限制，不调用原生接口。
+
+    返回 None 表示未调用（不限制或接口不可用），否则返回原生调用结果。
+    """
+    try:
+        limit_mb = int(cfg.get(cfg.reco_image_cache_limit_mb))
+    except (TypeError, ValueError):
+        limit_mb = 0
+    if limit_mb <= 0:
+        return None
+    setter = getattr(Tasker, "set_reco_image_cache_bytes", None)
+    if not callable(setter):
+        logger.warning("当前 MaaFw 版本不支持设置识别图缓存上限，已忽略")
+        return None
+    try:
+        applied = bool(setter(limit_mb * 1024 * 1024))
+    except Exception as exc:
+        logger.warning("设置识别图缓存上限失败（%s MB）: %s", limit_mb, exc)
+        return False
+    if not applied:
+        logger.warning("设置识别图缓存上限未生效（%s MB）", limit_mb)
+    return applied
+
+
 try:
     from maa.controller import PlayCoverController
 except ImportError:
@@ -1301,6 +1327,8 @@ class MaaFW(QObject):
         with self._lifecycle_lock:
             if self.tasker is None:
                 self.tasker = Tasker()
+                # MaaFw 6.0：识别图缓存上限是框架全局选项，需在任务发起前应用
+                apply_reco_image_cache_limit()
                 if self.maa_context_sink:
                     self.tasker.add_context_sink(self.maa_context_sink)
                 for sink in self._embedded_context_sinks:

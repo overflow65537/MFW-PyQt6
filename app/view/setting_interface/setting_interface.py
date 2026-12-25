@@ -1505,6 +1505,23 @@ class SettingInterface(QWidget):
 
         self.taskGroup.addSettingCard(self.gpu_acceleration_card)
 
+        self.reco_image_cache_limit_card = SliderSettingCard(
+            FIF.PHOTO,
+            self.tr("Recognition image cache limit"),
+            self.tr(
+                "Per-Tasker byte limit for cached recognition images, in MB "
+                "(0 means unlimited). Takes effect on the next task run."
+            ),
+            parent=self.taskGroup,
+            minimum=0,
+            maximum=4096,
+            step=64,
+            suffix=" MB",
+            config_item=cfg.reco_image_cache_limit_mb,
+        )
+
+        self.taskGroup.addSettingCard(self.reco_image_cache_limit_card)
+
         self.reset_task_layout_card = PrimaryPushSettingCard(
             text=self.tr("Reset"),
             icon=FIF.SYNC,
@@ -3364,4 +3381,3 @@ class SettingInterface(QWidget):
         """停止更新"""
         if self._updater and self._updater.isRunning():
             self._updater.stop()
-

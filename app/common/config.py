@@ -202,6 +202,9 @@ class Config(QConfig):
     monitor_capture_fps = RangeConfigItem(
         "Task", "monitor_capture_fps", 30, RangeValidator(1, 120)
     )  # 监控截图帧率（独立控制器连接，类型跟随主配置）
+    reco_image_cache_limit_mb = RangeConfigItem(
+        "Task", "reco_image_cache_limit_mb", 0, RangeValidator(0, 4096)
+    )  # 每个 Tasker 的识别图缓存字节上限（MB），0 表示不限制
     monitor_recognition_roi_enabled = ConfigItem(
         "Task", "monitor_recognition_roi_enabled", True, BoolValidator()
     )  # 监控预览叠加识别命中框（占用较多资源）
