@@ -249,16 +249,6 @@ class TestExtractOptionValueAndChildren(unittest.TestCase):
         self.assertEqual("Yes", actual)
         self.assertEqual(payload["branches"], branches)
 
-    def test_legacy_children_field_is_accepted(self):
-        payload = {
-            "value": "No",
-            "children": {"No": {"金兔子": {"value": {"数量": "1"}}}},
-        }
-        actual, branches = _extract_option_value_and_children(payload)
-        self.assertEqual("No", actual)
-        self.assertEqual(payload["children"], branches)
-
-
 class TestGetPipelineOverrideFromTaskOption(unittest.TestCase):
     def setUp(self):
         self.interface = _base_interface()

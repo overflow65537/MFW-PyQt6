@@ -13,7 +13,6 @@ from app.common.constants import (
     POST_ACTION,
 )
 from app.core.item import ConfigItem, TaskItem, CoreSignalBus
-from app.core.utils.option_branches_compat import normalize_config_item_branches
 
 
 class ConfigLoadError(RuntimeError):
@@ -356,10 +355,6 @@ class ConfigService:
         # 向后兼容：将历史 setting/global 选项统一迁移到 Resource.setting_options
         changed = self._migrate_global_options_storage(config)
         changed = self._ensure_base_task_order(config) or changed
-        # 向后兼容：将历史 `children` 字段更正为 `branches`
-        branches_changed = normalize_config_item_branches(config)
-        if branches_changed:
-            changed = True
         if changed:
             self.repo.save_config(config.item_id, config.to_dict())
         

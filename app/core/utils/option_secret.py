@@ -5,10 +5,6 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Callable, Mapping
 
-from app.core.utils.option_branches_compat import (
-    BRANCHES_FIELD,
-    LEGACY_CHILDREN_FIELD,
-)
 from app.core.utils.option_checkbox import resolve_option_name
 
 PASSWORD_MASK = "******"
@@ -115,12 +111,11 @@ def _transform_option_entry(
             )
         elif field_names and option_type == "input" and "value" not in result:
             result = _transform_input_payload(result, field_names, transform)
-        for branch_key in (BRANCHES_FIELD, LEGACY_CHILDREN_FIELD):
-            branches = result.get(branch_key)
-            if isinstance(branches, dict):
-                result[branch_key] = transform_option_tree(
-                    branches, interface_options, transform
-                )
+        branches = result.get("branches")
+        if isinstance(branches, dict):
+            result["branches"] = transform_option_tree(
+                branches, interface_options, transform
+            )
         return result
 
     if field_names and option_type == "input":

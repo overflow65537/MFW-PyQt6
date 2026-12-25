@@ -10,7 +10,6 @@ from qfluentwidgets import FlowLayout, TogglePushButton
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
-from app.core.utils.option_branches_compat import set_option_branches
 from app.core.utils.option_checkbox import (
     clamp_checkbox_selection,
     get_checkbox_limits,
@@ -268,7 +267,7 @@ class CheckBoxOptionItem(OptionItemBase):
                 group[config_key] = child_option
 
         if children_config:
-            set_option_branches(result, children_config)
+            result["branches"] = children_config
 
         return result
 

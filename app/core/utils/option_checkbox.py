@@ -7,8 +7,6 @@ from typing import Any, Iterable, Mapping
 
 import re
 
-from app.core.utils.option_branches_compat import get_option_branches
-
 _PRETASK_WIDGET_KEY = re.compile(r"^entry_\d+_(.+)$")
 
 
@@ -195,6 +193,8 @@ def _collect_from_map(
             if violation is not None:
                 violations.append(violation)
         if isinstance(value, dict):
-            for branch_value in get_option_branches(value).values():
-                if isinstance(branch_value, dict):
-                    _collect_from_map(branch_value, interface_options, violations)
+            branches = value.get("branches")
+            if isinstance(branches, dict):
+                for branch_value in branches.values():
+                    if isinstance(branch_value, dict):
+                        _collect_from_map(branch_value, interface_options, violations)

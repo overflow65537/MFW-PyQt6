@@ -21,7 +21,6 @@ from app.core.run_rule import (
     normalize_run_rule_config,
 )
 from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, POST_ACTION
-from app.core.utils.option_branches_compat import get_option_branches, set_option_branches
 
 # 运行规则默认值（schema v2）。旧名保留为别名，避免外部代码 import 失败。
 DEFAULT_SPEEDRUN_CONFIG: Dict[str, Any] = default_run_rule_config()
@@ -614,7 +613,7 @@ class TaskService:
         interface_options: Dict[str, Any],
     ) -> None:
         """更新 select/switch 类型选项的子选项可见性。"""
-        branches = get_option_branches(option_data)
+        branches = option_data.get("branches")
         if not isinstance(branches, dict):
             return
 
@@ -664,7 +663,7 @@ class TaskService:
         interface_options: Dict[str, Any],
     ) -> None:
         """更新 checkbox 类型选项的子选项可见性。"""
-        branches = get_option_branches(option_data)
+        branches = option_data.get("branches")
         if not isinstance(branches, dict):
             return
 
@@ -1021,7 +1020,7 @@ class TaskService:
                             branch_group[child_option_key] = child_entry
 
                     if branches:
-                        set_option_branches(option_result, branches)
+                        option_result["branches"] = branches
 
                     return option_result
                 else:
@@ -1067,7 +1066,7 @@ class TaskService:
                             branch_group[child_option_key] = child_entry
 
                     if branches:
-                        set_option_branches(option_result, branches)
+                        option_result["branches"] = branches
 
                     return option_result
 

@@ -5,7 +5,6 @@
 import warnings
 from typing import Dict, Any, Optional, TYPE_CHECKING
 from PySide6.QtWidgets import QWidget, QVBoxLayout
-from app.core.utils.option_branches_compat import get_option_branches
 from app.utils.logger import logger
 from app.view.task_interface.components.option_framework.items import (
     OptionItemBase,
@@ -204,7 +203,7 @@ class OptionFormWidget(QWidget):
                     # 如果有 value 字段，提取出来
                     if "value" in value:
                         # 先保存 children 配置，等设置完值后再应用
-                        children_config = get_option_branches(value)
+                        children_config = value.get("branches")
                         
                         # 设置选项值（这会触发 _update_children_visibility，只显示对应的子选项）
                         option_item.set_value(value["value"])
@@ -267,7 +266,7 @@ class OptionFormWidget(QWidget):
                 # 如果是配置格式（包含 value 字段）
                 if "value" in child_config:
                     # 先保存 children 配置
-                    children_config = get_option_branches(child_config)
+                    children_config = child_config.get("branches")
                     
                     # 设置子选项的值（这会触发子选项的 _update_children_visibility）
                     child_widget.set_value(child_config["value"])
@@ -451,4 +450,3 @@ class OptionFormWidget(QWidget):
             result[key] = option_item.get_simple_option()
         
         return result
-

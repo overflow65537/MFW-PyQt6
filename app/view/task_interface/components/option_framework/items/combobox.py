@@ -6,7 +6,6 @@ from typing import Any, Dict, Optional
 
 from qfluentwidgets import ComboBox
 
-from app.core.utils.option_branches_compat import set_option_branches
 from app.utils.logger import logger
 from .base import OptionItemBase, TooltipComboBox
 
@@ -178,7 +177,7 @@ class ComboBoxOptionItem(OptionItemBase):
                     group[config_key] = child_option
 
         if children_config:
-            set_option_branches(result, children_config)
+            result["branches"] = children_config
 
         return result
 

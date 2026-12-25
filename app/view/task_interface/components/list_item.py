@@ -37,7 +37,6 @@ from app.view.task_interface.components.marquee_label import OptionLabel
 from app.core.item import TaskItem, ConfigItem
 from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION, _PRETASK_
 from app.core.core import ServiceCoordinator
-from app.core.utils.option_branches_compat import get_option_branches
 
 
 class ClickableLabel(BodyLabel):
@@ -624,8 +623,8 @@ class TaskListItem(BaseListItem):
                         if display_value and display_value.strip():
                             result.append(display_value.strip())
 
-                # 递归处理 branches（兼容历史 children）
-                branches = get_option_branches(value)
+                # 递归处理 branches
+                branches = value.get("branches")
                 if branches and option_value is not None:
                     child_interface_options = None
                     if (

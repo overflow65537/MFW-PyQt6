@@ -10,7 +10,6 @@
 """
 
 from typing import Dict, Any, List, Optional
-from app.core.utils.option_branches_compat import get_option_branches
 from app.core.utils.hotkey_keycode import (
     hotkey_key_to_code,
     resolve_controller_type,
@@ -196,10 +195,12 @@ def get_pipeline_override_from_task_option(
             {
                 "低阶柜台": {
                     "value": "No",
-                    "children": {
-                        "低阶柜台_child_Yes_金兔子(低阶柜台)_0": {
-                            "value": "No",
-                            "hidden": true
+                    "branches": {
+                        "No": {
+                            "金兔子(低阶柜台)": {
+                                "value": "No",
+                                "hidden": true
+                            }
                         }
                     }
                 }
@@ -280,7 +281,7 @@ def _process_option_recursive(
     Args:
         options: interface 中的 option 配置
         option_name: 选项名称
-        option_value: 选项值（可能是字符串、字典或包含 value/children 的复杂格式）
+        option_value: 选项值（可能是字符串、字典或包含 value/branches 的复杂格式）
         merged_override: 合并结果字典（会被修改）
     """
     # 跳过内部状态/临时字段
@@ -374,7 +375,7 @@ def _extract_option_value_and_children(
         option_value: 选项值，可能是：
             - 字符串: "Yes"
             - 字典（input类型）: {"章节号": "4", "难度": "Hard"}
-            - 复杂格式: {"value": "No", "children": {...}}
+            - 复杂格式: {"value": "No", "branches": {...}}
         options: interface 中的 option 配置，用于区分 input 与 select/switch
         option_name: 当前选项名称
 
@@ -411,7 +412,9 @@ def _extract_option_value_and_children(
                         f" | option_type={option_type}"
                         f" | actual_type={type(actual_value)}"
                     )
-        branches = get_option_branches(option_value)
+        branches = option_value.get("branches")
+        if not isinstance(branches, dict):
+            branches = {}
         return actual_value, branches
 
     # 普通字典（input类型的值）
