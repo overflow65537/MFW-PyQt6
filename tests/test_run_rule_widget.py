@@ -307,6 +307,23 @@ def test_narrow_layout_wraps_labels_and_compacts_time_pickers(widget):
                 assert label_item.widget().wordWrap() is True
 
 
+def test_rule_number_spin_keeps_enough_text_area(widget, qapp):
+    widget.set_config(make_config(period="monthly", day=23, limit=5), emit=False)
+    widget.resize(311, 700)
+    widget.show()
+    qapp.processEvents()
+    try:
+        for spin, expected in ((widget.limit_spin, "5"), (widget.day_spin, "23")):
+            assert spin.value() == int(expected)
+            assert spin.lineEdit().text() == expected
+            assert spin.lineEdit().width() > 50
+            margins = spin.lineEdit().textMargins()
+            assert margins.left() > 0
+            assert margins.right() >= 80
+    finally:
+        widget.close()
+
+
 def test_run_rule_page_fits_narrow_option_card(qapp):
     translator = QTranslator(qapp)
     qm_path = (

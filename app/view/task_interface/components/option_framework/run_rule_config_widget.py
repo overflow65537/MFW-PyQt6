@@ -24,13 +24,13 @@ from qfluentwidgets import (
     LineEdit,
     SegmentedWidget,
     SimpleCardWidget,
-    SpinBox,
     SwitchButton,
     TimePicker,
 )
 
 from app.common.fluent_form import form_label
 from app.view.task_interface.components.elided_combo_box import ElidedComboBox
+from app.view.task_interface.components.readable_spin_box import ReadableSpinBox
 from app.core.run_rule import (
     CODE_INVALID_RULE,
     CODE_QUOTA_AVAILABLE,
@@ -146,7 +146,7 @@ class RunRuleConfigWidget(QWidget):
         self.form_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.config_layout.addWidget(self.form_widget)
 
-        self.limit_spin = SpinBox(self.form_widget)
+        self.limit_spin = ReadableSpinBox(self.form_widget)
         self.limit_spin.setRange(1, 999)
         self.limit_spin.setValue(1)
         self.form_layout.addRow(
@@ -198,7 +198,7 @@ class RunRuleConfigWidget(QWidget):
             self._row_label(self.tr("Weekday")), self.weekday_combo
         )
 
-        self.day_spin = SpinBox(self.form_widget)
+        self.day_spin = ReadableSpinBox(self.form_widget)
         self.day_spin.setRange(1, 31)
         self.day_spin.setValue(1)
         self.form_layout.addRow(
