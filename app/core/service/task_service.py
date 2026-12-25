@@ -572,7 +572,7 @@ class TaskService:
                     current_option["value"] = list(clamped)
                     # 更新 children 的 hidden 状态
                     self._update_children_visibility_checkbox(
-                        current_option, clamped, option_key, option_template, interface_options
+                        current_option, clamped, option_template
                     )
             elif option_type in ("select", "switch"):
                 # select/switch：规范为 case.name 字符串；兼容 JSON 中的数字/布尔
@@ -584,7 +584,7 @@ class TaskService:
                 if scalar is not None:
                     current_option["value"] = scalar
                     self._update_children_visibility_select(
-                        current_option, scalar, option_key, option_template, interface_options
+                        current_option, scalar, option_template
                     )
             elif option_type in ("input", "hotkey"):
                 # input/hotkey 类型：preset_value 应为 record<string, string>
@@ -608,9 +608,7 @@ class TaskService:
         self,
         option_data: Dict[str, Any],
         selected_case_name: str,
-        option_key: str,
         option_template: Dict[str, Any],
-        interface_options: Dict[str, Any],
     ) -> None:
         """更新 select/switch 类型选项的子选项可见性。"""
         branches = option_data.get("branches")
@@ -631,36 +629,23 @@ class TaskService:
             else:
                 continue
 
-            for index, child_option_key in enumerate(child_keys):
-                candidate_keys = [
-                    f"{option_key}_child_{case_name}_{child_option_key}_{index}",
-                    child_option_key,
-                ]
-                for child_key in candidate_keys:
-                    if child_key in branches and isinstance(branches[child_key], dict):
-                        if case_name == selected_case_name:
-                            branches[child_key].pop("hidden", None)
-                        else:
-                            branches[child_key]["hidden"] = True
-
-                grouped_children = branches.get(case_name)
-                if isinstance(grouped_children, dict):
-                    for nested_key, nested_value in grouped_children.items():
-                        if nested_key not in candidate_keys:
-                            continue
-                        if isinstance(nested_value, dict):
-                            if case_name == selected_case_name:
-                                nested_value.pop("hidden", None)
-                            else:
-                                nested_value["hidden"] = True
+            grouped_children = branches.get(case_name)
+            if not isinstance(grouped_children, dict):
+                continue
+            for child_option_key in child_keys:
+                nested_value = grouped_children.get(child_option_key)
+                if not isinstance(nested_value, dict):
+                    continue
+                if case_name == selected_case_name:
+                    nested_value.pop("hidden", None)
+                else:
+                    nested_value["hidden"] = True
 
     def _update_children_visibility_checkbox(
         self,
         option_data: Dict[str, Any],
         selected_case_names: List[str],
-        option_key: str,
         option_template: Dict[str, Any],
-        interface_options: Dict[str, Any],
     ) -> None:
         """更新 checkbox 类型选项的子选项可见性。"""
         branches = option_data.get("branches")
@@ -682,28 +667,17 @@ class TaskService:
             else:
                 continue
 
-            for index, child_option_key in enumerate(child_keys):
-                candidate_keys = [
-                    f"{option_key}_child_{case_name}_{child_option_key}_{index}",
-                    child_option_key,
-                ]
-                for child_key in candidate_keys:
-                    if child_key in branches and isinstance(branches[child_key], dict):
-                        if case_name in selected_set:
-                            branches[child_key].pop("hidden", None)
-                        else:
-                            branches[child_key]["hidden"] = True
-
-                grouped_children = branches.get(case_name)
-                if isinstance(grouped_children, dict):
-                    for nested_key, nested_value in grouped_children.items():
-                        if nested_key not in candidate_keys:
-                            continue
-                        if isinstance(nested_value, dict):
-                            if case_name in selected_set:
-                                nested_value.pop("hidden", None)
-                            else:
-                                nested_value["hidden"] = True
+            grouped_children = branches.get(case_name)
+            if not isinstance(grouped_children, dict):
+                continue
+            for child_option_key in child_keys:
+                nested_value = grouped_children.get(child_option_key)
+                if not isinstance(nested_value, dict):
+                    continue
+                if case_name in selected_set:
+                    nested_value.pop("hidden", None)
+                else:
+                    nested_value["hidden"] = True
 
     def reload_interface(self, interface: Dict[str, Any]):
         """刷新 interface 数据，用于热更新后同步"""

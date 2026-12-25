@@ -247,8 +247,6 @@ class CheckBoxOptionItem(OptionItemBase):
             config_key = child_name if child_name else child_key
             option_value = self.get_option_value_for_child_key(child_key) or child_key
             group = children_config.setdefault(str(option_value), {})
-            if config_key in group:
-                config_key = child_key
 
             # hidden 应由当前是否选中决定，避免父容器尚未显示时误判
             is_active = option_value in selected_set

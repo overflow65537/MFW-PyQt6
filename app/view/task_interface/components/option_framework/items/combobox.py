@@ -155,8 +155,6 @@ class ComboBoxOptionItem(OptionItemBase):
                 child_name = child_widget.config.get("name", "")
                 config_key = child_name if child_name else child_key
                 group = children_config.setdefault(str(option_value), {})
-                if config_key in group:
-                    config_key = child_key
 
                 # hidden 应由当前选中的 case 决定，避免父容器尚未显示时误判
                 is_active_child = child_key in active_child_keys

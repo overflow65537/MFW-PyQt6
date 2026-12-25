@@ -314,16 +314,6 @@ class OptionFormWidget(QWidget):
         search_option_values: set[str],
     ) -> tuple[Optional[str], Optional["OptionItemBase"]]:
         """根据配置 key 定位子选项，优先命中当前激活分支。"""
-        child_definitions = option_item.config.get("children", {})
-
-        if config_key in child_definitions:
-            return str(config_key), None
-
-        direct_widget = option_item.child_options.get(config_key)
-        if direct_widget:
-            option_value = option_item.get_option_value_for_child_key(config_key)
-            return (str(option_value) if option_value is not None else None), direct_widget
-
         for option_value in search_option_values:
             child_key = option_item._child_name_map.get((option_value, config_key))
             if child_key:
@@ -335,28 +325,6 @@ class OptionFormWidget(QWidget):
             return str(option_value), child_widget
 
         return None, None
-
-    def _is_grouped_children_branch(
-        self,
-        option_item: "OptionItemBase",
-        config_key: str,
-        child_cfg: Any,
-    ) -> bool:
-        """判断是否为新的按父分支分组的 children 结构。"""
-        if config_key not in option_item.config.get("children", {}):
-            return False
-        if not isinstance(child_cfg, dict):
-            return False
-        reserved_keys = {"value", "hidden", "children", "name"}
-        if any(key in child_cfg for key in reserved_keys):
-            return False
-
-        # 只有当分支内的每个键都能映射到该分支下的子控件时，才视为分组结构
-        for nested_key in child_cfg.keys():
-            child_key = option_item._child_name_map.get((config_key, nested_key))
-            if child_key is None:
-                return False
-        return True
 
     def _apply_child_entry(
         self,
@@ -395,9 +363,7 @@ class OptionFormWidget(QWidget):
     
     def _apply_children_config(self, option_item: "OptionItemBase", children_config: Dict[str, Any]):
         """
-        应用子选项配置，兼容多种配置格式：
-        1. config_key 是 option_value（如 "自行输入角色名"）
-        2. config_key 是 child_name（如 "输入A级角色名"）
+        应用按父分支分组的子选项配置：branches[父分支值][子选项名] = payload。
         会跳过标记为 hidden 的子选项。
         """
         if not children_config:
@@ -405,25 +371,17 @@ class OptionFormWidget(QWidget):
 
         active_option_values = self._get_active_child_option_values(option_item)
 
-        for config_key, child_cfg in children_config.items():
-            if self._is_grouped_children_branch(option_item, config_key, child_cfg):
-                branch_value = str(config_key)
-                for nested_key, nested_cfg in child_cfg.items():
-                    self._apply_child_entry(
-                        option_item,
-                        nested_key,
-                        nested_cfg,
-                        active_option_values,
-                        {branch_value},
-                    )
+        for branch_value, branch_cfg in children_config.items():
+            if not isinstance(branch_cfg, dict):
                 continue
-
-            self._apply_child_entry(
-                option_item,
-                config_key,
-                child_cfg,
-                active_option_values,
-            )
+            for nested_key, nested_cfg in branch_cfg.items():
+                self._apply_child_entry(
+                    option_item,
+                    nested_key,
+                    nested_cfg,
+                    active_option_values,
+                    {str(branch_value)},
+                )
     
     def get_options(self) -> Dict[str, Any]:
         """
@@ -440,7 +398,7 @@ class OptionFormWidget(QWidget):
     
     def get_simple_options(self) -> Dict[str, Any]:
         """
-        获取简单的选项值（不包含嵌套的 children 结构）
+        获取简单的选项值（不包含嵌套的 branches 结构）
         
         :return: 选项值字典
         """

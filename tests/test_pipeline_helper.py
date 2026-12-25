@@ -8,8 +8,6 @@ from unittest.mock import patch
 from app.common.constants import _RESOURCE_
 from app.core.utils.hotkey_keycode import hotkey_key_to_code
 from app.core.utils.pipeline_helper import (
-    ChildKeyParser,
-    LegacyChildKeyParser,
     _extract_option_value_and_children,
     get_controller_option_pipeline_override,
     get_pipeline_override_from_task_option,
@@ -176,21 +174,6 @@ def _base_interface() -> dict:
             }
         ],
     }
-
-
-class TestChildKeyParser(unittest.TestCase):
-    def test_new_format_returns_key_as_option_name(self):
-        parser = ChildKeyParser()
-        self.assertEqual("输入A级角色名", parser.extract_option_name("输入A级角色名"))
-
-    def test_legacy_format_extracts_child_name(self):
-        parser = LegacyChildKeyParser()
-        key = "低阶柜台_child_Yes_金兔子(低阶柜台)_0"
-        self.assertEqual("金兔子(低阶柜台)", parser.extract_option_name(key))
-
-    def test_legacy_format_falls_back_to_new_format(self):
-        parser = LegacyChildKeyParser()
-        self.assertEqual("子选项名", parser.extract_option_name("子选项名"))
 
 
 class TestExtractOptionValueAndChildren(unittest.TestCase):
