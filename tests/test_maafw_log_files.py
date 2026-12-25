@@ -20,9 +20,8 @@ from app.core.utils.maafw_log_files import (
 
 
 def test_recognizes_active_log_and_legacy_backups():
-    for name in ("maa.bak.log", "maafw.log.bak"):
-        assert is_maafw_log_name(name)
-        assert should_tail_trim(name)
+    assert is_maafw_log_name("maa.bak.log")
+    assert should_tail_trim("maa.bak.log")
 
     assert is_maafw_log_name("maafw.log")
     assert should_tail_trim("maafw.log")
@@ -51,6 +50,7 @@ def test_recognizes_rotated_backups_and_compressed_backups():
         "maa.bak.log.gz",
         "maafw.bak.2026-11-21_12-34-56.log.gz.2026-11-21_12-35-00.tmp",
         "maafw.bak.2026-11-21_12-34-56.log.bak",
+        "maafw.log.bak",
         "maafw.log.bak.gz",
     ],
 )
@@ -70,7 +70,6 @@ def test_iter_collects_old_and_new_maafw_logs(tmp_path: Path):
         "maafw.bak.2026-11-20_08-00-00.log",
         "maafw.bak.2026-11-21_09-30-00.log.gz",
         "maafw.log",
-        "maafw.log.bak",
     ]
     for name in expected:
         (tmp_path / name).write_bytes(b"log")

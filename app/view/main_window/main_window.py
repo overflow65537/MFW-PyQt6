@@ -1940,8 +1940,7 @@ class MainWindow(MSFluentWindow):
     ) -> None:
         """读取可能被占用的日志文件并写入压缩包。
 
-        对 maafw 的未压缩日志（``maafw.log`` 与旧备份 ``maa.bak.log`` /
-        ``maafw.log.bak``）做大小判断：
+        对 maafw 的未压缩日志（``maafw.log`` 与旧备份 ``maa.bak.log``）做大小判断：
         - 小于约 100MB：完整保存
         - 大于约 100MB：仅保留末尾约 100MB 的内容，并尽量按行对齐（从下一行开始截取）
 

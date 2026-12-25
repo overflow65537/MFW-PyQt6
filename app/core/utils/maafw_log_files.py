@@ -12,8 +12,6 @@ MaaFramework 的日志轮转规则随版本变过几轮：
 
 打包日志时按这些命名收集，并且只对未压缩的日志做「保留末尾 N MB」的截断：轮转
 备份本身已经受阈值约束，gzip 文件更是二进制，按行截断会直接损坏。
-
-（本仓库早期把备份记成 ``maafw.log.bak``，这个名字实际没人用过，仍按旧文件兼容。）
 """
 
 from __future__ import annotations
@@ -21,8 +19,8 @@ from __future__ import annotations
 from pathlib import Path
 
 ACTIVE_LOG_NAME = "maafw.log"
-# 历史命名：MaaFW 5.12 及更早是 maa.bak.log，MFW 早期误记的 maafw.log.bak 仍未清理
-LEGACY_BACKUP_LOG_NAMES = frozenset({"maa.bak.log", "maafw.log.bak"})
+# 历史命名：MaaFW 5.12 及更早是 maa.bak.log
+LEGACY_BACKUP_LOG_NAMES = frozenset({"maa.bak.log"})
 ROTATED_BACKUP_PREFIX = "maafw.bak."
 ROTATED_BACKUP_SUFFIXES = (".log", ".log.gz")
 
