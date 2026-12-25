@@ -51,5 +51,95 @@ class CallbackLogProcessorTaskSignalTests(unittest.TestCase):
         self.assertEqual([], self.logs)
 
 
+class CallbackLogProcessorResourceSignalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.events = RunnerEvents()
+        self.processor = CallbackLogProcessor(self.events)
+        self.logs: list[tuple[str, str]] = []
+        self.events.log_output.connect(
+            lambda level, text: self.logs.append((level, text))
+        )
+
+    def test_resource_failed_without_errors_keeps_original_message(self):
+        self.processor._on_callback({"name": "resource", "status": 3})
+        self.processor._on_callback(
+            {
+                "name": "resource",
+                "status": 3,
+                "res_id": 7,
+                "path": "bundle",
+                "errors": None,
+            }
+        )
+        self.processor._on_callback(
+            {"name": "resource", "status": 3, "errors": []}
+        )
+
+        self.assertEqual(
+            [
+                ("ERROR", "Resource Loading Failed"),
+                ("ERROR", "Resource Loading Failed"),
+                ("ERROR", "Resource Loading Failed"),
+            ],
+            self.logs,
+        )
+
+    def test_resource_failed_with_errors_emits_total_and_first_three(self):
+        errors = [
+            {
+                "code": "path_not_found",
+                "file": "pipeline/a.json",
+                "pointer": "/task/0",
+            },
+            {
+                "code": "duplicate_node",
+                "node": "ClickStart",
+                "field": "recognition",
+            },
+            {
+                "code": "node_reference_not_found",
+                "node": "Next",
+                "target": "Missing",
+                "extra": "ignored",
+            },
+            {"code": "load_failed"},
+        ]
+
+        self.processor._on_callback(
+            {
+                "name": "resource",
+                "status": 3,
+                "res_id": 7,
+                "path": "bundle",
+                "errors": errors,
+            }
+        )
+
+        self.assertEqual(5, len(self.logs))
+        self.assertTrue(all(level == "ERROR" for level, _text in self.logs))
+        self.assertEqual("Resource Loading Failed", self.logs[0][1])
+        self.assertIn("4", self.logs[1][1])
+        self.assertIn("3", self.logs[1][1])
+        self.assertEqual(
+            "1. path_not_found file=pipeline/a.json pointer=/task/0",
+            self.logs[2][1],
+        )
+        self.assertEqual(
+            "2. duplicate_node node=ClickStart field=recognition",
+            self.logs[3][1],
+        )
+        self.assertEqual(
+            "3. node_reference_not_found node=Next target=Missing",
+            self.logs[4][1],
+        )
+        self.assertFalse(
+            any("load_failed" in text for _level, text in self.logs)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

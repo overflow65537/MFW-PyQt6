@@ -369,7 +369,16 @@ class MaaResourceEventSink(ResourceEventSink):
         detail: ResourceEventSink.ResourceLoadingDetail,
     ):
         if self._emit_callback is not None:
-            self._emit_callback({"name": "resource", "status": noti_type.value})
+            # 保持 name/status 键不变；补充 6.0 的加载诊断字段（旧版绑定按 None/空值兜底）
+            self._emit_callback(
+                {
+                    "name": "resource",
+                    "status": noti_type.value,
+                    "res_id": getattr(detail, "res_id", None),
+                    "path": getattr(detail, "path", ""),
+                    "errors": getattr(detail, "errors", None),
+                }
+            )
 
 
 class MaaTaskerEventSink(TaskerEventSink):

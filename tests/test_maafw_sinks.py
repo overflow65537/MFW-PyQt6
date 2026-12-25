@@ -9,7 +9,11 @@ from unittest.mock import patch
 from maa.event_sink import NotificationType
 
 from app.common.config import cfg
-from app.core.runner.maafw import MaaContextSink, TaskRunResult
+from app.core.runner.maafw import (
+    MaaContextSink,
+    MaaResourceEventSink,
+    TaskRunResult,
+)
 
 
 class TaskRunResultTests(unittest.TestCase):
@@ -59,6 +63,54 @@ class MaaContextSinkRecognitionRoiTests(unittest.TestCase):
             )
 
         self.assertEqual([], self.payloads)
+
+
+class MaaResourceSinkPayloadTests(unittest.TestCase):
+    def test_failed_loading_payload_carries_diagnostics(self):
+        payloads: list[dict] = []
+        sink = MaaResourceEventSink(payloads.append)
+        errors = [
+            {"code": "path_not_found", "file": "pipeline/a.json"},
+            {"code": "duplicate_node", "node": "ClickStart", "field": "recognition"},
+        ]
+        detail = SimpleNamespace(
+            res_id=3, path="C:/bundle/pipeline", errors=errors
+        )
+
+        sink.on_resource_loading(None, NotificationType.Failed, detail)
+
+        self.assertEqual(
+            [
+                {
+                    "name": "resource",
+                    "status": 3,
+                    "res_id": 3,
+                    "path": "C:/bundle/pipeline",
+                    "errors": errors,
+                }
+            ],
+            payloads,
+        )
+
+    def test_succeeded_loading_payload_keeps_name_and_status(self):
+        payloads: list[dict] = []
+        sink = MaaResourceEventSink(payloads.append)
+        detail = SimpleNamespace(res_id=3, path="C:/bundle/pipeline", errors=None)
+
+        sink.on_resource_loading(None, NotificationType.Succeeded, detail)
+
+        self.assertEqual(
+            [
+                {
+                    "name": "resource",
+                    "status": 2,
+                    "res_id": 3,
+                    "path": "C:/bundle/pipeline",
+                    "errors": None,
+                }
+            ],
+            payloads,
+        )
 
 
 if __name__ == "__main__":

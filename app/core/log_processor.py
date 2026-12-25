@@ -4,10 +4,13 @@ MFW-ChainFlow Assistant
 作者:overflow65537
 """
 
+from collections.abc import Mapping
+
 from PySide6.QtCore import QObject
 from app.core.item import RunnerEvents
 from app.core.service.interface_manager import get_interface_manager
 from app.common.config import cfg
+from app.utils.logger import logger
 
 
 class CallbackLogProcessor(QObject):
@@ -41,7 +44,7 @@ class CallbackLogProcessor(QObject):
 
         # 处理资源加载信号
         if signal_name == "resource":
-            self._handle_resource_signal(status)
+            self._handle_resource_signal(status, signal)
 
         # 处理控制器/模拟器连接信号
         elif signal_name == "controller":
@@ -69,12 +72,49 @@ class CallbackLogProcessor(QObject):
                 return
             self.runner_events.monitor_recognition_roi.emit(signal)
 
-    def _handle_resource_signal(self, status: int):
-        """处理资源加载信号 - 只输出失败"""
+    # 资源加载失败诊断：按顺序展示单条错误里的关键定位字段
+    _RESOURCE_ERROR_FIELDS = ("file", "node", "field", "target", "pointer")
+    MAX_RESOURCE_ERRORS_TO_SHOW = 3
+
+    def _handle_resource_signal(self, status: int, signal: dict | None = None):
+        """处理资源加载信号 - 只输出失败（6.0 起附带结构化 errors 诊断）"""
         # status: 1=Starting, 2=Succeeded, 3=Failed
-        if status == 3:
-            message = self.tr("Resource Loading Failed")
-            self.runner_events.log_output.emit("ERROR", message)
+        if status != 3:
+            return
+        message = self.tr("Resource Loading Failed")
+        self.runner_events.log_output.emit("ERROR", message)
+        errors = signal.get("errors") if isinstance(signal, dict) else None
+        if not isinstance(errors, list) or not errors:
+            return
+        logger.debug(
+            "资源加载失败诊断: res_id=%s path=%s error_count=%s",
+            signal.get("res_id"),
+            signal.get("path"),
+            len(errors),
+        )
+        shown = errors[: self.MAX_RESOURCE_ERRORS_TO_SHOW]
+        summary = self.tr(
+            "Resource loading errors ({} in total, showing first {}):"
+        ).format(len(errors), len(shown))
+        self.runner_events.log_output.emit("ERROR", summary)
+        for index, error in enumerate(shown, start=1):
+            self.runner_events.log_output.emit(
+                "ERROR", f"{index}. {self._format_resource_error(error)}"
+            )
+
+    @classmethod
+    def _format_resource_error(cls, error: object) -> str:
+        """把单条资源错误压成一行：code + 存在的定位字段。"""
+        if not isinstance(error, Mapping):
+            return str(error)
+        code = error.get("code") or "unknown"
+        parts = [str(code)]
+        for field_name in cls._RESOURCE_ERROR_FIELDS:
+            value = error.get(field_name)
+            if value is None or value == "":
+                continue
+            parts.append(f"{field_name}={value}")
+        return " ".join(parts)
 
     def _handle_controller_signal(self, status: int):
         """处理控制器/模拟器连接信号 - 只输出开始和失败"""
