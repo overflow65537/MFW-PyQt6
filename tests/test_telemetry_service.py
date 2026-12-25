@@ -516,5 +516,116 @@ class TestTaskTerminalStatus(unittest.TestCase):
         self.assertTrue(task_span.finished)
 
 
+class TestObservabilityEnhancements(unittest.TestCase):
+    def test_transition_never_resolves_as_node_span(self):
+        details = {"focus": {"Node.Transition": {"trace": True}}}
+        self.assertFalse(resolve_trace(details, "Node.Transition"))
+        self.assertTrue(should_process_node("Node.Transition", {}))
+
+    def test_cancelled_only_processed_with_explicit_focus_trace(self):
+        self.assertFalse(should_process_node("Node.Action.Cancelled", {}))
+        self.assertFalse(resolve_trace({}, "Node.Action.Cancelled"))
+        focused = {"focus": {"Node.Action.Cancelled": {"trace": True}}}
+        self.assertTrue(should_process_node("Node.Action.Cancelled", focused))
+        self.assertTrue(resolve_trace(focused, "Node.Action.Cancelled"))
+        focused_off = {"focus": {"Node.Action.Cancelled": {"trace": False}}}
+        self.assertFalse(
+            should_process_node("Node.Action.Cancelled", focused_off)
+        )
+
+    def test_existing_pipeline_node_gates_unchanged(self):
+        self.assertTrue(should_process_node("Node.PipelineNode.Starting", {}))
+        self.assertTrue(should_process_node("Node.PipelineNode.Failed", {}))
+        self.assertFalse(should_process_node("Node.PipelineNode.Cancelled", {}))
+
+    def test_cancelled_node_span_status_and_runtime_fields(self):
+        fake_sentry = FakeSentry()
+        service = _make_service(fake_sentry)
+        service.on_run_start(["Task"])
+        service.prepare_task("Entry", {})
+        service.on_task_start(42, "Entry")
+        service.on_node_event(
+            "Node.Action.Cancelled",
+            {
+                "task_id": 42,
+                "node_id": 7,
+                "name": "NodeA",
+                "focus": {"Node.Action.Cancelled": {"trace": True}},
+                "reason": "cancelled",
+                "context_id": 11,
+                "parent_task_id": 42,
+            },
+        )
+
+        task_span = fake_sentry.transaction.children[0]
+        node_span = task_span.children[0]
+        self.assertEqual("mfw.node", node_span.op)
+        self.assertEqual("cancelled", node_span.status)
+        self.assertTrue(node_span.finished)
+        self.assertEqual("cancelled", node_span.data["reason"])
+        self.assertEqual(11, node_span.data["context_id"])
+        self.assertEqual(42, node_span.data["parent_task_id"])
+
+    def test_succeeded_and_failed_node_span_status_unchanged(self):
+        fake_sentry = FakeSentry()
+        service = _make_service(fake_sentry)
+        service.on_run_start(["Task"])
+        service.prepare_task("Entry", {})
+        service.on_task_start(42, "Entry")
+        service.on_node_event(
+            "Node.PipelineNode.Succeeded",
+            {
+                "task_id": 42,
+                "node_id": 7,
+                "name": "NodeA",
+                "focus": {"Node.PipelineNode.Succeeded": {"trace": True}},
+                "reason": "matched",
+            },
+        )
+        service.on_node_event(
+            "Node.PipelineNode.Failed",
+            {
+                "task_id": 42,
+                "node_id": 8,
+                "name": "NodeB",
+                "reason": "recognition_timeout",
+            },
+        )
+
+        task_span = fake_sentry.transaction.children[0]
+        self.assertEqual("ok", task_span.children[0].status)
+        self.assertEqual("matched", task_span.children[0].data["reason"])
+        self.assertEqual("internal_error", task_span.children[1].status)
+        self.assertEqual(
+            "recognition_timeout", task_span.children[1].data["reason"]
+        )
+        self.assertNotIn("context_id", task_span.children[1].data)
+
+    def test_transition_updates_task_span_without_creating_node_span(self):
+        fake_sentry = FakeSentry()
+        service = _make_service(fake_sentry)
+        service.on_run_start(["Task"])
+        service.prepare_task("Entry", {})
+        service.on_task_start(42, "Entry")
+        service.on_node_event(
+            "Node.Transition",
+            {
+                "task_id": 42,
+                "from": "NodeA",
+                "to": "NodeB",
+                "reason": "matched",
+            },
+        )
+
+        task_span = fake_sentry.transaction.children[0]
+        self.assertEqual([], task_span.children)
+        self.assertEqual("NodeA", task_span.data["transition_from"])
+        self.assertEqual("NodeB", task_span.data["transition_to"])
+        self.assertEqual("matched", task_span.data["transition_reason"])
+        self.assertEqual(
+            0, service._default_trace_state.traced_nodes.get(42, 0)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

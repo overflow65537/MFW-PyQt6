@@ -205,7 +205,8 @@ class MaaContextSink(ContextEventSink):
     def on_raw_notification(self, context: Context, msg: str, details: dict):
         # 节点遥测与 focus 展示解耦：即使没有 focus/content，也把原始节点结果
         # 交给 Core 侧 TelemetryService 按 focus.trace 决定是否上报。
-        if msg.startswith("Node."):
+        # MaaFw 6.0：Context.Task.* 同样转发，供上层观测上下文任务生命周期。
+        if msg.startswith("Node.") or msg.startswith("Context.Task."):
             self._emit({"name": "node", "message": msg, "details": details})
 
         focus_entry = (details.get("focus") or {}).get(msg)

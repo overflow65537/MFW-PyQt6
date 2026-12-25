@@ -113,5 +113,47 @@ class MaaResourceSinkPayloadTests(unittest.TestCase):
         )
 
 
+class MaaContextSinkRawForwardingTests(unittest.TestCase):
+    def setUp(self):
+        self.payloads: list[dict] = []
+        self.sink = MaaContextSink(self.payloads.append)
+
+    def test_forwards_node_transition(self):
+        details = {
+            "task_id": 1,
+            "from": "NodeA",
+            "to": "NodeB",
+            "reason": "matched",
+        }
+        self.sink.on_raw_notification(None, "Node.Transition", details)
+
+        self.assertEqual(
+            [{"name": "node", "message": "Node.Transition", "details": details}],
+            self.payloads,
+        )
+
+    def test_forwards_context_task_messages(self):
+        details = {"task_id": 1, "entry": "Entry", "reason": "completed"}
+        self.sink.on_raw_notification(None, "Context.Task.Succeeded", details)
+
+        self.assertEqual(
+            [
+                {
+                    "name": "node",
+                    "message": "Context.Task.Succeeded",
+                    "details": details,
+                }
+            ],
+            self.payloads,
+        )
+
+    def test_ignores_unrelated_messages(self):
+        self.sink.on_raw_notification(
+            None, "Controller.Action.Succeeded", {"task_id": 1}
+        )
+
+        self.assertEqual([], self.payloads)
+
+
 if __name__ == "__main__":
     unittest.main()

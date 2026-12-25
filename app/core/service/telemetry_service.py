@@ -35,10 +35,16 @@ MAX_TRACED_NODES_PER_TASK = 1000
 
 def resolve_trace(details: Mapping[str, Any], message: str) -> bool:
     """解析 PI v2.9.1 focus.trace 的有效值。"""
+    if message == "Node.Transition":
+        # 流转事件只更新已有 task span，不创建节点 span
+        return False
     focus = details.get("focus")
     entry = focus.get(message) if isinstance(focus, Mapping) else None
     if isinstance(entry, Mapping) and isinstance(entry.get("trace"), bool):
         return bool(entry["trace"])
+    if message.endswith(".Cancelled"):
+        # MaaFw 6.0 取消事件默认不建 span，需显式 trace 才处理
+        return False
     return message == "Node.PipelineNode.Failed"
 
 
@@ -46,10 +52,16 @@ def should_process_node(message: str, details: Mapping[str, Any]) -> bool:
     """过滤无需参与遥测的高频 Node 回调。"""
     if message in ("Node.PipelineNode.Starting", "Node.PipelineNode.Failed"):
         return True
+    if message == "Node.Transition":
+        # 只更新已有 task span 的最近流转字段，不新建 span，也不依赖 focus
+        return True
     if not message.startswith("Node."):
         return False
     focus = details.get("focus")
     entry = focus.get(message) if isinstance(focus, Mapping) else None
+    if message.endswith(".Cancelled"):
+        # Cancelled 仅当 focus 显式声明 trace=True 时处理
+        return isinstance(entry, Mapping) and entry.get("trace") is True
     return isinstance(entry, Mapping) and "trace" in entry
 
 
@@ -455,6 +467,9 @@ class TelemetryService(QObject):
         ):
             return
         state = _state or self._default_trace_state
+        if message == "Node.Transition":
+            self._record_node_transition(state, details)
+            return
         task_id = self._coerce_int(details.get("task_id"))
         node_id = self._coerce_int(details.get("node_id"))
         if task_id is None:
@@ -493,6 +508,10 @@ class TelemetryService(QObject):
                 self._set_data(span, "task_id", task_id)
                 if node_id is not None:
                     self._set_data(span, "node_id", node_id)
+                for key in ("reason", "context_id", "parent_task_id"):
+                    value = details.get(key)
+                    if value is not None:
+                        self._set_data(span, key, value)
                 search_node = str(details.get("name", "") or "")
                 if hit_name and search_node and search_node != hit_name:
                     self._set_data(span, "search_node", search_node)
@@ -509,10 +528,48 @@ class TelemetryService(QObject):
                     )
                 self._finish_span(
                     span,
-                    "internal_error" if message.endswith(".Failed") else "ok",
+                    "internal_error"
+                    if message.endswith(".Failed")
+                    else "cancelled"
+                    if message.endswith(".Cancelled")
+                    else "ok",
                 )
             except Exception as exc:
                 logger.debug("创建节点遥测 Span 失败: %s", exc)
+
+    def _record_node_transition(
+        self,
+        state: _TraceState,
+        details: Mapping[str, Any],
+    ) -> None:
+        """把最近一次 Node.Transition 写入已有 task span，不新建 span。"""
+        with self._lock:
+            task_id = self._coerce_int(details.get("task_id"))
+            span = state.task_spans.get(task_id) if task_id is not None else None
+            if span is None and state.active_task_id is not None:
+                span = state.task_spans.get(state.active_task_id)
+            if span is None:
+                span = state.transaction
+            if span is None:
+                return
+            transition_from = details.get("from")
+            transition_to = details.get("to")
+            transition_reason = details.get("reason")
+            self._set_data(
+                span,
+                "transition_from",
+                "" if transition_from is None else str(transition_from),
+            )
+            self._set_data(
+                span,
+                "transition_to",
+                "" if transition_to is None else str(transition_to),
+            )
+            self._set_data(
+                span,
+                "transition_reason",
+                "" if transition_reason is None else str(transition_reason),
+            )
 
     def on_run_finished(self, *, _state: _TraceState | None = None) -> None:
         state = _state or self._default_trace_state
