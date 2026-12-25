@@ -498,14 +498,6 @@ class ConfigService:
             self.signal_bus.option_updated.emit(dict(setting_options))
         return success
 
-    def get_current_global_options(self) -> Dict[str, Any]:
-        """兼容旧 API：全局选项现从 Setting 任务读取。"""
-        return self.get_current_setting_options()
-
-    def update_current_global_options(self, global_options: Dict[str, Any]) -> bool:
-        """兼容旧 API：全局选项现写入 Setting 任务。"""
-        return self.update_current_setting_options(global_options)
-
     def delete_config(self, config_id: str) -> bool:
         """删除配置（禁止删除最后一个配置）"""
         if self._main_config is None:
