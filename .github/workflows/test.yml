@@ -44,5 +44,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      - name: Build translations
+        run: python tools/lrelease.py
+
       - name: Run application tests
         run: python -m pytest tests -q
