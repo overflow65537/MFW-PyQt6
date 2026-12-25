@@ -53,12 +53,12 @@ class SwitchOptionItem(OptionItemBase):
         self.control_widget = SwitchButton(parent=self)
 
         # 保存选项映射关系
-        self._option_map = {"是": "Yes", "否": "No"}
-        self._reverse_option_map = {"Yes": "是", "No": "否"}
+        self._option_map = {self.tr("Yes"): "Yes", self.tr("No"): "No"}
+        self._reverse_option_map = {"Yes": self.tr("Yes"), "No": self.tr("No")}
 
         # 设置开关按钮的文本标签
-        self.control_widget.setOnText("是")
-        self.control_widget.setOffText("否")
+        self.control_widget.setOnText(self._reverse_option_map["Yes"])
+        self.control_widget.setOffText(self._reverse_option_map["No"])
 
         # 将开关按钮添加到水平布局
         switch_layout.addWidget(self.control_widget)

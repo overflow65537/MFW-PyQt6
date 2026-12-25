@@ -1,6 +1,6 @@
 import re
 
-from PySide6.QtCore import QRunnable, QThreadPool, QTimer, Signal, QObject
+from PySide6.QtCore import QCoreApplication, QRunnable, QThreadPool, QTimer, Signal, QObject
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
 
 from qfluentwidgets import ToolButton
@@ -68,8 +68,11 @@ def collect_controller_devices(controller_type: str) -> dict:
             }
             if ctrl_type == "macos":
                 entry["window_id"] = str(device.hwnd)
+            window_title = device.window_name or QCoreApplication.translate(
+                "DeviceFinderWidget", "Unknown Window"
+            )
             device_mapping[
-                f"{device.window_name or 'Unknow Window'}({device.hwnd})"
+                f"{window_title}({device.hwnd})"
             ] = entry
 
     return _sanitize_device_mapping(device_mapping)

@@ -833,6 +833,16 @@ You downloaded the single UI, please download the resource file from the corresp
             <source>parse notice key error: {}，please save again.</source>
             <translation>解析通知金鑰錯誤：{}，請重新儲存。</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="46" />
+            <source>Test Title</source>
+            <translation>測試標題</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="47" />
+            <source>Test Text</source>
+            <translation>測試文字</translation>
+        </message>
     </context>
     <context>
         <name>BaseUpdate</name>
@@ -1221,6 +1231,16 @@ The following configurations using this bundle will also be deleted:
             <location filename="../core/log_processor.py" line="100" />
             <source>Task execution failed: </source>
             <translation>任務執行失敗：</translation>
+        </message>
+        <message>
+            <location filename="../core/log_processor.py" line="97" />
+            <source>Resource loading errors ({} in total, showing first {}):</source>
+            <translation>資源載入錯誤（共 {} 個，顯示前 {} 個）：</translation>
+        </message>
+        <message>
+            <location filename="../core/log_processor.py" line="143" />
+            <source>Task execution cancelled: </source>
+            <translation>任務執行已取消：</translation>
         </message>
     </context>
     <context>
@@ -1942,6 +1962,31 @@ Admin rights: Not required.</source>
             <source>No devices were found for current controller type.</source>
             <translation>未找到當前控制器類型的裝置。</translation>
         </message>
+        <message>
+            <location filename="../view/task_interface/components/option_widget_mixin/controller_setting_mixin.py" line="1511" />
+            <source>Deferred window bind (BindTarget)</source>
+            <translation>延遲視窗綁定（BindTarget）</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_widget_mixin/controller_setting_mixin.py" line="1616" />
+            <source>Trust and load custom controller library</source>
+            <translation>信任並載入自訂控制器程式庫</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_widget_mixin/controller_setting_mixin.py" line="1637" />
+            <source>Wlr/ExtImage Wayland Socket Path</source>
+            <translation>Wlr/ExtImage Wayland Socket 路徑</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_widget_mixin/controller_setting_mixin.py" line="1643" />
+            <source>Weston Socket Path</source>
+            <translation>Weston Socket 路徑</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_widget_mixin/controller_setting_mixin.py" line="1650" />
+            <source>Use Win32 VK Key Codes</source>
+            <translation>使用 Win32 VK 按鍵代碼</translation>
+        </message>
     </context>
     <context>
         <name>DashboardInterface</name>
@@ -2138,6 +2183,26 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <location filename="../view/task_interface/components/log_item_widget.py" line="206" />
             <source>Log Image</source>
             <translation>記錄圖片</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/log_item_widget.py" line="117" />
+            <source>INFO</source>
+            <translation>資訊</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/log_item_widget.py" line="118" />
+            <source>WARNING</source>
+            <translation>警告</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/log_item_widget.py" line="119" />
+            <source>ERROR</source>
+            <translation>錯誤</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/log_item_widget.py" line="120" />
+            <source>CRITICAL</source>
+            <translation>嚴重</translation>
         </message>
     </context>
     <context>
@@ -2363,6 +2428,16 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <location filename="../view/main_window/log_zip_dialog.py" line="441" />
             <source>Select at least one log or image category.</source>
             <translation>請至少選擇一個日誌或圖片類別。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/log_zip_dialog.py" line="207" />
+            <source>live</source>
+            <translation>即時</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/log_zip_dialog.py" line="210" />
+            <source>Screenshots cached in the log panel, limited by Max log images.</source>
+            <translation>截圖已快取於日誌面板，受最大日誌圖片數限制。</translation>
         </message>
     </context>
     <context>
@@ -2716,6 +2791,11 @@ Supported controllers in the current resource: {controllers}</source>
             <location filename="../view/main_window/main_window.py" line="3126" />
             <source>Please wait...</source>
             <translation>請稍候...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/main_window.py" line="831" />
+            <source>Settings page is not ready, cannot apply update</source>
+            <translation>設定頁面尚未就緒，無法套用更新</translation>
         </message>
     </context>
     <context>
@@ -5060,6 +5140,88 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>Auto updating in %1 s</source>
             <translation>自動更新於 %1 秒後</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1418" />
+            <location filename="../view/setting_interface/setting_interface.py" line="2612" />
+            <source>OneBot Notification Enabled</source>
+            <translation>OneBot 通知已啟用</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1420" />
+            <location filename="../view/setting_interface/setting_interface.py" line="2614" />
+            <source>OneBot Notification Disabled</source>
+            <translation>OneBot 通知已停用</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1425" />
+            <source>OneBot</source>
+            <translation>OneBot</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1444" />
+            <source>When enabled and a controller is available, supported channels receive a screenshot; unsupported channels send the message body only</source>
+            <translation>啟用且控制器可用時，支援的頻道會收到截圖；不支援的頻道僅傳送訊息內容</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1510" />
+            <source>Recognition image cache limit</source>
+            <translation>辨識圖片快取上限</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1512" />
+            <source>Per-Tasker byte limit for cached recognition images, in MB (0 means unlimited). Takes effect on the next task run.</source>
+            <translation>每個 Tasker 的辨識圖片快取位元組上限，單位為 MB（0 表示無限制）。於下次任務執行時生效。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1527" />
+            <source>Enable WeChatOCR</source>
+            <translation>啟用 WeChatOCR</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1529" />
+            <source>Use the optional WeChatOCR engine for recognition. Requires the WeChatOCR SDK (Windows x64 / Linux x64); usually slower than PPOCR.</source>
+            <translation>使用選用的 WeChatOCR 引擎進行辨識。需要 WeChatOCR SDK（Windows x64 / Linux x64）；通常比 PPOCR 慢。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1540" />
+            <source>WeChatOCR config (JSON)</source>
+            <translation>WeChatOCR 設定（JSON）</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1542" />
+            <source>Optional JSON object passed to configure_wechat_ocr; leave empty for auto discovery.</source>
+            <translation>傳遞給 configure_wechat_ocr 的選用 JSON 物件；留空則自動探索。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="1549" />
+            <source>Optional JSON object, e.g. {"model_dir": "..."}</source>
+            <translation>選用 JSON 物件，例如 {"model_dir": "..."}</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="2809" />
+            <source>Updater is already starting</source>
+            <translation>更新程式已在啟動中</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="2823" />
+            <source>Update package not found</source>
+            <translation>找不到更新套件</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="2830" />
+            <source>Unsupported update package. Please drop a zip / tar.gz / 7z archive.</source>
+            <translation>不支援的更新套件。請拖放 zip / tar.gz / 7z 壓縮檔。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="2838" />
+            <source>Failed to prepare local update package: {}</source>
+            <translation>準備本機更新套件失敗：{}</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/setting_interface.py" line="2844" />
+            <source>Local update package ready</source>
+            <translation>本機更新套件已就緒</translation>
+        </message>
     </context>
     <context>
         <name>RunRuleConfigWidget</name>
@@ -6165,6 +6327,113 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Run rule skipped task '{}': {}</source>
             <translation>任務「{}」被運作規則跳過：{}</translation>
         </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="1946" />
+            <source>Option "{name}" requires at least {count} selected items</source>
+            <translation>選項「{name}」至少需要選取 {count} 個項目</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="1949" />
+            <source>Option "{name}" allows at most {count} selected items</source>
+            <translation>選項「{name}」最多允許選取 {count} 個項目</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3289" />
+            <source>Win32 deferred bind: connecting with empty handle; start the app via pipeline or externally</source>
+            <translation>Win32 延遲綁定：以空控制代碼連線；請透過 pipeline 或外部方式啟動應用程式</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3733" />
+            <source>Custom controller library path is empty, please check interface.json</source>
+            <translation>自訂控制器程式庫路徑為空，請檢查 interface.json</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3753" />
+            <source>Custom controller is not trusted. Enable 'Trust and load custom controller library' in controller settings to continue</source>
+            <translation>自訂控制器不受信任。請在控制器設定中啟用「信任並載入自訂控制器程式庫」以繼續</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3765" />
+            <source>Custom controller library path is invalid</source>
+            <translation>自訂控制器程式庫路徑無效</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3775" />
+            <source>Connecting to Custom controller: {library}</source>
+            <translation>正在連線至自訂控制器：{library}</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3786" />
+            <source>The installed maa version does not support CustomController</source>
+            <translation>已安裝的 maa 版本不支援 CustomController</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3793" />
+            <source>Failed to load Custom controller library: {error}</source>
+            <translation>載入自訂控制器程式庫失敗：{error}</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3801" />
+            <location filename="../core/runner/task_flow.py" line="3814" />
+            <source>Failed to connect to Custom controller</source>
+            <translation>連線至自訂控制器失敗</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3808" />
+            <source>Custom controller connected successfully</source>
+            <translation>自訂控制器連線成功</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3849" />
+            <source>Linux controller is only supported on Linux</source>
+            <translation>Linux 控制器僅支援於 Linux</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3913" />
+            <source>Unsupported Linux screencap method: {value}</source>
+            <translation>不支援的 Linux 截圖方式：{value}</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3938" />
+            <source>Unsupported Linux input method: {value}</source>
+            <translation>不支援的 Linux 輸入方式：{value}</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3962" />
+            <source>Linux Wayland socket path (wlr_socket_path) is required for Wlr/ExtImage</source>
+            <translation>Wlr/ExtImage 需要 Linux Wayland socket 路徑（wlr_socket_path）</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="3977" />
+            <source>Linux Weston socket path (weston_socket_path) is required for Weston screencap</source>
+            <translation>Weston 截圖需要 Linux Weston socket 路徑（weston_socket_path）</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="4015" />
+            <source>Connecting to Linux controller: {config}</source>
+            <translation>正在連線至 Linux 控制器：{config}</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="4022" />
+            <source>The installed maa version does not support LinuxController</source>
+            <translation>已安裝的 maa 版本不支援 LinuxController</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="4029" />
+            <source>Failed to create Linux controller: {error}</source>
+            <translation>建立 Linux 控制器失敗：{error}</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="4037" />
+            <location filename="../core/runner/task_flow.py" line="4050" />
+            <source>Failed to connect to Linux controller</source>
+            <translation>連線至 Linux 控制器失敗</translation>
+        </message>
+        <message>
+            <location filename="../core/runner/task_flow.py" line="4044" />
+            <source>Linux controller connected successfully</source>
+            <translation>Linux 控制器連線成功</translation>
+        </message>
     </context>
     <context>
         <name>TaskInterface</name>
@@ -6410,6 +6679,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>POSTs JSON {title, message, text} to any URL. Use for custom endpoints; prefer dedicated channels for Gotify/Lark/etc.</source>
             <translation>以 POST 將 JSON {title, message, text} 傳送至任意網址。適用自訂端點；Gotify／飛書等請優先使用專用管道。</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="576" />
+            <source>POSTs JSON with text, HTML, Markdown, and optional base64 image fields. If the endpoint rejects image JSON, MFW retries it as multipart form data. Use for custom endpoints; prefer dedicated channels for Gotify/Lark/etc.</source>
+            <translation>以 POST 傳送包含 text、HTML、Markdown 及選用 base64 圖片欄位的 JSON。若端點拒絕圖片 JSON，MFW 會改以 multipart 表單資料重試。適用於自訂端點；Gotify/Lark 等請優先使用專用頻道。</translation>
+        </message>
     </context>
     <context>
         <name>WxPusherNoticeType</name>
@@ -6479,6 +6753,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>$builtin_log_wait_until_target</source>
             <translation>$builtin_log_wait_until_target</translation>
         </message>
+        <message>
+            <location filename="../builtin_tasks/basic_tasks.py" line="144" />
+            <source>$builtin_log_external_screenshot_unavailable</source>
+            <translation>$builtin_log_external_screenshot_unavailable</translation>
+        </message>
     </context>
     <context>
         <name>manager</name>
@@ -6491,6 +6770,85 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../utils/startup_dialog.py" line="706" />
             <source>检测到旧版命令行参数。程序已按新规则继续启动，但请尽快改用下列写法：</source>
             <translation>偵測到舊版命令列參數。程式已依新規則繼續啟動，但請盡快改用下列寫法：</translation>
+        </message>
+    </context>
+    <context>
+        <name>CheckBoxOptionItem</name>
+        <message>
+            <location filename="../view/task_interface/components/option_framework/items/checkbox.py" line="137" />
+            <source>You can select at most {} items</source>
+            <translation>最多可選取 {} 個項目</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_framework/items/checkbox.py" line="145" />
+            <source>Please select at least {} items</source>
+            <translation>請至少選取 {} 個項目</translation>
+        </message>
+    </context>
+    <context>
+        <name>DeviceFinderWidget</name>
+        <message>
+            <location filename="../view/task_interface/components/option_widget_mixin/device_finder_widget.py" line="71" />
+            <source>Unknown Window</source>
+            <translation>未知視窗</translation>
+        </message>
+    </context>
+    <context>
+        <name>OneBotNoticeType</name>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="639" />
+            <source>OneBot HTTP API URL:</source>
+            <translation>OneBot HTTP API URL：</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="640" />
+            <source>Access Token (optional):</source>
+            <translation>存取權杖（選填）：</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="641" />
+            <source>Target Type:</source>
+            <translation>目標類型：</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="642" />
+            <source>Target ID:</source>
+            <translation>目標 ID：</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="643" />
+            <source>OneBot Status:</source>
+            <translation>OneBot 狀態：</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="645" />
+            <source>Private</source>
+            <translation>私聊</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="646" />
+            <source>Group</source>
+            <translation>群組</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="648" />
+            <source>QQ or group number</source>
+            <translation>QQ 號碼或群組號碼</translation>
+        </message>
+    </context>
+    <context>
+        <name>SwitchOptionItem</name>
+        <message>
+            <location filename="../view/task_interface/components/option_framework/items/switch.py" line="56" />
+            <location filename="../view/task_interface/components/option_framework/items/switch.py" line="57" />
+            <source>Yes</source>
+            <translation>是</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_framework/items/switch.py" line="56" />
+            <location filename="../view/task_interface/components/option_framework/items/switch.py" line="57" />
+            <source>No</source>
+            <translation>否</translation>
         </message>
     </context>
 </TS>

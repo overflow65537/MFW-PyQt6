@@ -41,7 +41,7 @@ class LogItemWidget(SimpleCardWidget):
         self._placeholder_icon = placeholder_icon or QIcon()
 
         self._preview_button: QToolButton | None = None
-        self._level_label = BodyLabel(data.level or "INFO")
+        self._level_label = BodyLabel(self._level_text(data.level))
         self._task_label = BodyLabel(data.task_name)
         self._message_label = BodyLabel(data.message)
         self._time_label = BodyLabel(data.timestamp)
@@ -110,9 +110,20 @@ class LogItemWidget(SimpleCardWidget):
         card_layout.setContentsMargins(0, 0, 0, 0)
         card_layout.addWidget(content_widget)
 
+    def _level_text(self, level: str) -> str:
+        """显示用的日志级别文案；原始级别仍保留在 LogItemData 中供着色使用。"""
+        normalized = (level or "INFO").upper()
+        labels = {
+            "INFO": self.tr("INFO"),
+            "WARNING": self.tr("WARNING"),
+            "ERROR": self.tr("ERROR"),
+            "CRITICAL": self.tr("CRITICAL"),
+        }
+        return labels.get(normalized, normalized)
+
     def set_data(self, data: LogItemData) -> None:
         self._data = data
-        self._level_label.setText(data.level or "INFO")
+        self._level_label.setText(self._level_text(data.level))
         self._task_label.setText(data.task_name)
         self._message_label.setText(data.message)
         self._message_label.setTextFormat(

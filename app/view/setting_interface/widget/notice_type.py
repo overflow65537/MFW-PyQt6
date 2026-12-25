@@ -42,7 +42,10 @@ class BaseNoticeType(MessageBoxBase):
         signalBus.notice_finished.connect(self.notice_send_finished)
 
     def on_test(self):
-        test_msg = {"title": "Test Title", "text": "Test Text"}
+        test_msg = {
+            "title": self.tr("Test Title"),
+            "text": self.tr("Test Text"),
+        }
         try:
             send_thread.add_task(self.notice_type.lower(), test_msg, True)
             self.testButton.setEnabled(False)
