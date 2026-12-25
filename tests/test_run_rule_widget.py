@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QTime
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QTime, QTranslator, Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QFormLayout,
+    QPushButton,
+    QScrollArea,
+)
 
 from app.core.run_rule import (
     append_success,
@@ -287,3 +293,73 @@ def test_migration_notice_is_shown_and_cleared_by_the_next_edit(widget):
     widget.limit_spin.setValue(2)
     assert "migration_notice" not in emitted[-1]
     assert widget.notice_label.isHidden() is True
+
+
+def test_narrow_layout_wraps_labels_and_compacts_time_pickers(widget):
+    for picker in (widget.time_picker, widget.end_time_picker):
+        visible_columns = [c for c in picker.columns if not c.isHidden()]
+        assert len(visible_columns) == 2
+        assert sum(column.maximumWidth() for column in visible_columns) < 200
+    for layout in (widget.form_layout, widget.notify_form):
+        for row in range(layout.rowCount()):
+            label_item = layout.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            if label_item is not None and label_item.widget() is not None:
+                assert label_item.widget().wordWrap() is True
+
+
+def test_run_rule_page_fits_narrow_option_card(qapp):
+    translator = QTranslator(qapp)
+    qm_path = (
+        Path(__file__).resolve().parent.parent / "app" / "i18n" / "i18n.zh_CN.qm"
+    )
+    assert translator.load(str(qm_path))
+    qapp.installTranslator(translator)
+    scroll = QScrollArea()
+    try:
+        page = RunRuleConfigWidget(now_provider=lambda: datetime(2026, 12, 21, 6, 0))
+        page.set_config(make_config(), emit=False)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scroll.setWidget(page)
+        scroll.resize(331, 700)
+        scroll.show()
+        qapp.processEvents()
+
+        assert page.minimumSizeHint().width() <= scroll.viewport().width()
+        assert page.width() <= scroll.viewport().width()
+        for field in (
+            page.limit_spin,
+            page.period_combo,
+            page.time_picker,
+            page.notify_when_combo,
+        ):
+            assert field.mapTo(page, field.rect().topRight()).x() < page.width()
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.removeTranslator(translator)
+        qapp.processEvents()
+
+
+def test_long_combo_text_is_elided_instead_of_clipped(widget, qapp):
+    widget.set_config(make_config(), emit=False)
+    widget.show()
+    qapp.processEvents()
+    combo = widget.notify_when_combo
+    full_text = combo.currentText()
+
+    combo.setFixedWidth(100)
+    qapp.processEvents()
+    assert combo.text() == full_text
+    assert combo.currentText() == full_text
+    assert QPushButton.text(combo) != full_text
+    assert "…" in QPushButton.text(combo)
+
+    combo.setFixedWidth(1000)
+    qapp.processEvents()
+    assert QPushButton.text(combo) == full_text
+    combo.setMinimumWidth(0)
+    combo.setMaximumWidth(16777215)
+    widget.close()

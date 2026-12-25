@@ -11,7 +11,12 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Optional
 
 from PySide6.QtCore import QTime, Qt, Signal
-from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QHBoxLayout,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -25,6 +30,7 @@ from qfluentwidgets import (
 )
 
 from app.common.fluent_form import form_label
+from app.view.task_interface.components.elided_combo_box import ElidedComboBox
 from app.core.run_rule import (
     CODE_INVALID_RULE,
     CODE_QUOTA_AVAILABLE,
@@ -53,6 +59,8 @@ from app.core.run_rule import (
     parse_at,
     window_duration_minutes,
 )
+
+TIME_PICKER_COLUMN_WIDTH = 64
 
 
 class RunRuleConfigWidget(QWidget):
@@ -98,7 +106,7 @@ class RunRuleConfigWidget(QWidget):
 
         enable_row = QHBoxLayout()
         enable_row.setContentsMargins(0, 0, 0, 0)
-        self.enable_label = form_label(self.tr("Enable run rule"))
+        self.enable_label = self._row_label(self.tr("Enable run rule"))
         self.enable_switch = SwitchButton(self)
         self.enable_switch.setOnText(self.tr("Enabled"))
         self.enable_switch.setOffText(self.tr("Disabled"))
@@ -124,7 +132,7 @@ class RunRuleConfigWidget(QWidget):
         self.config_layout.setSpacing(10)
         self.main_layout.addWidget(self.config_container)
 
-        self.rule_type_label = form_label(self.tr("Rule type"))
+        self.rule_type_label = self._row_label(self.tr("Rule type"))
         self.config_layout.addWidget(self.rule_type_label)
         self.rule_type_switch = SegmentedWidget(self.config_container)
         self.rule_type_switch.addItem("quota", self.tr("Period quota"))
@@ -142,31 +150,39 @@ class RunRuleConfigWidget(QWidget):
         self.limit_spin.setRange(1, 999)
         self.limit_spin.setValue(1)
         self.form_layout.addRow(
-            form_label(self.tr("Maximum runs per period")), self.limit_spin
+            self._row_label(self.tr("Maximum runs per period")), self.limit_spin
         )
 
-        self.source_combo = ComboBox(self.form_widget)
+        self.source_combo = ElidedComboBox(self.form_widget)
         self.source_combo.addItem(self.tr("By period"), userData=SOURCE_PERIODIC)
         self.source_combo.addItem(
             self.tr("Cron expression (advanced)"), userData=SOURCE_CRON
         )
-        self.form_layout.addRow(form_label(self.tr("Window based on")), self.source_combo)
+        self.form_layout.addRow(
+            self._row_label(self.tr("Window based on")), self.source_combo
+        )
 
-        self.period_combo = ComboBox(self.form_widget)
+        self.period_combo = ElidedComboBox(self.form_widget)
         self.period_combo.addItem(self.tr("Daily"), userData=PERIOD_DAILY)
         self.period_combo.addItem(self.tr("Weekly"), userData=PERIOD_WEEKLY)
         self.period_combo.addItem(self.tr("Monthly"), userData=PERIOD_MONTHLY)
-        self.form_layout.addRow(form_label(self.tr("Period")), self.period_combo)
+        self.form_layout.addRow(self._row_label(self.tr("Period")), self.period_combo)
 
         self.time_picker = TimePicker(self.form_widget)
         self.time_picker.setTime(QTime(0, 0))
-        self.form_layout.addRow(form_label(self.tr("Start time")), self.time_picker)
+        self._configure_time_picker(self.time_picker)
+        self.form_layout.addRow(
+            self._row_label(self.tr("Start time")), self.time_picker
+        )
 
         self.end_time_picker = TimePicker(self.form_widget)
         self.end_time_picker.setTime(QTime(0, 0))
-        self.form_layout.addRow(form_label(self.tr("End time")), self.end_time_picker)
+        self._configure_time_picker(self.end_time_picker)
+        self.form_layout.addRow(
+            self._row_label(self.tr("End time")), self.end_time_picker
+        )
 
-        self.weekday_combo = ComboBox(self.form_widget)
+        self.weekday_combo = ElidedComboBox(self.form_widget)
         weekdays = [
             (self.tr("Monday"), 1),
             (self.tr("Tuesday"), 2),
@@ -178,12 +194,16 @@ class RunRuleConfigWidget(QWidget):
         ]
         for label, value in weekdays:
             self.weekday_combo.addItem(label, userData=value)
-        self.form_layout.addRow(form_label(self.tr("Weekday")), self.weekday_combo)
+        self.form_layout.addRow(
+            self._row_label(self.tr("Weekday")), self.weekday_combo
+        )
 
         self.day_spin = SpinBox(self.form_widget)
         self.day_spin.setRange(1, 31)
         self.day_spin.setValue(1)
-        self.form_layout.addRow(form_label(self.tr("Day of month")), self.day_spin)
+        self.form_layout.addRow(
+            self._row_label(self.tr("Day of month")), self.day_spin
+        )
 
         self.cron_input = LineEdit(self.form_widget)
         self.cron_input.setText(DEFAULT_CRON_EXPRESSION)
@@ -191,17 +211,19 @@ class RunRuleConfigWidget(QWidget):
             self.tr("minute hour day month weekday, e.g. 0 9 * * *")
         )
         self.cron_input.setClearButtonEnabled(True)
-        self.form_layout.addRow(form_label(self.tr("Cron expression")), self.cron_input)
+        self.form_layout.addRow(
+            self._row_label(self.tr("Cron expression")), self.cron_input
+        )
 
         self.cron_info_label = CaptionLabel(self.form_widget)
         self.cron_info_label.setWordWrap(True)
         self.form_layout.addRow(self.cron_info_label)
 
-        self.within_combo = ComboBox(self.form_widget)
+        self.within_combo = ElidedComboBox(self.form_widget)
         self.within_combo.addItem(self.tr("Allowed to run"), userData=WITHIN_ALLOW)
         self.within_combo.addItem(self.tr("Blocked from running"), userData=WITHIN_BLOCK)
         self.form_layout.addRow(
-            form_label(self.tr("Within the window")), self.within_combo
+            self._row_label(self.tr("Within the window")), self.within_combo
         )
 
         notify_title = BodyLabel(self.tr("Notification"))
@@ -216,21 +238,22 @@ class RunRuleConfigWidget(QWidget):
         self.notify_switch.setOnText(self.tr("Enabled"))
         self.notify_switch.setOffText(self.tr("Disabled"))
         self.notify_form.addRow(
-            form_label(self.tr("System notification")), self.notify_switch
+            self._row_label(self.tr("System notification")), self.notify_switch
         )
 
         self.external_notify_switch = SwitchButton(self.config_container)
         self.external_notify_switch.setOnText(self.tr("Enabled"))
         self.external_notify_switch.setOffText(self.tr("Disabled"))
         self.notify_form.addRow(
-            form_label(self.tr("External notification")), self.external_notify_switch
+            self._row_label(self.tr("External notification")),
+            self.external_notify_switch,
         )
 
-        self.notify_when_combo = ComboBox(self.config_container)
+        self.notify_when_combo = ElidedComboBox(self.config_container)
         self.notify_when_combo.addItem(self.tr("When this run is skipped"), userData="skipped")
         self.notify_when_combo.addItem(self.tr("When this run is allowed"), userData="allowed")
         self.notify_form.addRow(
-            form_label(self.tr("Notify when")), self.notify_when_combo
+            self._row_label(self.tr("Notify when")), self.notify_when_combo
         )
 
         self.status_card = SimpleCardWidget(self.config_container)
@@ -244,6 +267,19 @@ class RunRuleConfigWidget(QWidget):
         self.status_label.setWordWrap(True)
         status_layout.addWidget(self.status_label)
         self.config_layout.addWidget(self.status_card)
+
+    @staticmethod
+    def _row_label(text: str) -> BodyLabel:
+        """表单行标签：窄栏里允许换行，不把输入控件挤出可视区域。"""
+        label = form_label(text)
+        label.setWordWrap(True)
+        return label
+
+    @staticmethod
+    def _configure_time_picker(picker: TimePicker) -> None:
+        """收窄时间选择器两列；默认每列 120px，远超选项栏可用宽度。"""
+        picker.setColumnWidth(0, TIME_PICKER_COLUMN_WIDTH)
+        picker.setColumnWidth(1, TIME_PICKER_COLUMN_WIDTH)
 
     def _bind_signals(self) -> None:
         self.enable_switch.checkedChanged.connect(self._on_value_changed)
