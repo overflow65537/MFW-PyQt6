@@ -1,13 +1,14 @@
 import re
 
 from PySide6.QtCore import QRunnable, QThreadPool, QTimer, Signal, QObject
-from PySide6.QtWidgets import QWidget, QHBoxLayout
+from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
 
-from qfluentwidgets import ComboBox, ToolButton
+from qfluentwidgets import ToolButton
 from qfluentwidgets import FluentIcon as FIF
 
 from maa.toolkit import Toolkit
 
+from app.view.task_interface.components.elided_combo_box import ElidedComboBox
 from app.utils.logger import logger
 from app.utils.controller_utils import (
     ControllerHelper,
@@ -138,8 +139,10 @@ class DeviceFinderWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
 
-        self.combo_box = ComboBox()
-        self.combo_box.setFixedWidth(260)
+        self.combo_box = ElidedComboBox()
+        self.combo_box.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         layout.addWidget(self.combo_box, stretch=1)
 
         self.search_button = ToolButton(FIF.SEARCH)
