@@ -1836,19 +1836,8 @@ class ControllerSettingWidget(QWidget):
         if controller_type is None:
             logger.warning(f"未能为控制器 {controller_name!r} 找到对应的类型配置")
             return
-        # 使用控制器名称作为键，而不是控制器类型
-        # 兼容旧配置：如果使用控制器名称找不到，尝试使用控制器类型
-        if controller_name in self.current_config:
-            controller_cfg = self.current_config[controller_name]
-        elif controller_type in self.current_config:
-            # 迁移旧配置：将控制器类型的配置迁移到控制器名称
-            controller_cfg = self.current_config[controller_type]
-            self.current_config[controller_name] = controller_cfg
-            # 可选：删除旧的控制器类型键（如果需要清理旧配置）
-            # del self.current_config[controller_type]
-        else:
-            controller_cfg = {}
-            self.current_config[controller_name] = controller_cfg
+        # 使用控制器名称作为键
+        controller_cfg = self.current_config.setdefault(controller_name, {})
         if controller_type == "adb":
             adb_defaults = {
                 "adb_path": "",

@@ -3097,16 +3097,7 @@ class TaskFlowRunner(QObject):
         self.adb_controller_raw = controller_raw
         self.adb_activate_controller = activate_controller
 
-        # 使用控制器名称作为键来获取配置（兼容旧配置：如果找不到则尝试使用控制器类型）
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            # 兼容旧配置：迁移到控制器名称
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
         self.adb_controller_config = controller_config
 
         # 提前读取并保存原始的 input_methods 和 screencap_methods
@@ -3202,16 +3193,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        # 使用控制器名称作为键来获取配置（兼容旧配置：如果找不到则尝试使用控制器类型）
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            # 兼容旧配置：迁移到控制器名称
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
 
         # 提前读取并保存原始的配置值
         raw_screencap_method = controller_config.get("win32_screencap_methods")
@@ -3433,15 +3415,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        # 使用控制器名称作为键来获取配置（兼容旧配置：如果找不到则尝试使用控制器类型）
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
 
         def _collect_gamepad_params():
             hwnd_raw = controller_config.get("hwnd", 0)
@@ -3571,16 +3545,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        # 使用控制器名称作为键来获取配置（兼容旧配置：如果找不到则尝试使用控制器类型）
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            # 兼容旧配置：迁移到控制器名称
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
 
         # 从配置中读取 uuid 和 address
         uuid = controller_config.get("uuid", "")
@@ -3654,14 +3619,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
 
         wlr_socket_path = (controller_config.get("wlr_socket_path") or "").strip()
         if not wlr_socket_path:
@@ -3711,14 +3669,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
         if not isinstance(controller_config, dict):
             controller_config = {}
 
@@ -3865,14 +3816,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
         if not isinstance(controller_config, dict):
             controller_config = {}
 
@@ -4067,14 +4011,7 @@ class TaskFlowRunner(QObject):
         controller_type = self._get_controller_type(controller_raw)
         controller_name = self._get_controller_name(controller_raw)
 
-        if controller_name in controller_raw:
-            controller_config = controller_raw[controller_name]
-        elif controller_type in controller_raw:
-            controller_config = controller_raw[controller_type]
-            controller_raw[controller_name] = controller_config
-        else:
-            controller_config = {}
-            controller_raw[controller_name] = controller_config
+        controller_config = controller_raw.setdefault(controller_name, {})
 
         raw_screencap_method = controller_config.get("macos_screencap_methods")
         raw_input_method = controller_config.get("macos_input_methods")
@@ -4253,14 +4190,8 @@ class TaskFlowRunner(QObject):
         """执行一次 ADB 连接尝试，必要时先重新搜索并刷新设备配置。"""
         controller_config = controller_raw.get(controller_name)
         if not isinstance(controller_config, dict):
-            if controller_type in controller_raw and isinstance(
-                controller_raw.get(controller_type), dict
-            ):
-                controller_config = controller_raw[controller_type]
-                controller_raw[controller_name] = controller_config
-            else:
-                controller_config = {}
-                controller_raw[controller_name] = controller_config
+            controller_config = {}
+            controller_raw[controller_name] = controller_config
 
         self.adb_controller_config = controller_config
         should_refresh = force_refresh or self._uses_ld_extras(controller_config)
@@ -5247,13 +5178,10 @@ class TaskFlowRunner(QObject):
         elif controller_type == "win32":
             # 关闭 Win32 控制器：通过 hwnd 关闭窗口
             controller_name = self._get_controller_name(controller_raw)
-            if controller_name in controller_raw:
-                win32_config = controller_raw[controller_name]
-            elif controller_type in controller_raw:
-                win32_config = controller_raw[controller_type]
-            else:
+            if controller_name not in controller_raw:
                 logger.warning("未找到 Win32 控制器配置")
                 return
+            win32_config = controller_raw[controller_name]
 
             hwnd_raw = win32_config.get("hwnd", 0)
             if not hwnd_raw:
