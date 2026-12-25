@@ -865,7 +865,7 @@ class TaskListItem(BaseListItem):
         Args:
             status: 状态字符串，可选值:
                 "running", "completed", "failed", "restart_success",
-                "waiting", "skipped", ""(清除状态)
+                "waiting", "skipped", "cancelled", ""(清除状态)
         """
         # 基础任务不显示状态标志
         if self.task.is_base_task():
@@ -918,6 +918,12 @@ class TaskListItem(BaseListItem):
         elif status == "skipped":
             # 因 speedrun 被跳过：使用与完成相同的图标
             self._status_icon = IconWidget(FIF.ACCEPT, self.status_widget)
+            self._status_icon.setFixedSize(20, 20)
+            self._status_layout.addWidget(self._status_icon)
+            self.status_widget.show()
+        elif status == "cancelled":
+            # 任务被用户取消：显示取消图标
+            self._status_icon = IconWidget(FIF.CANCEL, self.status_widget)
             self._status_icon.setFixedSize(20, 20)
             self._status_layout.addWidget(self._status_icon)
             self.status_widget.show()
@@ -1316,4 +1322,3 @@ class ConfigListItem(BaseListItem):
         signalBus.info_bar_requested.emit(
             "success", self.tr("Config copied to clipboard.")
         )
-

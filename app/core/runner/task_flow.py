@@ -1343,7 +1343,7 @@ class TaskFlowRunner(QObject):
                     ):
                         logger.info("任务执行已取消: %s，终止流程", task.name)
                         self._task_results[task.item_id] = "cancelled"
-                        self.task_status_changed.emit(task.item_id, "")
+                        self.task_status_changed.emit(task.item_id, "cancelled")
                         break
                     # 如果任务显式返回 False，视为致命失败，终止整个任务流
                     if task_result is False:

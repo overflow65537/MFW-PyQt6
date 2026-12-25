@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from app.common.constants import POST_ACTION, _CONTROLLER_, _RESOURCE_
 from app.core.item import TaskItem
 from app.view.task_interface.components.list_item import TaskListItem
+from qfluentwidgets import FluentIcon as FIF
 
 _INTERFACE = {
     "controller": [
@@ -74,6 +75,13 @@ class TestTaskListOptionSummary(unittest.TestCase):
             {"mode": {"value": "auto"}},
         )
         self.assertEqual("自动", widget.option_label.text())
+
+    def test_cancelled_status_shows_cancel_icon(self):
+        widget = self._item("t_demo", "战斗辅助", {})
+        widget.update_status("cancelled")
+        self.assertFalse(widget.status_widget.isHidden())
+        self.assertIsNotNone(widget._status_icon)
+        self.assertEqual(FIF.CANCEL, widget._status_icon._icon)
 
 
 if __name__ == "__main__":

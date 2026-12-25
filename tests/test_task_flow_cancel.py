@@ -184,6 +184,7 @@ class TaskFlowCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({"task-a": "cancelled"}, runner._task_results)
         self.assertEqual(1, maafw.run_task.await_count)
         self.assertNotIn(("task-a", "completed"), statuses)
+        self.assertIn(("task-a", "cancelled"), statuses)
         self.assertEqual([], _success_timings(send_notice_mock))
         self.assertEqual("run_cancelled", telemetry[-1]["event"])
         self.assertFalse(runner._is_running)
@@ -202,6 +203,7 @@ class TaskFlowCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual({"task-a": "cancelled"}, runner._task_results)
         self.assertNotIn(("task-a", "completed"), statuses)
+        self.assertIn(("task-a", "cancelled"), statuses)
         self.assertEqual([], _success_timings(send_notice_mock))
         self.assertEqual("run_cancelled", telemetry[-1]["event"])
 
