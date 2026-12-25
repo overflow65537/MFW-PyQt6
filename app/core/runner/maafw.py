@@ -172,10 +172,6 @@ from maa.resource import ResourceEventSink, Resource
 from maa.tasker import TaskerEventSink, Tasker
 from maa.context import ContextEventSink, Context
 
-# MaaFw 6.0 新增 Cancelled 通知；旧版绑定没有该枚举，按 None 兜底。
-_NOTIFICATION_CANCELLED = getattr(NotificationType, "Cancelled", None)
-
-
 def apply_reco_image_cache_limit() -> bool | None:
     """按配置设置 MaaFw 识别图缓存字节上限；0 表示不限制，不调用原生接口。
 
@@ -378,7 +374,7 @@ class MaaContextSink(ContextEventSink):
             )
             return
 
-        if noti_type in (NotificationType.Failed, _NOTIFICATION_CANCELLED):
+        if noti_type in (NotificationType.Failed, NotificationType.Cancelled):
             self._emit(
                 {
                     "name": "recognition_roi",
@@ -444,14 +440,14 @@ class MaaResourceEventSink(ResourceEventSink):
         detail: ResourceEventSink.ResourceLoadingDetail,
     ):
         if self._emit_callback is not None:
-            # 保持 name/status 键不变；补充 6.0 的加载诊断字段（旧版绑定按 None/空值兜底）
+            # 保持 name/status 键不变；补充加载诊断字段
             self._emit_callback(
                 {
                     "name": "resource",
                     "status": noti_type.value,
-                    "res_id": getattr(detail, "res_id", None),
-                    "path": getattr(detail, "path", ""),
-                    "errors": getattr(detail, "errors", None),
+                    "res_id": detail.res_id,
+                    "path": detail.path,
+                    "errors": detail.errors,
                 }
             )
 
