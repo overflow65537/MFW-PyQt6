@@ -87,13 +87,14 @@ def _is_selected(case: str, value: Any) -> bool:
 
 
 def _fill_options(
-    saved: dict, defaults: dict, definitions: dict, unread: list[str]
+    saved: dict, defaults: dict, definitions: dict, unread: list[tuple[str, ...]],
+    prefix: tuple[str, ...] = (),
 ) -> None:
     """以选项和字段的键是否存在为准，保留空值、用户选择和旧版输入格式。"""
     for name, template in defaults.items():
         if name not in saved:
             saved[name] = deepcopy(template)
-            unread.append(name)
+            unread.append((*prefix, name))
             continue
 
         entry = saved[name]
@@ -105,12 +106,12 @@ def _fill_options(
                 for key, value in default_value.items():
                     if key not in values:
                         values[key] = deepcopy(value)
-                        unread.append(name)
+                        unread.append((*prefix, name))
             continue
 
         if isinstance(entry, dict) and "value" not in entry and "value" in template:
             entry["value"] = deepcopy(default_value)
-            unread.append(name)
+            unread.append((*prefix, name))
         if not template.get("branches"):
             continue
         # 旧配置可直接用标量或数组保存选择，新分支需要包装成 value + branches。
@@ -134,7 +135,8 @@ def _fill_options(
             if not isinstance(group, dict):
                 continue
             before = len(unread)
-            _fill_options(group, children, definitions, unread)
+            branch = switch_key(case) if is_switch else case
+            _fill_options(group, children, definitions, unread, (*prefix, name, branch))
             if len(unread) == before:
                 continue
             # 仅当分支有新增内容时，按父项实际选择校正可见性，包括新增字段的祖先。
@@ -148,12 +150,18 @@ def _fill_options(
                     child["hidden"] = True
 
 
-def option_names(defaults: dict) -> Iterator[str]:
-    """枚举一组顶层选项及其所有分支中的子选项。"""
-    for name, template in defaults.items():
-        yield name
-        for children in template.get("branches", {}).values():
-            yield from option_names(children)
+def option_paths(
+    tree: dict, definitions: dict, prefix: tuple[str, ...] = (),
+) -> Iterator[tuple[str, ...]]:
+    """使用父选项、分支和值的完整路径区分同名子项。"""
+    for name, entry in tree.items():
+        yield (*prefix, name)
+        if not isinstance(entry, dict):
+            continue
+        is_switch = str(definitions.get(name, {}).get("type", "")).lower() == "switch"
+        for case, children in entry.get("branches", {}).items():
+            branch = switch_key(case) if is_switch else case
+            yield from option_paths(children, definitions, (*prefix, name, branch))
 
 
 def sync_task_options(
@@ -184,16 +192,24 @@ def sync_task_options(
         if not isinstance(task.task_option, dict):
             task.task_option = {}
             changed = True
-        added: list[str] = []
+        added: list[tuple[str, ...]] = []
         _fill_options(task.task_option, template, options, added)
         if task.unread_options or added:
-            valid = set(option_names(template))
-            unread = list(
-                dict.fromkeys(
-                    name for name in [*task.unread_options, *added] if name in valid
-                )
-            )
-            if added or unread != task.unread_options:
+            valid = set(option_paths(template, options))
+            existing = [tuple(p) for p in task.unread_option_paths if p[-1] in task.unread_options]
+            tracked = {p[-1] for p in existing}
+            # 旧配置只存名称，优先沿用名称，新增分支则精确记录路径。
+            paths = list(dict.fromkeys(p for p in [*existing, *added] if p in valid))
+            valid_names = {p[-1] for p in valid} - tracked
+            valid_names.update(p[-1] for p in paths)
+            unread = list(dict.fromkeys(
+                name for name in [*task.unread_options, *(p[-1] for p in added)]
+                if name in valid_names
+            ))
+            nested_names = {p[-1] for p in paths if len(p) > 1}
+            nested = [list(p) for p in paths if p[-1] in nested_names]
+            if added or unread != task.unread_options or nested != task.unread_option_paths:
                 task.unread_options = unread
+                task.unread_option_paths = nested
                 changed = True
     return changed

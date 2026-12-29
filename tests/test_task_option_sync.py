@@ -264,6 +264,27 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         service.get_task(_RESOURCE_).task_option["resource"] = "Other"
         self.assertEqual(["hidden"], options.get_visible_unread_options("t1"))
 
+    def test_unread_child_is_acknowledged_only_in_the_branch_that_added_it(self):
+        service = TaskService(self.configs, self.bus, self.interface)
+        options = OptionService(service, self.bus)
+        service.mark_options_read("t1", ["collect"])
+        self.interface["option"]["extra"] = {"cases": [{"name": "x"}]}
+        for case in self.interface["option"]["collect"]["cases"]:
+            case["option"] = ["extra"]
+        service.reload_interface(self.interface)
+        options.select_task("t1")
+        self.assertEqual(["extra"], options.get_visible_unread_options("t1"))
+        self.assertTrue(service.mark_options_read("t1", ["extra"]))
+        self.assertEqual([], options.get_visible_unread_options("t1"))
+        service.on_config_changed(self.config_id)
+        task = service.get_task("t1")
+        self.assertEqual([["collect", "No", "extra"]], task.unread_option_paths)
+        self.assertFalse(service.mark_options_read("t1", ["extra"]))
+        task.task_option["collect"]["value"] = "No"
+        self.assertEqual(["extra"], options.get_visible_unread_options("t1"))
+        self.assertTrue(service.mark_options_read("t1", ["extra"]))
+        self.assertEqual([], self.configs.get_current_config().tasks[3].unread_options)
+
     def test_hot_reload_and_bundle_switch_target_only_the_new_config(self):
         old = _interface()
         old["task"][0].pop("option")

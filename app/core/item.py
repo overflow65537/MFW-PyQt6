@@ -73,6 +73,7 @@ class TaskItem:
     builtin_key: str = ""
     is_hidden: bool = False  # 标记任务是否被隐藏（不保存到配置，仅运行时使用）
     unread_options: list[str] = field(default_factory=list)
+    unread_option_paths: list[list[str]] = field(default_factory=list)
 
     def is_base_task(self) -> bool:
         """判断是否为基础任务（预任务/控制器/资源/完成后操作）"""
@@ -96,6 +97,8 @@ class TaskItem:
             payload["builtin_key"] = self.builtin_key
         if self.unread_options:
             payload["unread_options"] = list(self.unread_options)
+            if self.unread_option_paths:
+                payload["unread_option_paths"] = self.unread_option_paths
         return payload
 
     @staticmethod
@@ -112,6 +115,9 @@ class TaskItem:
         
         task_option = data.get("task_option", {})
         unread = data.get("unread_options", [])
+        paths = data.get("unread_option_paths", [])
+        if not isinstance(paths, list):
+            paths = []
         if not isinstance(unread, list):
             unread = []
         
@@ -171,6 +177,10 @@ class TaskItem:
             task_source=data.get("task_source", "resource") or "resource",
             builtin_key=data.get("builtin_key", "") or "",
             unread_options=[key for key in unread if isinstance(key, str) and key],
+            unread_option_paths=[
+                path for path in paths
+                if isinstance(path, list) and path and all(isinstance(s, str) for s in path)
+            ],
         )
 
 

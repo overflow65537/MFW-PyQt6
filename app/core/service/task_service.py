@@ -7,7 +7,7 @@ from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.service.config_service import ConfigService
 from app.core.service.i18n_service import I18nService
 from app.core.utils.active_options import OptionResolver, switch_key
-from app.core.utils.task_options import build_option_defaults, sync_task_options
+from app.core.utils.task_options import build_option_defaults, option_paths, sync_task_options
 from app.core.item import TaskItem, CoreSignalBus
 from app.core.builtin_task_loader import (
     TASK_SOURCE_BUILTIN,
@@ -1070,12 +1070,30 @@ class TaskService:
                 return task
         return None
 
+    def _active_option_paths(self, task: TaskItem) -> set[tuple[str, ...]]:
+        controller = self.get_task(_CONTROLLER_)
+        resource = self.get_task(_RESOURCE_)
+        resolver = OptionResolver(
+            self.interface,
+            _option_value(controller.task_option.get("controller_type")) if controller else "",
+            _option_value(resource.task_option.get("resource")) if resource else "",
+        )
+        tree = resolver.for_task(task.name, task.task_option)
+        return set(option_paths(tree, self.interface.get("option", {})))
+
+    def visible_unread_options(self, task: TaskItem) -> list[str]:
+        active = self._active_option_paths(task)
+        tracked = {p[-1] for p in task.unread_option_paths}
+        visible = {p[-1] for p in active if p[-1] not in tracked}
+        visible.update(p[-1] for p in task.unread_option_paths if tuple(p) in active)
+        return [name for name in task.unread_options if name in visible]
+
     def mark_options_read(self, task_id: str, names: list[str]) -> bool:
         """仅清除已展示任务的提醒，避免用界面快照覆盖运行期间的配置变化。"""
         task = self.get_task(task_id)
         if not task or not names or not task.unread_options:
             return False
-        viewed = set(names).intersection(task.unread_options)
+        viewed = set(names).intersection(self.visible_unread_options(task))
         if not viewed:
             return False
         config_id = self.config_service.current_config_id
@@ -1085,10 +1103,16 @@ class TaskService:
         saved = next((t for t in config.tasks if t.item_id == task_id), None)
         if not saved:
             return False
+        active = self._active_option_paths(task)
+        saved.unread_option_paths = [
+            p for p in saved.unread_option_paths if p[-1] not in viewed or tuple(p) not in active
+        ]
+        viewed.difference_update(p[-1] for p in saved.unread_option_paths)
         saved.unread_options = [key for key in saved.unread_options if key not in viewed]
         if not self.config_service.update_config(config_id, config):
             return False
         task.unread_options = saved.unread_options
+        task.unread_option_paths = saved.unread_option_paths
         self.signal_bus.task_updated.emit(task)
         return True
 
