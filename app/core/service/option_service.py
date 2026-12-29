@@ -563,7 +563,14 @@ class OptionService:
         sealed = self.seal_options(options)
         if not isinstance(sealed, dict):
             sealed = options
-        return self.task_service.config_service.update_current_setting_options(sealed)
+        if not self.task_service.config_service.update_current_setting_options(sealed):
+            return False
+        resource = self.task_service.get_task(_RESOURCE_)
+        if resource:
+            resource.task_option.setdefault("setting_options", {}).update(deepcopy(sealed))
+            if self.current_task_id == _RESOURCE_:
+                self.current_options = resource.task_option
+        return True
 
     def _resource_option_names(self, resource_name: str) -> tuple[set[str], set[str]]:
         all_names: set[str] = set()

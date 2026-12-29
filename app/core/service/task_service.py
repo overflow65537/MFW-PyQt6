@@ -909,6 +909,15 @@ class TaskService:
 
         return default_option
 
+    @staticmethod
+    def _merge_task_edit(saved: TaskItem, incoming: TaskItem) -> TaskItem:
+        """资源页只负责资源选择和资源选项，Setting 由独立命令写入。"""
+        if saved.item_id == _RESOURCE_:
+            incoming.task_option["setting_options"] = deepcopy(
+                saved.task_option.get("setting_options", {})
+            )
+        return incoming
+
     def apply_task_update(self, task_data: TaskItem, idx: int = -2) -> bool:
         """当任务更新时保存到当前配置（接收 TaskItem 或 dict）
         
@@ -934,7 +943,7 @@ class TaskService:
         task_updated = False
         for i, task in enumerate(config.tasks):
             if task.item_id == incoming.item_id:
-                config.tasks[i] = incoming
+                config.tasks[i] = self._merge_task_edit(task, incoming)
                 task_updated = True
                 break
 
@@ -1152,7 +1161,7 @@ class TaskService:
         replaced = set()
         for i, t in enumerate(config.tasks):
             if t.item_id in id_to_task:
-                config.tasks[i] = id_to_task[t.item_id]
+                config.tasks[i] = self._merge_task_edit(t, id_to_task[t.item_id])
                 replaced.add(t.item_id)
 
         # add tasks that are new (not replaced)
