@@ -272,6 +272,26 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("Task B", persisted_b.tasks[-1].name)
         self.assertEqual("config-a", self.config_service.update_calls[-1][0])
 
+    async def test_filtered_pretask_keeps_its_original_option_index(self):
+        from app.common.constants import _PRETASK_
+
+        self.config_a.tasks.append(TaskItem("PreTask", _PRETASK_, True, {
+            "pretask_entries": [
+                {"options": {"mode": "wrong"}},
+                {"options": {"mode": "correct"}},
+            ]
+        }))
+        self.assertTrue(self.runner._prepare_runtime_snapshot())
+        self.runner._runtime_interface["pretask"] = [
+            {"resource": ["ResB"], "exec": "skipped"},
+            {"resource": ["ResA"], "exec": "active"},
+        ]
+        process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)) as start:
+            self.assertTrue(await self.runner._execute_pretasks())
+        start.assert_awaited_once()
+        self.assertEqual({"mode": "correct"}, json.loads(start.await_args.args[-1]))
+
     async def test_snapshot_failure_is_reported_after_cleanup(self):
         self.runner._prepare_runtime_snapshot = Mock(return_value=False)
         self.runner.stop_task = AsyncMock()

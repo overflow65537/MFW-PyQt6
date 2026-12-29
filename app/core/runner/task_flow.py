@@ -1813,13 +1813,6 @@ class TaskFlowRunner(QObject):
         current_controller = self._get_current_pretask_filter_name(_CONTROLLER_)
         current_resource = self._get_current_pretask_filter_name(_RESOURCE_)
 
-        pretask_entries = [
-            e for e in pretask_entries
-            if self._is_pretask_entry_allowed(e, current_controller, current_resource)
-        ]
-        if not pretask_entries:
-            return True
-
         task_option = pretask_task.task_option or {}
         pretask_option_entries: list = list(task_option.get("pretask_entries", []) or [])
 
@@ -1827,8 +1820,11 @@ class TaskFlowRunner(QObject):
         if not bundle_base.is_absolute():
             bundle_base = (Path.cwd() / bundle_base).resolve()
 
+        # 表单按 interface 原始序号保存选项，过滤条目时必须保留该序号。
         for idx, entry in enumerate(pretask_entries):
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or not self._is_pretask_entry_allowed(
+                entry, current_controller, current_resource
+            ):
                 continue
             exec_path = (entry.get("exec") or "").strip()
             if not exec_path:
