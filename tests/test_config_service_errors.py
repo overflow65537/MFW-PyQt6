@@ -11,6 +11,23 @@ from app.core.service.config_service import (
 
 
 class JsonConfigRepositoryErrorTests(unittest.TestCase):
+    def test_failed_save_preserves_both_config_files_and_cleans_up(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = JsonConfigRepository(root / "main.json", root / "configs", {"name": "test"})
+            original = repo.load_main_config()
+            repo.save_config("item", {"name": "before"})
+            with self.assertRaises(TypeError):
+                repo.save_main_config({"bad": object()})
+            with patch.object(Path, "replace", side_effect=OSError("busy")):
+                with self.assertRaises(OSError):
+                    repo.save_config("item", {"name": "after"})
+            self.assertEqual(original, repo.load_main_config())
+            self.assertEqual({"name": "before"}, repo.load_config("item"))
+            self.assertEqual([], list(root.rglob("*.tmp")))
+
     def test_invalid_json_is_wrapped_with_file_context(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "broken.json"

@@ -1,5 +1,8 @@
-import jsonc
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import jsonc
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QCoreApplication
@@ -90,11 +93,28 @@ class JsonConfigRepository:
         """加载主配置。"""
         return self._load_json(self.main_config_path)
 
+    @staticmethod
+    def _save_json(path: Path, data: Dict[str, Any]) -> bool:
+        """写完同目录临时文件再替换，序列化和落盘失败时保留原文件。"""
+        temporary = None
+        try:
+            with NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent,
+                prefix=f".{path.name}.", suffix=".tmp", delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                jsonc.dump(data, handle, indent=4, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            temporary.replace(path)
+            return True
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
     def save_main_config(self, config_data: Dict[str, Any]) -> bool:
         """保存主配置。"""
-        with self.main_config_path.open("w", encoding="utf-8") as handle:
-            jsonc.dump(config_data, handle, indent=4, ensure_ascii=False)
-        return True
+        return self._save_json(self.main_config_path, config_data)
 
     def load_config(self, config_id: str) -> Dict[str, Any]:
         """加载子配置。"""
@@ -103,9 +123,7 @@ class JsonConfigRepository:
     def save_config(self, config_id: str, config_data: Dict[str, Any]) -> bool:
         """保存子配置。"""
         config_file = self.configs_dir / f"{config_id}.json"
-        with config_file.open("w", encoding="utf-8") as handle:
-            jsonc.dump(config_data, handle, indent=4, ensure_ascii=False)
-        return True
+        return self._save_json(config_file, config_data)
 
     def delete_config(self, config_id: str) -> bool:
         """删除子配置。"""
@@ -265,7 +283,12 @@ class ConfigService:
 
         # 只有持久化成功后才对外发布配置切换。保存失败时恢复内存状态，
         # 避免调用方误以为目标配置已经激活。
-        if not self.save_main_config():
+        try:
+            success = self.save_main_config()
+        except Exception:
+            self._main_config["curr_config_id"] = previous_value
+            raise
+        if not success:
             self._main_config["curr_config_id"] = previous_value
             return False
 
