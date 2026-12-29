@@ -208,7 +208,7 @@ class OptionFormWidget(QWidget):
                         # 设置选项值（这会触发 _update_children_visibility，只显示对应的子选项）
                         option_item.set_value(value["value"])
                         
-                        # 如果有 children 配置，在设置完值后应用当前选中值的子选项
+                        # 恢复所有分支保存的值，可见性由父选项的当前值决定
                         if children_config:
                             self._apply_children_config(option_item, children_config)
                     else:
@@ -232,161 +232,32 @@ class OptionFormWidget(QWidget):
                 if option_item.current_value is not None:
                     option_item._update_children_for_checkbox(skip_animation=True)
     
-    def _apply_single_child_config(
-        self,
-        option_item: "OptionItemBase",
-        option_value: str,
-        child_config: Any,
-        target_widget: Optional["OptionItemBase"] = None,
+    def _apply_children_config(
+        self, option_item: "OptionItemBase", children_config: Dict[str, Any]
     ):
-        """
-        应用单个子选项的配置
-        
-        :param option_item: 选项项组件
-        :param option_value: 子选项的值（当前选中值）
-        :param child_config: 子选项配置
-        :param target_widget: 已定位的子选项控件（优先使用，避免重复查找导致定位错误）
-        """
-        if option_value in option_item.config.get("children", {}):
-            child_structure = option_item.config["children"][option_value]
-            option_item.add_child_option(option_value, child_structure)
-
-        if isinstance(child_config, list):
-            for config_item in child_config:
-                self._apply_single_child_config(option_item, option_value, config_item)
-            return
-
-        child_widget = target_widget or option_item.find_child_widget(option_value, child_config)
-        if child_widget:
-            # 注意：不需要设置可见性，因为 set_value 已经通过 _update_children_visibility 处理了
-            
-            # 递归应用子选项的配置
-            # 根据子选项的类型决定如何处理配置
-            if isinstance(child_config, dict):
-                # 如果是配置格式（包含 value 字段）
-                if "value" in child_config:
-                    # 先保存 children 配置
-                    children_config = child_config.get("branches")
-                    
-                    # 设置子选项的值（这会触发子选项的 _update_children_visibility）
-                    child_widget.set_value(child_config["value"])
-                    
-                    # 如果有子选项的子选项，递归应用（使用 _apply_children_config 以支持 hidden 字段）
-                    if children_config:
-                        self._apply_children_config(child_widget, children_config)
-                else:
-                    # 如果字典不包含 value 字段，可能是输入框的值（inputs 类型）
-                    # 需要根据子选项的类型来判断
-                    if child_widget.config_type in ["input", "inputs"]:
-                        # input/inputs 类型可以接收字典
-                        child_widget.set_value(child_config)
-                    else:
-                        # 其他类型（如 combobox）不应该接收字典
-                        logger.warning(f"子选项类型 {child_widget.config_type} 不应该接收字典值: {child_config}")
-            else:
-                # 非字典值直接传递
-                child_widget.set_value(child_config)
-
-    def _get_active_child_option_values(self, option_item: "OptionItemBase") -> set[str]:
-        """获取当前处于激活状态的子选项分支。"""
-        if option_item.config_type == "checkbox":
-            current_value = getattr(option_item, "current_value", []) or []
-            return {str(value) for value in current_value}
-
-        child_definitions = option_item.config.get("children", {})
-        if not child_definitions or getattr(option_item, "current_value", None) is None:
-            return set()
-
-        current_value = option_item.current_value
-        selected_str = str(current_value)
-        matched_key = option_item._match_child_key(
-            child_definitions,
-            current_value,
-            selected_str,
-            selected_str.strip(),
-        )
-        return {str(matched_key)} if matched_key is not None else set()
-
-    def _resolve_child_target(
-        self,
-        option_item: "OptionItemBase",
-        config_key: str,
-        search_option_values: set[str],
-    ) -> tuple[Optional[str], Optional["OptionItemBase"]]:
-        """根据配置 key 定位子选项，优先命中当前激活分支。"""
-        for option_value in search_option_values:
-            child_key = option_item._child_name_map.get((option_value, config_key))
-            if child_key:
-                return option_value, option_item.child_options.get(child_key)
-
-        result = option_item.find_child_by_name(config_key)
-        if result:
-            option_value, child_widget = result
-            return str(option_value), child_widget
-
-        return None, None
-
-    def _apply_child_entry(
-        self,
-        option_item: "OptionItemBase",
-        config_key: str,
-        child_cfg: Any,
-        active_option_values: set[str],
-        search_option_values: Optional[set[str]] = None,
-    ) -> None:
-        """应用单个子选项配置。"""
-        option_value, child_widget = self._resolve_child_target(
-            option_item,
-            config_key,
-            search_option_values or active_option_values,
-        )
-
-        # 跳过非当前激活分支上的 hidden 子选项；若 hidden 标记陈旧但当前分支已激活，则仍尝试应用
-        if isinstance(child_cfg, dict) and child_cfg.get("hidden", False):
-            if not option_value or str(option_value) not in active_option_values:
-                logger.debug(f"跳过隐藏的子选项: option_key={option_item.key}, config_key={config_key}")
-                return
-
-        if option_value and child_cfg:
-            # 如果 child_cfg 是字典且包含 hidden 字段（但 hidden=False），移除 hidden 字段后应用
-            if isinstance(child_cfg, dict) and "hidden" in child_cfg:
-                actual_cfg = {k: v for k, v in child_cfg.items() if k != "hidden"}
-                if len(actual_cfg) == 1 and "value" in actual_cfg:
-                    actual_cfg = actual_cfg["value"]
-                self._apply_single_child_config(option_item, option_value, actual_cfg, child_widget)
-            else:
-                self._apply_single_child_config(option_item, option_value, child_cfg, child_widget)
-        else:
-            logger.debug(
-                f"跳过无效的子选项配置: option_key={option_item.key}, config_key={config_key}"
-            )
-    
-    def _apply_children_config(self, option_item: "OptionItemBase", children_config: Dict[str, Any]):
-        """
-        应用按父分支分组的子选项配置：branches[父分支值][子选项名] = payload。
-        会跳过标记为 hidden 的子选项。
-        """
-        if not children_config:
-            return
-
-        active_option_values = self._get_active_child_option_values(option_item)
-
+        """按分支和子选项名恢复预加载的控件，避免隐藏项的默认值覆盖用户配置。"""
         from app.core.utils.active_options import switch_key
 
+        if not isinstance(children_config, dict):
+            return
         for branch_value, branch_cfg in children_config.items():
-            if option_item.config_type == "switch":
-                branch_value = switch_key(branch_value)
             if not isinstance(branch_cfg, dict):
                 continue
-            for nested_key, nested_cfg in branch_cfg.items():
-                self._apply_child_entry(
-                    option_item,
-                    nested_key,
-                    nested_cfg,
-                    active_option_values,
-                    {str(branch_value)},
-                )
-    
+            if option_item.config_type == "switch":
+                branch_value = switch_key(branch_value)
+            for name, payload in branch_cfg.items():
+                # 旧分支可能已被移除，不能回退到其他分支的同名控件。
+                key = option_item._child_name_map.get((str(branch_value), name))
+                child = option_item.child_options.get(key) if key is not None else None
+                if child is None or payload is None:
+                    continue
+                if isinstance(payload, dict) and "value" in payload:
+                    child.set_value(payload["value"])
+                    if payload.get("branches"):
+                        self._apply_children_config(child, payload["branches"])
+                elif not isinstance(payload, dict) or child.config_type in ("input", "inputs"):
+                    child.set_value(payload)
+
     def get_options(self) -> Dict[str, Any]:
         """
         获取当前所有选项的配置（递归获取子选项）

@@ -24,6 +24,9 @@ from app.core.service.task_service import TaskService
 from app.core.utils.pipeline_helper import get_pipeline_override_from_task_option
 from app.core.utils.task_options import sync_task_options
 from app.view.task_interface.components.list_widget import TaskDragListWidget
+from app.view.task_interface.components.option_framework.option_form_widget import (
+    OptionFormWidget,
+)
 from app.view.task_interface.components.option_widget import OptionWidget
 
 
@@ -216,6 +219,41 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         ]
         config.interface_task_list_materialized = True
         self.configs.update_config(self.config_id, config)
+
+    def test_form_restores_hidden_siblings_by_branch_and_ignores_removed_cases(self):
+        child = {
+            "name": "level",
+            "type": "combobox",
+            "options": ["X", "Y"],
+        }
+        structure = {
+            "mode": {
+                "type": "combobox",
+                "options": ["A", "B"],
+                "children": {"A": child, "B": child},
+            }
+        }
+        saved = {
+            "mode": {
+                "value": "A",
+                "branches": {
+                    "A": {"level": {"value": "X"}},
+                    "B": {"level": {"value": "Y", "hidden": True}},
+                    "removed": {"level": {"value": "Y"}},
+                },
+            }
+        }
+        form = OptionFormWidget()
+        self.addCleanup(form.deleteLater)
+        form.build_from_structure(structure, saved)
+        branches = form.get_options()["mode"]["branches"]
+        self.assertEqual({"value": "Y", "hidden": True}, branches["B"]["level"])
+        self.assertEqual({"value": "X"}, branches["A"]["level"])
+        self.assertNotIn("removed", branches)
+        form.option_items["mode"].set_value("B")
+        branches = form.get_options()["mode"]["branches"]
+        self.assertEqual({"value": "Y"}, branches["B"]["level"])
+        self.assertEqual({"value": "X", "hidden": True}, branches["A"]["level"])
 
     def test_startup_persists_once_and_read_state_is_per_instance(self):
         with patch.object(
