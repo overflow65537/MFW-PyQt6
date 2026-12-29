@@ -99,3 +99,19 @@ def test_switch_short_case_builds_a_canonical_branch_with_input(services):
     form = options.process_option_def(definitions["flag"], definitions, "flag")
     assert form["children"]["Yes"]["type"] == "input"
     assert form["children"]["Yes"]["inputs"] == [{"name": "n"}]
+
+
+def test_controller_connection_edits_preserve_pi_options(services):
+    from app.common.constants import _CONTROLLER_
+    from app.core.utils.pipeline_helper import get_controller_option_pipeline_override
+
+    configs, tasks, options = services
+    tasks.interface["controller"][0]["option"] = ["level"]
+    tasks.interface["option"]["level"]["cases"][0]["pipeline_override"] = {"N": {"timeout": 123}}
+    options.select_task(_CONTROLLER_)
+    assert options.update_controller_options({"controller_options": {"level": {"value": "1"}}})
+    assert options.update_controller_options({"gpu": 2})
+    controller = configs.get_current_config().tasks[1]
+    assert get_controller_option_pipeline_override(tasks.interface, controller.task_option) == {
+        "N": {"timeout": 123}
+    }

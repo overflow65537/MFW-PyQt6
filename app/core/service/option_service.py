@@ -19,6 +19,7 @@ from app.core.run_rule import (
 
 _CONTROLLER_BASE_FIELDS = {
     "controller_type",
+    "controller_options",
     "gpu",
     "agent_timeout",
     "agent_embedded",
