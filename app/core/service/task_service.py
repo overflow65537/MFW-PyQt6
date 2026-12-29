@@ -1256,6 +1256,7 @@ class TaskService:
             return None
 
         from app.core.utils.pipeline_helper import (
+            _deep_merge_dict,
             get_pipeline_override_from_task_option,
         )
         from app.core.utils.hotkey_keycode import resolve_controller_type
@@ -1284,28 +1285,9 @@ class TaskService:
         merged_override = {}
 
         # 先添加任务级的
-        self._deep_merge_dict(merged_override, task_pipeline_override)
+        _deep_merge_dict(merged_override, task_pipeline_override)
 
         # 再添加选项级的（选项级优先级更高）
-        self._deep_merge_dict(merged_override, option_pipeline_override)
+        _deep_merge_dict(merged_override, option_pipeline_override)
 
         return {"entry": entry, "pipeline_override": merged_override}
-
-    def _deep_merge_dict(self, target: Dict, source: Dict) -> None:
-        """深度合并两个字典
-
-        Args:
-            target: 目标字典（会被修改）
-            source: 源字典
-        """
-        for key, value in source.items():
-            if (
-                key in target
-                and isinstance(target[key], dict)
-                and isinstance(value, dict)
-            ):
-                # 递归合并
-                self._deep_merge_dict(target[key], value)
-            else:
-                # 直接覆盖
-                target[key] = value

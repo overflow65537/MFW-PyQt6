@@ -3,6 +3,7 @@
 提供从任务选项中提取 pipeline_override 的功能。
 """
 
+from copy import deepcopy
 from typing import Dict, Any, List, Optional
 from app.core.utils.hotkey_keycode import (
     hotkey_key_to_code,
@@ -588,4 +589,4 @@ def _deep_merge_dict(target: Dict, source: Dict) -> None:
         if key in target and isinstance(target[key], dict) and isinstance(value, dict):
             _deep_merge_dict(target[key], value)
         else:
-            target[key] = value
+            target[key] = deepcopy(value)

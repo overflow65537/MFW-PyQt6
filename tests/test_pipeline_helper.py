@@ -248,6 +248,18 @@ class TestGetPipelineOverrideFromTaskOption(unittest.TestCase):
         )
         self.assertTrue(override["FarmAll"]["enabled"])
 
+    def test_merge_does_not_change_defaults_for_the_next_instance(self):
+        options = {
+            "base": {"cases": [{"name": "on", "pipeline_override": {"N": {"next": ["A"]}}}]},
+            "extra": {"cases": [{"name": "on", "pipeline_override": {"N": {"timeout": 400}}}]},
+        }
+        interface = {"option": options}
+        first = get_pipeline_override_from_task_option(interface, {"base": "on", "extra": "on"})
+        self.assertEqual(400, first["N"]["timeout"])
+        first["N"]["next"].append("B")
+        second = get_pipeline_override_from_task_option(interface, {"base": "on"})
+        self.assertEqual({"N": {"next": ["A"]}}, second)
+
     def test_checkbox_merge_follows_cases_definition_order(self):
         """PI：checkbox 按 cases 定义顺序合并，与勾选顺序无关。"""
         override = get_pipeline_override_from_task_option(
