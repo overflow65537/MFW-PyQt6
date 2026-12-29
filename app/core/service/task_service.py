@@ -6,6 +6,7 @@ from app.utils.logger import logger
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.service.config_service import ConfigService
 from app.core.service.i18n_service import I18nService
+from app.core.utils.active_options import switch_key
 from app.core.utils.task_options import build_option_defaults, sync_task_options
 from app.core.item import TaskItem, CoreSignalBus
 from app.core.builtin_task_loader import (
@@ -647,7 +648,10 @@ class TaskService:
                 nested_value = grouped_children.get(child_option_key)
                 if not isinstance(nested_value, dict):
                     continue
-                if case_name == selected_case_name:
+                if case_name == selected_case_name or (
+                    str(option_template.get("type", "")).lower() == "switch"
+                    and switch_key(case_name) == switch_key(selected_case_name)
+                ):
                     nested_value.pop("hidden", None)
                 else:
                     nested_value["hidden"] = True

@@ -371,7 +371,11 @@ class OptionFormWidget(QWidget):
 
         active_option_values = self._get_active_child_option_values(option_item)
 
+        from app.core.utils.active_options import switch_key
+
         for branch_value, branch_cfg in children_config.items():
+            if option_item.config_type == "switch":
+                branch_value = switch_key(branch_value)
             if not isinstance(branch_cfg, dict):
                 continue
             for nested_key, nested_cfg in branch_cfg.items():

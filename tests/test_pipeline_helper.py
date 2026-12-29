@@ -242,6 +242,18 @@ class TestGetPipelineOverrideFromTaskOption(unittest.TestCase):
         )
         self.assertEqual("MainChapter_3", override["EnterTheShow"]["next"])
 
+    def test_switch_short_names_match_ui_values_without_changing_select(self):
+        option = {"type": "switch", "cases": [
+            {"name": "Y", "pipeline_override": {"N": {"enabled": True}}},
+            {"name": "n", "pipeline_override": {"N": {"enabled": False}}},
+        ]}
+        interface = {"option": {"flag": option}}
+        for value, expected in (("Yes", True), ("No", False)):
+            result = get_pipeline_override_from_task_option(interface, {"flag": value})
+            self.assertIs(expected, result["N"]["enabled"])
+        option["type"] = "select"
+        self.assertEqual({}, get_pipeline_override_from_task_option(interface, {"flag": "Yes"}))
+
     def test_switch_yes_no_case_insensitive(self):
         override = get_pipeline_override_from_task_option(
             self.interface, {"刷完全部体力": "yes"}

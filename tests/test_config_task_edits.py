@@ -88,3 +88,14 @@ def test_sharing_preserves_rules_but_not_success_history(services):
     assert tasks.init_config_from_shared([config.tasks[3].to_dict()])
     imported = configs.get_current_config().tasks[3].task_option
     assert imported == exported
+
+
+def test_switch_short_case_builds_a_canonical_branch_with_input(services):
+    _, _, options = services
+    definitions = {
+        "flag": {"type": "switch", "cases": [{"name": "Y", "option": "count"}, {"name": "N"}]},
+        "count": {"type": "input", "inputs": [{"name": "n"}]},
+    }
+    form = options.process_option_def(definitions["flag"], definitions, "flag")
+    assert form["children"]["Yes"]["type"] == "input"
+    assert form["children"]["Yes"]["inputs"] == [{"name": "n"}]

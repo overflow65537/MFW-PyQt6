@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 import jsonc
 
 from app.core.service.task_service import TaskService
+from app.core.utils.active_options import switch_key
 from app.core.utils.task_options import option_names
 from app.core.item import CoreSignalBus, TaskItem
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
@@ -814,20 +815,8 @@ class OptionService:
             # 处理 cases 中的子选项，但只关注 YES 和 NO
             for case in option_def.get("cases", []):
                 case_name = case.get("name", "")
-                # 标准化处理：不区分大小写，处理各种可能的 YES/NO 变体
-                case_name_upper = (
-                    case_name.upper()
-                    if isinstance(case_name, str)
-                    else str(case_name).upper()
-                )
-
-                # 确定对应的标准名称（Yes 或 No）
-                if case_name_upper in ["YES", "Y", "TRUE", "1", "ON"]:
-                    standard_name = "Yes"
-                elif case_name_upper in ["NO", "N", "FALSE", "0", "OFF"]:
-                    standard_name = "No"
-                else:
-                    # 如果不匹配，跳过
+                standard_name = switch_key(case_name)
+                if standard_name not in ("Yes", "No"):
                     continue
 
                 # 递归处理 cases 中的子选项(option参数)

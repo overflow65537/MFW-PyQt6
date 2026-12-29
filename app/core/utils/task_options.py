@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.core.item import TaskItem
+from app.core.utils.active_options import switch_key
 from app.core.utils.option_checkbox import clamp_checkbox_selection
 
 
@@ -85,16 +86,6 @@ def _is_selected(case: str, value: Any) -> bool:
     return case in value if isinstance(value, list) else case == value
 
 
-def _switch_key(value: Any) -> str:
-    """表单保存的 Yes/No 需要与 interface 中的 yes、y、no、n 对应。"""
-    key = str(value).strip().lower()
-    if key in {"yes", "y", "true", "1", "on"}:
-        return "Yes"
-    if key in {"no", "n", "false", "0", "off"}:
-        return "No"
-    return str(value)
-
-
 def _fill_options(
     saved: dict, defaults: dict, definitions: dict, unread: list[str]
 ) -> None:
@@ -133,10 +124,10 @@ def _fill_options(
         for case, children in template["branches"].items():
             key = case
             if is_switch:
-                canonical = _switch_key(case)
+                canonical = switch_key(case)
                 if case not in branches and canonical in branches:
                     key = canonical
-                active = canonical == _switch_key(selected)
+                active = canonical == switch_key(selected)
             else:
                 active = _is_selected(case, selected)
             group = branches.setdefault(key, {})
