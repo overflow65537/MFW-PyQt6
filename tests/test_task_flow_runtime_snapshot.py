@@ -198,6 +198,43 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             {"Base": {"action": "ActionA"}}, execution["pipeline_override"]
         )
 
+    def test_background_upgrade_applies_defaults_without_opening_options(self):
+        self.interface_a["task"][0]["option"] = ["new", "other_resource"]
+        self.interface_a["option"]["new"] = {
+            "resource": "ResA",
+            "cases": [{"name": "on", "pipeline_override": {"Claim": {"enabled": True}}}]
+        }
+        self.interface_a["option"]["other_resource"] = {
+            "resource": "ResB",
+            "cases": [{"name": "on", "pipeline_override": {"Other": {"enabled": True}}}]
+        }
+        (self.bundle_a / "interface.json").write_text(
+            json.dumps(self.interface_a), encoding="utf-8"
+        )
+        self.config_service.current_config_id = "config-b"
+        self.task_service.interface = self.interface_b
+        synced = []
+        self.runner.runner_events.task_options_synced.connect(synced.append)
+        self.assertTrue(self.runner._prepare_runtime_snapshot())
+        self.runner._reload_interface_for_current_bundle()
+        execution = self.runner._get_task_execution_info("task-a")
+        self.assertTrue(execution["pipeline_override"]["Claim"]["enabled"])
+        self.assertNotIn("Other", execution["pipeline_override"])
+        self.assertEqual(["config-a"], synced)
+        self.assertEqual(["config-a"], [key for key, _ in self.config_service.update_calls])
+        live = self.config_service.configs["config-a"].tasks[2]
+        self.assertEqual({"value": "on"}, live.task_option["new"])
+        self.assertEqual({}, self.config_b.tasks[-1].task_option)
+
+        # 用户在执行过程中修改同一任务，后续运行规则写回不能恢复旧状态。
+        live.task_option["new"]["value"] = "off"
+        snapshot = self.runner._get_task("task-a")
+        self.assertEqual("on", snapshot.task_option["new"]["value"])
+        self.runner._resolve_speedrun_config(snapshot)
+        latest = self.config_service.configs["config-a"].tasks[2]
+        self.assertIn("_speedrun_config", latest.task_option)
+        self.assertEqual("off", latest.task_option["new"]["value"])
+
     def test_ui_edits_do_not_mutate_snapshot_and_persistence_merges_latest_config(self):
         self.assertTrue(self.runner._prepare_runtime_snapshot())
         snapshot_task = self.runner._get_task("task-a")

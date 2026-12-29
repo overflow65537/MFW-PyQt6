@@ -832,25 +832,25 @@ class ServiceCoordinator:
             if not self._config_service.delete_bundle(name):
                 logger.warning(f"保存主配置时出错（清理无效 bundle '{name}' 后）")
 
-    def _update_interface_path_for_config(self, config_id: str):
+    def _update_interface_path_for_config(self, config_id: str) -> bool:
         """根据配置的 bundle 更新 interface 路径（如果需要）。
 
         Args:
             config_id: 配置ID
         """
         if not config_id:
-            return
+            return False
 
         config = self._config_service.get_config(config_id)
         if not config:
-            return
+            return False
         try:
             bundle_name = config.bundle
         except AttributeError as exc:
             logger.error(f"配置 {config_id} 缺少 bundle 字段，无法更新 interface 路径")
             raise
         if not bundle_name:
-            return
+            return False
 
         # 根据配置的 bundle 名称解析新的 interface 路径
         new_interface_path = self._resolve_interface_path_from_bundle(bundle_name)
@@ -862,6 +862,8 @@ class ServiceCoordinator:
                 f"从 {self._interface_path} 切换到 {new_interface_path}"
             )
             self._reload_interface(new_interface_path)
+            return True
+        return False
 
     def refresh_interface_for_current_config(self) -> None:
         """按当前配置和最新 bundle 路径刷新 interface。"""
@@ -916,11 +918,19 @@ class ServiceCoordinator:
                 )
 
             context.state_changed.connect(forward_runtime_state)
+            context.events.task_options_synced.connect(
+                self._on_runtime_options_synced, Qt.ConnectionType.QueuedConnection
+            )
             self._runtime_state_slots[normalized_id] = forward_runtime_state
             telemetry = getattr(self, "telemetry_service", None)
             if telemetry is not None:
                 telemetry.add_runner_events(context.events)
         return context
+
+    def _on_runtime_options_synced(self, config_id: str) -> None:
+        # 资源文件也可能在 UI 启动后被外部更新。只刷新仍在前台的配置。
+        if config_id == self._config_service.current_config_id:
+            self.reinit()
 
     async def _run_configuration_from_post_action(self, config_id: str) -> None:
         """Continue a post-action chain and switch the active UI to the target."""
@@ -1138,8 +1148,9 @@ class ServiceCoordinator:
             return
 
         self._activate_runtime_context(config_id)
-        self._update_interface_path_for_config(config_id)
-        self._task_service.on_config_changed(config_id)
+        # 换资源包时 reload_interface 已按目标配置加载并补全了任务。
+        if not self._update_interface_path_for_config(config_id):
+            self._task_service.on_config_changed(config_id)
         self._option_service.clear_selection()
 
     # region configuration methods
@@ -1422,6 +1433,7 @@ class ServiceCoordinator:
 
             # 重新初始化任务服务（刷新 interface 数据）
             self._task_service.reload_interface(self._interface)
+            self._option_service.clear_selection()
             self.telemetry_service.configure_from_interface(self._interface)
 
             # 通知 UI 配置已更新

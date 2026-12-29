@@ -42,6 +42,7 @@ from app.utils.notice import (
 from app.utils.logger import logger
 from app.core.service.config_service import ConfigService
 from app.core.utils.holiday import emit_holiday_startup_logs
+from app.core.utils.task_options import sync_task_options
 from app.core.utils.win32_methods import (
     resolve_win32_input_method,
     resolve_win32_screencap_method,
@@ -350,12 +351,38 @@ class TaskFlowRunner(QObject):
             persisted_task = deepcopy(task)
             for index, current in enumerate(latest.tasks):
                 if current.item_id == task.item_id:
+                    if not task.is_base_task() and isinstance(current.task_option, dict):
+                        # 运行规则写回期间，保留同一任务刚补齐或编辑的普通选项。
+                        for key, value in current.task_option.items():
+                            if not key.startswith("_"):
+                                persisted_task.task_option[key] = value
                     latest.tasks[index] = persisted_task
                     break
             else:
                 latest.tasks.append(persisted_task)
             return bool(self.config_service.update_config(config_id, latest))
         return bool(self.task_service.update_task(task))
+
+    def _active_task_options(self, task: TaskItem) -> dict:
+        """与选项面板使用相同的顶层限制，避免补齐的其他资源选项参与本次执行。"""
+        if task.is_base_task() or task.is_builtin_task():
+            return task.task_option
+        definitions = self._runtime_interface.get("option", {})
+        controller = self._get_current_controller_name()
+        resource = self._get_current_resource_name()
+        active = {}
+        for name, value in task.task_option.items():
+            option = definitions.get(name, {})
+            if controller and not self._is_allowed_by_name_list(
+                option.get("controller"), controller
+            ):
+                continue
+            if resource and not self._is_allowed_by_name_list(
+                option.get("resource"), resource
+            ):
+                continue
+            active[name] = value
+        return active
 
     def _get_task_execution_info(self, task_id: str) -> Dict[str, Any] | None:
         """Resolve execution data entirely from this runtime snapshot."""
@@ -382,20 +409,12 @@ class TaskFlowRunner(QObject):
             get_pipeline_override_from_task_option,
         )
 
-        controller_name = ""
-        controller_task = self._get_task(_CONTROLLER_)
-        if controller_task and isinstance(controller_task.task_option, dict):
-            raw_name = controller_task.task_option.get("controller_type", "")
-            if isinstance(raw_name, dict):
-                controller_name = str(raw_name.get("value", "") or "").strip()
-            else:
-                controller_name = str(raw_name or "").strip()
         controller_type = resolve_controller_type(
-            self._runtime_interface, controller_name
+            self._runtime_interface, self._get_current_controller_name()
         )
         option_override = get_pipeline_override_from_task_option(
             self._runtime_interface,
-            task.task_option,
+            self._active_task_options(task),
             task.item_id,
             (
                 self._runtime_setting_options
@@ -472,6 +491,28 @@ class TaskFlowRunner(QObject):
         )
         self._runtime_interface_manager = interface_manager
         self._runtime_interface = deepcopy(interface_manager.get_interface() or {})
+        self._sync_runtime_task_options()
+
+    def _sync_runtime_task_options(self) -> None:
+        """后台配置可能从未在界面加载。只使用本次运行自己的资源定义。"""
+        interface = self._runtime_interface
+        if any(task.is_builtin_task() for task in self._runtime_tasks):
+            interface = TaskService.build_effective_interface(
+                interface, self._builtin_task_loader
+            )
+        if not sync_task_options(self._runtime_tasks, interface):
+            return
+
+        # 快照与磁盘独立补全，不把启动后用户的编辑覆盖掉。
+        config_id = self._target_config_id()
+        latest = self.config_service.get_config(config_id)
+        if not latest or latest.bundle != self._runtime_config.bundle:
+            return
+        if sync_task_options(latest.tasks, interface):
+            if self.config_service.update_config(config_id, latest):
+                self.runner_events.task_options_synced.emit(config_id)
+            else:
+                logger.warning("运行前保存任务新增选项失败: %s", config_id)
 
     async def _confirm_resource_run_if_needed(self) -> bool:
         """首次运行当前资源包时请求用户确认；已确认过则直接通过。"""
@@ -1931,7 +1972,7 @@ class TaskFlowRunner(QObject):
             elif not task.is_checked:
                 continue
             if isinstance(task.task_option, dict):
-                option_maps.append(task.task_option)
+                option_maps.append(self._active_task_options(task))
 
         violations = []
         for option_map in option_maps:
@@ -2114,7 +2155,10 @@ class TaskFlowRunner(QObject):
         resource_task = self._get_task(_RESOURCE_)
         if not resource_task or not isinstance(resource_task.task_option, dict):
             return ""
-        return str(resource_task.task_option.get("resource", "") or "").strip()
+        raw = resource_task.task_option.get("resource", "")
+        if isinstance(raw, dict):
+            raw = raw.get("value")
+        return str(raw or "").strip()
 
     @staticmethod
     def _get_controller_display_name(controller: Dict[str, Any]) -> str:

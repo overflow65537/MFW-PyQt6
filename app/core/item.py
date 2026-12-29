@@ -43,6 +43,7 @@ class RunnerEvents(QObject):
     log_output = Signal(str, str)
     set_window_title = Signal(str)
     task_status_changed = Signal(str, str)
+    task_options_synced = Signal(str)  # 运行前补全了指定配置的选项
     task_flow_finished = Signal(dict)
     # {"text": "START"|"STOP", "status": "enabled"|"disabled", "device_ready"?: bool}
     start_button_status = Signal(dict)

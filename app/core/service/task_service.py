@@ -6,6 +6,7 @@ from app.utils.logger import logger
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.service.config_service import ConfigService
 from app.core.service.i18n_service import I18nService
+from app.core.utils.task_options import build_option_defaults, sync_task_options
 from app.core.item import TaskItem, CoreSignalBus
 from app.core.builtin_task_loader import (
     TASK_SOURCE_BUILTIN,
@@ -49,8 +50,10 @@ class TaskService:
         self.builtin_task_loader = BuiltinTaskLoader(
             i18n_service=self.builtin_i18n_service
         )
-        self.interface = self._build_effective_interface(self.resource_interface)
-        self.default_option = {}
+        self.interface = self.build_effective_interface(
+            self.resource_interface, self.builtin_task_loader
+        )
+        self.default_option = self.gen_default_option()
         self.on_config_changed(self.config_service.current_config_id)
         # UI 的任务勾选切换事件现在通过 ServiceCoordinator.modify_task 路径处理
 
@@ -59,10 +62,13 @@ class TaskService:
         if not isinstance(self.interface, dict) or not self.interface.get("task"):
             raise ValueError("Interface not loaded")
 
-    def _build_effective_interface(self, interface: Dict[str, Any]) -> Dict[str, Any]:
+    @staticmethod
+    def build_effective_interface(
+        interface: dict[str, Any], builtin_task_loader: BuiltinTaskLoader
+    ) -> dict[str, Any]:
         """合并资源 interface 与 Core 外部加载的内置任务描述。"""
         merged = deepcopy(interface) if isinstance(interface, dict) else {}
-        builtin_extension = self.builtin_task_loader.build_interface_extension()
+        builtin_extension = builtin_task_loader.build_interface_extension()
 
         merged_groups = list(merged.get("group", []) or [])
         builtin_group_names = {
@@ -128,7 +134,9 @@ class TaskService:
         """在语言、bundle 或运行态 interface 变化后重建内置任务扩展。"""
         self._refresh_builtin_i18n()
         self.builtin_task_loader.reload()
-        self.interface = self._build_effective_interface(self.resource_interface)
+        self.interface = self.build_effective_interface(
+            self.resource_interface, self.builtin_task_loader
+        )
         self.default_option = self.gen_default_option()
 
     def get_builtin_task_definition(self, task: TaskItem) -> BuiltinTaskDefinition | None:
@@ -146,9 +154,11 @@ class TaskService:
         if config_id:
             config = self.config_service.get_config(config_id)
             if config:
+                changed = sync_task_options(config.tasks, self.interface, self.default_option)
+                if changed and not self.config_service.update_config(config_id, config):
+                    logger.warning("任务新增选项保存失败: %s", config_id)
                 self.current_tasks = config.tasks
                 self.know_task = config.know_task
-                self.default_option = self.gen_default_option()
                 # 在配置加载时就计算一次“可运行/隐藏”标记，确保 runner 可直接使用
                 self.refresh_hidden_flags()
 
@@ -418,6 +428,7 @@ class TaskService:
             ordered_names.append(name)
 
         config.know_task = list(ordered_names)
+        sync_task_options(config.tasks, self.interface, self.default_option)
         ok = self.config_service.update_config(config_id, config)
         if ok:
             self.current_tasks = config.tasks
@@ -682,14 +693,9 @@ class TaskService:
         if not interface:
             raise ValueError("Interface not loaded")
         self.resource_interface = interface
-        self._refresh_builtin_i18n()
         self.rebuild_builtin_extensions()
-
-        # interface 变化可能影响任务可见性/可运行性，刷新一次隐藏标记
-        self.refresh_hidden_flags()
-
-        # 检查是否有新任务
-        self._check_know_task()
+        # 切换 bundle 时 current_tasks 可能仍属于上一份配置，必须按目标 ID 重新读取。
+        self.on_config_changed(self.config_service.current_config_id)
 
         logger.info("interface 数据重新加载完成")
 
@@ -879,190 +885,10 @@ class TaskService:
         if not self.interface:
             raise ValueError("Interface not loaded")
 
-        interface_options = self.interface.get("option", {})
-
-        def _select_default_case(option_def: dict) -> Optional[dict]:
-            cases = option_def.get("cases", [])
-            if not cases:
-                return None
-            target_case_name = option_def.get("default_case")
-            if target_case_name:
-                for case in cases:
-                    if case.get("name") == target_case_name:
-                        return case
-            return cases[0]
-
-        def _normalize_child_payload(payload: Any) -> dict[str, Any]:
-            if isinstance(payload, dict):
-                if "value" in payload:
-                    return deepcopy(payload)
-                return {"value": deepcopy(payload)}
-            return {"value": deepcopy(payload)}
-
-        def _gen_option_defaults_recursive(
-            option_key: str, option_template: dict
-        ) -> Any:
-            """递归生成选项默认值"""
-            hotkeys = option_template.get("hotkeys")
-            if isinstance(hotkeys, list) and hotkeys:
-                hotkey_values: dict[str, str] = {}
-                for hotkey_config in hotkeys:
-                    if not isinstance(hotkey_config, dict):
-                        continue
-                    hotkey_name = hotkey_config.get("name")
-                    if hotkey_name:
-                        hotkey_values[hotkey_name] = str(
-                            hotkey_config.get("default", "") or ""
-                        )
-                return {"value": hotkey_values}
-
-            inputs = option_template.get("inputs")
-            if isinstance(inputs, list) and inputs:
-                nested_values: dict[str, Any] = {}
-                for input_config in inputs:
-                    input_name = input_config.get("name")
-                    if input_config.get("password"):
-                        if input_name:
-                            nested_values[input_name] = ""
-                        continue
-                    default_value = input_config.get("default", "")
-                    pipeline_type = input_config.get("pipeline_type", "string")
-
-                    if pipeline_type == "int":
-                        try:
-                            default_value = int(default_value) if default_value else 0
-                        except (ValueError, TypeError):
-                            pass
-
-                    if input_name:
-                        nested_values[input_name] = default_value
-                return {"value": nested_values}
-
-            cases = option_template.get("cases", [])
-            if cases:
-                option_type = (option_template.get("type") or "select").lower()
-
-                if option_type == "checkbox":
-                    # checkbox 类型：default_case 是列表，value 也是列表
-                    from app.core.utils.option_checkbox import clamp_checkbox_selection
-
-                    default_case_names = option_template.get("default_case", [])
-                    if isinstance(default_case_names, str):
-                        default_case_names = [default_case_names]
-                    default_case_names = clamp_checkbox_selection(
-                        default_case_names, option_template
-                    )
-                    # 如果没有指定 default_case，默认不选中任何项
-                    selected_case_names_set = set(default_case_names)
-                    option_result: dict[str, Any] = {"value": list(default_case_names)}
-
-                    branches: dict[str, Any] = {}
-                    for case in cases:
-                        case_name = case.get("name", "")
-                        option_values = case.get("option")
-                        if not option_values:
-                            continue
-
-                        if isinstance(option_values, str):
-                            child_keys = [option_values]
-                        elif isinstance(option_values, list):
-                            child_keys = [
-                                value for value in option_values if isinstance(value, str)
-                            ]
-                        else:
-                            continue
-
-                        for index, child_option_key in enumerate(child_keys):
-                            child_template = interface_options.get(child_option_key)
-                            if not child_template:
-                                continue
-
-                            child_default = _gen_option_defaults_recursive(
-                                child_option_key, child_template
-                            )
-                            child_entry = _normalize_child_payload(child_default)
-
-                            if case_name not in selected_case_names_set:
-                                child_entry["hidden"] = True
-                            else:
-                                child_entry.pop("hidden", None)
-
-                            branch_group = branches.setdefault(case_name, {})
-                            branch_group[child_option_key] = child_entry
-
-                    if branches:
-                        option_result["branches"] = branches
-
-                    return option_result
-                else:
-                    # select / switch 类型
-                    selected_case = _select_default_case(option_template)
-                    if not selected_case:
-                        return {}
-                    selected_case_name = selected_case.get("name", "")
-                    option_result: dict[str, Any] = {"value": selected_case_name}
-
-                    branches: dict[str, Any] = {}
-                    for case in cases:
-                        case_name = case.get("name", "")
-                        option_values = case.get("option")
-                        if not option_values:
-                            continue
-
-                        if isinstance(option_values, str):
-                            child_keys = [option_values]
-                        elif isinstance(option_values, list):
-                            child_keys = [
-                                value for value in option_values if isinstance(value, str)
-                            ]
-                        else:
-                            continue
-
-                        for index, child_option_key in enumerate(child_keys):
-                            child_template = interface_options.get(child_option_key)
-                            if not child_template:
-                                continue
-
-                            child_default = _gen_option_defaults_recursive(
-                                child_option_key, child_template
-                            )
-                            child_entry = _normalize_child_payload(child_default)
-
-                            if case_name != selected_case_name:
-                                child_entry["hidden"] = True
-                            else:
-                                child_entry.pop("hidden", None)
-
-                            branch_group = branches.setdefault(case_name, {})
-                            branch_group[child_option_key] = child_entry
-
-                    if branches:
-                        option_result["branches"] = branches
-
-                    return option_result
-
-            return {}
-
         task_name = task["name"]
-        task_default_option = {}
-
-        # Iterate through options defined for this task
-        for option in task.get("option", []):
-            option_template = interface_options.get(option)
-            if option_template:
-                option_defaults = _gen_option_defaults_recursive(
-                    option, option_template
-                )
-                task_default_option[option] = option_defaults
-
-        # 追加速通配置（使用 interface 或默认值）
-        # 注意：基础任务（Controller, Resource, Post-Action）不需要 speedrun_config
-        from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION
-        # 检查是否是基础任务（通过检查 task_name 是否匹配基础任务的名称）
-        # 由于这里处理的是 interface 中的任务定义，需要检查 task_name
-        # 但基础任务的名称可能不同，所以我们需要通过其他方式判断
-        # 实际上，基础任务不会在 interface 的 task 列表中，所以这里不需要特殊处理
-        # 但为了安全，我们检查 task_name 是否可能是基础任务
+        task_default_option = build_option_defaults(
+            task.get("option", []), self.interface.get("option", {})
+        )
         is_base_task_name = task_name in ["Controller", "Resource", "Post-Action", "PreTask"]
         is_builtin_task = bool(task.get("builtin") or task.get("task_source") == TASK_SOURCE_BUILTIN)
         if not is_base_task_name and not is_builtin_task:
