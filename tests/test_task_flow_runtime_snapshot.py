@@ -272,6 +272,23 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("Task B", persisted_b.tasks[-1].name)
         self.assertEqual("config-a", self.config_service.update_calls[-1][0])
 
+    def test_runner_write_preserves_edits_and_does_not_restore_removed_tasks(self):
+        self.assertTrue(self.runner._prepare_runtime_snapshot())
+        task = self.runner._get_task("task-a")
+        edited = self.config_a.tasks[2]
+        edited.is_checked = False
+        edited.task_option["_speedrun_config"] = {"enabled": False}
+        task.task_option["_speedrun_config"] = {"enabled": True}
+        task.task_option["_run_rule_state"] = {"successes": ["first"]}
+        self.assertTrue(self.runner._persist_runtime_task_update(task))
+        saved = self.config_service.configs["config-a"].tasks[2]
+        self.assertFalse(saved.is_checked)
+        self.assertFalse(saved.task_option["_speedrun_config"]["enabled"])
+        self.assertEqual(["first"], saved.task_option["_run_rule_state"]["successes"])
+        self.config_service.configs["config-a"].tasks.remove(saved)
+        self.assertFalse(self.runner._persist_runtime_task_update(task))
+        self.assertNotIn("task-a", [t.item_id for t in self.config_service.configs["config-a"].tasks])
+
     async def test_filtered_pretask_keeps_its_original_option_index(self):
         from app.common.constants import _PRETASK_
 

@@ -266,6 +266,7 @@ class TaskFlowRunner(QObject):
         self._runtime_snapshot_ready = False
         self._runtime_config = None
         self._runtime_tasks: list[TaskItem] = []
+        self._persisted_options: dict[str, dict] = {}
         self._runtime_interface: Dict[str, Any] = deepcopy(
             getattr(self.task_service, "interface", {}) or {}
         )
@@ -285,6 +286,11 @@ class TaskFlowRunner(QObject):
             return False
         self._runtime_config = deepcopy(config)
         self._runtime_tasks = self._runtime_config.tasks
+        # 基线只用于识别 Runner 实际修改过的字段，不参与运行时求值。
+        self._persisted_options = {
+            t.item_id: deepcopy(t.task_option) if isinstance(t.task_option, dict) else {}
+            for t in config.tasks
+        }
         self._runtime_snapshot_ready = True
         self.bundle_path = self.config_service.get_bundle_path_for_config(
             self._runtime_config
@@ -340,29 +346,33 @@ class TaskFlowRunner(QObject):
                 self._runtime_tasks.append(task)
             self._runtime_config.tasks = self._runtime_tasks
 
-            # Persist only this task into the latest config. Writing the whole
-            # startup snapshot would overwrite unrelated edits made while the
-            # runtime is active.
             config_id = self._target_config_id()
             latest = self.config_service.get_config(config_id)
-            if latest is None:
+            if latest is None or latest.bundle != self._runtime_config.bundle:
                 return False
             latest = deepcopy(latest)
-            persisted_task = deepcopy(task)
-            for index, current in enumerate(latest.tasks):
-                if current.item_id == task.item_id:
-                    # 已读状态只由界面管理，不能用启动时的未读列表覆盖它。
-                    persisted_task.unread_options = current.unread_options
-                    if not task.is_base_task() and isinstance(current.task_option, dict):
-                        # 运行规则写回期间，保留同一任务刚补齐或编辑的普通选项。
-                        for key, value in current.task_option.items():
-                            if not key.startswith("_"):
-                                persisted_task.task_option[key] = value
-                    latest.tasks[index] = persisted_task
-                    break
-            else:
-                latest.tasks.append(persisted_task)
-            return bool(self.config_service.update_config(config_id, latest))
+            current = next((t for t in latest.tasks if t.item_id == task.item_id), None)
+            if current is None:
+                # 运行期间删除的任务不应被成功记录重新创建。
+                return False
+
+            # 以最新配置为准，逐字段合并 Runner 的增量。相同字段的用户编辑优先。
+            before = self._persisted_options.get(task.item_id, {})
+            after = task.task_option
+            missing = object()
+            for key in before.keys() | after.keys():
+                old = before.get(key, missing)
+                new = after.get(key, missing)
+                if old == new or current.task_option.get(key, missing) != old:
+                    continue
+                if new is missing:
+                    current.task_option.pop(key, None)
+                else:
+                    current.task_option[key] = deepcopy(new)
+            if not self.config_service.update_config(config_id, latest):
+                return False
+            self._persisted_options[task.item_id] = deepcopy(after)
+            return True
         return bool(self.task_service.update_task(task))
 
     def _active_task_options(self, task: TaskItem) -> dict:
