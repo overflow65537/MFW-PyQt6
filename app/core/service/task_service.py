@@ -911,11 +911,19 @@ class TaskService:
 
     @staticmethod
     def _merge_task_edit(saved: TaskItem, incoming: TaskItem) -> TaskItem:
-        """资源页只负责资源选择和资源选项，Setting 由独立命令写入。"""
+        """保留由其他命令独立写入的字段。"""
         if saved.item_id == _RESOURCE_:
             incoming.task_option["setting_options"] = deepcopy(
                 saved.task_option.get("setting_options", {})
             )
+        elif not saved.is_base_task() and not saved.is_builtin_task():
+            # 运行记录由 Runner 写入，编辑表单不拥有这部分数据。
+            migrate_task_state(saved.task_option, saved.task_option.get("_speedrun_config"))
+            incoming.task_option.pop(LEGACY_STATE_KEY, None)
+            if STATE_KEY in saved.task_option:
+                incoming.task_option[STATE_KEY] = deepcopy(saved.task_option[STATE_KEY])
+            else:
+                incoming.task_option.pop(STATE_KEY, None)
         return incoming
 
     def apply_task_update(self, task_data: TaskItem, idx: int = -2) -> bool:

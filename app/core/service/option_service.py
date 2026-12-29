@@ -542,8 +542,12 @@ class OptionService:
         task = self.task_service.get_task(self.current_task_id)
         if not task or task.is_base_task() or task.is_builtin_task():
             return default_state()
-        options = task.task_option if isinstance(task.task_option, dict) else {}
-        return normalize_state(options.get(STATE_KEY))
+        # Runner 使用独立快照，成功记录可能比任务列表缓存更新。
+        config = self.task_service.config_service.get_current_config()
+        saved = next((t for t in config.tasks if t.item_id == task.item_id), None)
+        if not saved or not isinstance(saved.task_option, dict):
+            return default_state()
+        return normalize_state(saved.task_option.get(STATE_KEY))
 
     def update_speedrun_config(self, config: Dict[str, Any]) -> bool:
         """标准化并保存当前任务的条件执行配置。"""

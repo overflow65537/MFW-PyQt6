@@ -45,3 +45,28 @@ def test_setting_survives_resource_edits_and_filtered_forms(services):
     assert configs.get_current_setting_options() == expected
     assert tasks.update_tasks([stale])
     assert configs.get_current_setting_options() == expected
+
+
+def test_edit_after_runner_success_preserves_quota(services):
+    from datetime import datetime
+
+    from app.core.run_rule import (
+        STATE_KEY, append_success, default_run_rule_config, default_state, evaluate_run_rule,
+    )
+
+    configs, tasks, options = services
+    task = tasks.get_tasks()[3]
+    options.select_task(task.item_id)
+    rule = default_run_rule_config()
+    rule["enabled"] = True
+    assert options.update_speedrun_config(rule)
+    now = datetime(2026, 12, 29, 12)
+    state = append_success(default_state(), now)
+    live = configs.get_current_config()
+    live.tasks[3].task_option[STATE_KEY] = state
+    configs.update_config(live.item_id, live)
+    assert options.get_current_run_rule_state() == state
+    assert options.update_option("level", {"value": "2"})
+    saved = configs.get_current_config().tasks[3].task_option
+    assert saved[STATE_KEY] == state
+    assert not evaluate_run_rule(saved["_speedrun_config"], saved[STATE_KEY], now).allow
