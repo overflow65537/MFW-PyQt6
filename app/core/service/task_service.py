@@ -407,11 +407,14 @@ class TaskService:
             if not isinstance(task_option, dict):
                 task_option = {}
 
+            # 兼容直接导入旧分享内容的调用方。
+            from app.utils.config_share import shareable_options
+
             new_task = TaskItem(
                 name=name,
                 item_id=TaskItem.generate_id(),
                 is_checked=bool(entry.get("is_checked", True)),
-                task_option=deepcopy(task_option),
+                task_option=shareable_options(task_option),
                 task_source=task_source,
                 builtin_key=builtin_key,
             )

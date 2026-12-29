@@ -70,3 +70,21 @@ def test_edit_after_runner_success_preserves_quota(services):
     saved = configs.get_current_config().tasks[3].task_option
     assert saved[STATE_KEY] == state
     assert not evaluate_run_rule(saved["_speedrun_config"], saved[STATE_KEY], now).allow
+
+
+def test_sharing_preserves_rules_but_not_success_history(services):
+    from app.utils.config_share import decode_share_payload, encode_config_tasks
+
+    configs, tasks, _ = services
+    config = configs.get_current_config()
+    options = config.tasks[3].task_option
+    options["_run_rule_state"] = {"successes": ["2026-01-01T12:00:00"]}
+    options["_speedrun_state"] = {"run_count": 1}
+    payload = decode_share_payload(encode_config_tasks(config, bundle="Test", resource_version="1"))
+    exported = payload.tasks[0]["task_option"]
+    assert exported["_speedrun_config"] == options["_speedrun_config"]
+    assert "_run_rule_state" not in exported and "_speedrun_state" not in exported
+    assert "_run_rule_state" in options
+    assert tasks.init_config_from_shared([config.tasks[3].to_dict()])
+    imported = configs.get_current_config().tasks[3].task_option
+    assert imported == exported

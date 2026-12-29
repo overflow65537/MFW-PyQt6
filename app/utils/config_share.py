@@ -13,6 +13,7 @@ from typing import Any
 import jsonc
 
 from app.core.item import ConfigItem
+from app.core.run_rule import LEGACY_STATE_KEY, STATE_KEY
 from app.utils.version_policy import resource_version_from_interface
 
 MAGIC = "MFWCFG1:"
@@ -74,6 +75,15 @@ def resolve_bundle_resource_version(config_service, bundle_name: str) -> str:
     return resource_version_from_interface(interface)
 
 
+def shareable_options(options: dict[str, Any]) -> dict[str, Any]:
+    """分享执行规则，成功记录仅属于本地任务实例。"""
+    return {
+        key: deepcopy(value)
+        for key, value in options.items()
+        if key not in (STATE_KEY, LEGACY_STATE_KEY)
+    }
+
+
 def extract_shareable_tasks(config: ConfigItem) -> list[dict[str, Any]]:
     """从配置中提取可分享的任务列表（排除基础任务）。"""
     tasks: list[dict[str, Any]] = []
@@ -83,7 +93,7 @@ def extract_shareable_tasks(config: ConfigItem) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {
             "name": task.name,
             "is_checked": task.is_checked,
-            "task_option": deepcopy(task.task_option),
+            "task_option": shareable_options(task.task_option),
         }
         if task.task_source != "resource":
             entry["task_source"] = task.task_source
@@ -134,7 +144,7 @@ def _normalize_tasks(tasks: Any) -> list[dict[str, Any]]:
         item: dict[str, Any] = {
             "name": name.strip(),
             "is_checked": bool(entry.get("is_checked", True)),
-            "task_option": task_option,
+            "task_option": shareable_options(task_option),
         }
         task_source = entry.get("task_source")
         if isinstance(task_source, str) and task_source.strip():
