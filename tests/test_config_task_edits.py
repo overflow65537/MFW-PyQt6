@@ -167,3 +167,84 @@ def test_reading_another_bundle_does_not_migrate_with_active_interface(services)
     assert migrated.tasks[1].task_option["controller_type"] == "PC"
     assert migrated.tasks[2].task_option == {"resource": "Other", "setting_options": {"flag": "on"}}
     assert not ConfigService.prepare_config(migrated, tasks.interface)
+
+
+@pytest.mark.parametrize("source,count", [("default", 100), ("preset", 1), ("shared", 2)])
+def test_create_config_writes_complete_task_list_once(services, tmp_path, source, count):
+    from unittest.mock import Mock, patch
+
+    from app.core.core import ServiceCoordinator
+    from app.core.item import ConfigItem
+
+    configs, tasks, options = services
+    tasks.interface["task"] = [
+        {"name": f"Task{i}", "entry": "Start", "option": ["level"]} for i in range(100)
+    ]
+    tasks.interface["preset"] = [
+        {"name": "one", "task": [{"name": "Task42", "option": {"level": "2"}}]}
+    ]
+    tasks.default_option = tasks.gen_default_option()
+    co = ServiceCoordinator.__new__(ServiceCoordinator)
+    co._config_service = configs
+    co._task_service = tasks
+    co._option_service = options
+    co._interface_path = tmp_path / "interface.json"
+    co._resolve_interface_path_from_bundle = Mock(return_value=co._interface_path)
+    co._view_signals = Mock()
+    configs.register_on_change(tasks.on_config_changed)
+    events = []
+    tasks.signal_bus.tasks_loaded.connect(events.append)
+    item = ConfigItem("New", "new", [], [], "Test")
+    with patch.object(configs.repo, "save_config", wraps=configs.repo.save_config) as save:
+        assert co.add_config(
+            item,
+            preset_name="one" if source == "preset" else None,
+            shared_tasks=[{"name": "Task8"}, {"name": "Task8"}] if source == "shared" else None,
+        ) == "new"
+        save.assert_called_once()
+    saved = configs.get_current_config()
+    assert len(events) == 1
+    assert len(saved.tasks) == count + 4
+    assert len({task.item_id for task in saved.tasks}) == len(saved.tasks)
+    assert saved.tasks[-1].item_id == "Post-Action"
+    assert saved.interface_task_list_materialized
+    if source == "preset":
+        assert saved.tasks[3].task_option["level"]["value"] == "2"
+    if source == "shared":
+        assert saved.know_task == ["Task8", "Task8"]
+
+
+def test_new_config_uses_target_bundle_defaults_before_activation(services, tmp_path):
+    import json
+    from unittest.mock import Mock, patch
+
+    from app.core.core import ServiceCoordinator
+    from app.core.item import ConfigItem
+
+    configs, tasks, _ = services
+    path = tmp_path / "interface.json"
+    target = {
+        "interface_version": 2,
+        "name": "Other",
+        "controller": [{"name": "PC", "type": "Win32"}],
+        "resource": [{"name": "Global"}],
+        "task": [{"name": "OtherTask", "entry": "Start", "option": ["flag"]}],
+        "option": {"flag": {"cases": [{"name": "on"}, {"name": "off"}]}},
+        "preset": [{"name": "one", "task": [{"name": "OtherTask", "option": {"flag": "off"}}]}],
+    }
+    path.write_text(json.dumps(target), encoding="utf-8")
+    co = ServiceCoordinator.__new__(ServiceCoordinator)
+    co._config_service = configs
+    co._task_service = tasks
+    co._interface_path = tmp_path / "original.json"
+    co._resolve_interface_path_from_bundle = Mock(return_value=path)
+    co._view_signals = Mock()
+    configs.register_on_change(lambda _: tasks.reload_interface(target))
+    with patch.object(configs.repo, "save_config", wraps=configs.repo.save_config) as save:
+        assert co.add_config(ConfigItem("New", "new", [], [], "Other"), preset_name="one") == "new"
+        save.assert_called_once()
+    saved = configs.get_current_config()
+    assert saved.tasks[1].task_option["controller_type"] == "PC"
+    assert saved.tasks[2].task_option["resource"] == "Global"
+    assert saved.tasks[3].name == "OtherTask"
+    assert saved.tasks[3].task_option["flag"] == {"value": "off"}

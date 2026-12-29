@@ -1179,26 +1179,25 @@ class ServiceCoordinator:
             preset_name: 可选的预设名称。若指定且能找到预设，则仅物化 preset.task 中的任务（含 enabled/option）；否则按全 interface 物化。
             shared_tasks: 可选的分享任务列表。若指定则优先于 preset 用于初始化任务。
         """
+        interface = self._task_service.interface
+        path = self._resolve_interface_path_from_bundle(config_item.bundle)
+        if not path:
+            logger.error("未找到配置资源包: %s", config_item.bundle)
+            return ""
+        if path != self._interface_path:
+            target = InterfaceManager.create_isolated(interface_path=path).get_interface()
+            interface = TaskService.build_effective_interface(
+                target, self._task_service.builtin_task_loader
+            )
+        preset = next((
+            p for p in interface.get("preset", [])
+            if preset_name and isinstance(p, dict) and p.get("name") == preset_name
+        ), None)
+        self._task_service.build_initial_tasks(config_item, interface, preset, shared_tasks)
         new_id = self._config_service.create_config(config_item)
         if new_id:
-            # Select the new config
             self._config_service.current_config_id = new_id
-
-            if shared_tasks is not None:
-                self._task_service.init_config_from_shared(shared_tasks)
-            elif preset_name:
-                preset = self._find_preset(preset_name)
-                if preset:
-                    self._task_service.init_config_from_preset(preset)
-                else:
-                    self._task_service.init_new_config()
-            else:
-                self._task_service.init_new_config()
-
-            # Notify UI incrementally
-            self._view_signals.config_added.emit(
-                self._config_service.get_config(new_id)
-            )
+            self._view_signals.config_added.emit(self._config_service.get_config(new_id))
         return new_id
 
     def _find_preset(self, preset_name: str) -> Dict[str, Any] | None:
@@ -1409,10 +1408,8 @@ class ServiceCoordinator:
         return ok
 
     def select_task(self, task_id: str) -> bool:
-        """选中任务，传入 task id，并自动检查已知任务"""
-        selected = self._option_service.select_task(task_id)
-        self._task_service._check_know_task()
-        return selected
+        """任务在配置激活时已初始化。"""
+        return self._option_service.select_task(task_id)
 
     def reorder_tasks(self, new_order: List[str]) -> bool:
         """任务顺序更改，new_order 为 task_id 列表（新顺序）"""

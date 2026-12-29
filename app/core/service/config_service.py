@@ -207,7 +207,8 @@ class ConfigService:
                         tasks=[],
                         know_task=[],
                         bundle=first_bundle_name,
-                        interface_task_list_materialized=False,
+                        # 预设由协调器初始化，不先填入整份默认任务。
+                        interface_task_list_materialized=True,
                     )
                     self._main_config["config_list"].append(cfg.item_id)
                     cid = self.create_config(cfg)
@@ -427,43 +428,8 @@ class ConfigService:
         if not config.item_id:
             config.item_id = ConfigItem.generate_id()
 
-        # If no tasks provided, add base tasks only.
-        # Task generation from interface should be handled by TaskService
-        init_controller = self.repo.interface["controller"][0]["name"]
-        init_resource = self.repo.interface["resource"][0]["name"]
         if not config.tasks:
-            default_tasks = [
-                TaskItem(
-                    name="PreTask",
-                    item_id=_PRETASK_,
-                    is_checked=True,
-                    task_option={},
-                ),
-                TaskItem(
-                    name="Controller",
-                    item_id=_CONTROLLER_,
-                    is_checked=True,
-                    task_option={
-                        "controller_type": init_controller,
-                    },
-                ),
-                TaskItem(
-                    name="Resource",
-                    item_id=_RESOURCE_,
-                    is_checked=True,
-                    task_option={
-                        "resource": init_resource,
-                        "setting_options": {},
-                    },
-                ),
-                TaskItem(
-                    name="Post-Action",
-                    item_id=POST_ACTION,
-                    is_checked=True,
-                    task_option={},
-                ),
-            ]
-            config.tasks = default_tasks
+            self.prepare_config(config, self.repo.interface)
 
         if self.save_config(config.item_id, config):
             return config.item_id
