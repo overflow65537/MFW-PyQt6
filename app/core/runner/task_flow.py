@@ -1961,16 +1961,22 @@ class TaskFlowRunner(QObject):
         if not isinstance(option_defs, dict):
             return None
 
-        option_maps: list[Any] = []
-        resource_task = self._get_task(_RESOURCE_)
-        if resource_task and isinstance(resource_task.task_option, dict):
-            option_maps.append(resource_task.task_option)
-        controller_task = self._get_task(_CONTROLLER_)
-        if controller_task and isinstance(controller_task.task_option, dict):
-            option_maps.append(controller_task.task_option)
-        pretask_task = self._get_task(_PRETASK_)
-        if pretask_task and isinstance(pretask_task.task_option, dict):
-            option_maps.append(pretask_task.task_option)
+        resolver = self._option_resolver()
+        option_maps = [resolver.settings(self._runtime_setting_options)]
+        for task_id, scope in ((_RESOURCE_, "resource"), (_CONTROLLER_, "controller")):
+            base_task = self._get_task(task_id)
+            if base_task and isinstance(base_task.task_option, dict):
+                saved = base_task.task_option.get(f"{scope}_options", {})
+                option_maps.append(resolver.for_scope(scope, saved))
+
+        pretask = self._get_task(_PRETASK_)
+        if pretask and isinstance(pretask.task_option, dict):
+            saved_entries = pretask.task_option.get("pretask_entries", []) or []
+            for entry, saved in zip(interface.get("pretask", []) or [], saved_entries):
+                if not isinstance(entry, dict) or not isinstance(saved, dict):
+                    continue
+                if self._is_pretask_entry_allowed(entry, resolver.controller, resolver.resource):
+                    option_maps.append(resolver.resolve(entry.get("option"), saved.get("options", {})))
 
         for task in self._get_tasks():
             if task.is_base_task() or task.is_hidden:

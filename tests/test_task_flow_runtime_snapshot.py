@@ -272,6 +272,25 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("Task B", persisted_b.tasks[-1].name)
         self.assertEqual("config-a", self.config_service.update_calls[-1][0])
 
+    def test_checkbox_limits_only_apply_to_active_branches_and_scopes(self):
+        self.assertTrue(self.runner._prepare_runtime_snapshot())
+        interface = self.runner._runtime_interface
+        interface["task"][0]["option"] = ["parent"]
+        interface["setting"] = [{"option": ["other"]}]
+        interface["option"] = {
+            "parent": {"cases": [{"name": "off"}, {"name": "on", "option": ["flags"]}]},
+            "flags": {"type": "checkbox", "min_count": 1, "cases": [{"name": "x"}]},
+            "other": {"type": "checkbox", "min_count": 1, "resource": ["ResB"]},
+        }
+        self.runner._runtime_setting_options = {"other": {"value": []}}
+        parent = {"value": "off", "branches": {"on": {"flags": {"value": [], "hidden": True}}}}
+        self.runner._get_task("task-a").task_option["parent"] = parent
+        self.assertIsNone(self.runner._validate_checkbox_selection_limits())
+        parent["value"] = "on"
+        self.assertIn("flags", self.runner._validate_checkbox_selection_limits())
+        parent["branches"]["on"]["flags"]["value"] = ["x"]
+        self.assertIsNone(self.runner._validate_checkbox_selection_limits())
+
     def test_runner_write_preserves_edits_and_does_not_restore_removed_tasks(self):
         self.assertTrue(self.runner._prepare_runtime_snapshot())
         task = self.runner._get_task("task-a")
