@@ -6,7 +6,7 @@ from app.utils.logger import logger
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.service.config_service import ConfigService
 from app.core.service.i18n_service import I18nService
-from app.core.utils.active_options import switch_key
+from app.core.utils.active_options import OptionResolver, switch_key
 from app.core.utils.task_options import build_option_defaults, sync_task_options
 from app.core.item import TaskItem, CoreSignalBus
 from app.core.builtin_task_loader import (
@@ -1297,9 +1297,12 @@ class TaskService:
                 controller_name = str(controller_name_raw or "").strip()
         controller_type = resolve_controller_type(self.interface, controller_name)
 
+        resource = self.get_task(_RESOURCE_)
+        resource_name = _option_value(resource.task_option.get("resource")) if resource else ""
+        resolver = OptionResolver(self.interface, controller_name, resource_name)
         option_pipeline_override = get_pipeline_override_from_task_option(
             self.interface,
-            task.task_option,
+            resolver.for_task(task.name, task.task_option),
             task.item_id,
             self.config_service.get_current_setting_options() if task.item_id == _RESOURCE_ else None,
             controller_type=controller_type,

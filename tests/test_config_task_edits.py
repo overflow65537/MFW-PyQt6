@@ -115,3 +115,18 @@ def test_controller_connection_edits_preserve_pi_options(services):
     assert get_controller_option_pipeline_override(tasks.interface, controller.task_option) == {
         "N": {"timeout": 123}
     }
+
+
+def test_form_and_task_execution_omit_nested_options_for_other_resources(services):
+    _, tasks, options = services
+    tasks.interface["option"]["level"]["cases"][0]["option"] = ["regional", "common"]
+    task = tasks.get_tasks()[3]
+    task.task_option["level"]["branches"] = {"1": {"regional": {"value": "on"}}}
+    tasks.interface["option"]["regional"]["cases"][0]["pipeline_override"] = {"N": {"timeout": 1}}
+    options.select_task(task.item_id)
+    assert options.get_form_structure()["level"]["children"]["1"]["name"] == "common"
+    assert tasks.get_task_execution_info(task.item_id)["pipeline_override"] == {}
+    assert options.update_options({"level": {"value": "2"}})
+    assert tasks.get_task(task.item_id).task_option["level"]["branches"]["1"]["regional"] == {
+        "value": "on"
+    }

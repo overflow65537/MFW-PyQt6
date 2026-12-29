@@ -299,9 +299,10 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             ]
         }))
         self.assertTrue(self.runner._prepare_runtime_snapshot())
+        self.runner._runtime_interface["option"]["mode"] = {"cases": [{"name": "correct"}]}
         self.runner._runtime_interface["pretask"] = [
             {"resource": ["ResB"], "exec": "skipped"},
-            {"resource": ["ResA"], "exec": "active"},
+            {"resource": ["ResA"], "exec": "active", "option": ["mode"]},
         ]
         process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
         with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)) as start:

@@ -42,6 +42,7 @@ from app.utils.notice import (
 from app.utils.logger import logger
 from app.core.service.config_service import ConfigService
 from app.core.utils.holiday import emit_holiday_startup_logs
+from app.core.utils.active_options import OptionResolver
 from app.core.utils.task_options import sync_task_options
 from app.core.utils.win32_methods import (
     resolve_win32_input_method,
@@ -375,26 +376,17 @@ class TaskFlowRunner(QObject):
             return True
         return bool(self.task_service.update_task(task))
 
+    def _option_resolver(self) -> OptionResolver:
+        return OptionResolver(
+            self._runtime_interface,
+            self._get_current_controller_name(),
+            self._get_current_resource_name(),
+        )
+
     def _active_task_options(self, task: TaskItem) -> dict:
-        """与选项面板使用相同的顶层限制，避免补齐的其他资源选项参与本次执行。"""
         if task.is_base_task() or task.is_builtin_task():
             return task.task_option
-        definitions = self._runtime_interface.get("option", {})
-        controller = self._get_current_controller_name()
-        resource = self._get_current_resource_name()
-        active = {}
-        for name, value in task.task_option.items():
-            option = definitions.get(name, {})
-            if controller and not self._is_allowed_by_name_list(
-                option.get("controller"), controller
-            ):
-                continue
-            if resource and not self._is_allowed_by_name_list(
-                option.get("resource"), resource
-            ):
-                continue
-            active[name] = value
-        return active
+        return self._option_resolver().for_task(task.name, task.task_option)
 
     def _get_task_execution_info(self, task_id: str) -> Dict[str, Any] | None:
         """Resolve execution data entirely from this runtime snapshot."""
@@ -1188,18 +1180,26 @@ class TaskFlowRunner(QObject):
                 controller_cfg.task_option or {}
             )
 
+            resolver = self._option_resolver()
+            resource_values = resolver.for_scope(
+                "resource", resource_cfg.task_option.get("resource_options", {})
+            )
+            controller_values = resolver.for_scope(
+                "controller", controller_cfg.task_option.get("controller_options", {})
+            )
             # 1. Setting 全局选项 + resource.option（已在函数内按优先级合并）
             self._default_pipeline_override = get_pipeline_override_from_task_option(
                 runner_interface,
-                resource_cfg.task_option,
+                {"resource_options": resource_values},
                 _RESOURCE_,
-                self._runtime_setting_options,
+                resolver.settings(self._runtime_setting_options),
                 controller_type=controller_type,
             )
 
             # 2. controller.option（优先级高于 resource.option 和 global_option）
             controller_override = get_controller_option_pipeline_override(
-                runner_interface, controller_cfg.task_option
+                runner_interface,
+                {"controller_type": resolver.controller, "controller_options": controller_values},
             )
             if controller_override:
                 _deep_merge_dict(self._default_pipeline_override, controller_override)
@@ -1850,6 +1850,7 @@ class TaskFlowRunner(QObject):
             if idx < len(pretask_option_entries) and isinstance(pretask_option_entries[idx], dict):
                 entry_options = pretask_option_entries[idx].get("options", {}) or {}
 
+            entry_options = self._option_resolver().resolve(entry.get("option"), entry_options)
             if entry_options:
                 from app.core.utils.option_secret import decrypt_option_tree
 

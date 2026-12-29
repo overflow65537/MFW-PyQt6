@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 import jsonc
 
 from app.core.service.task_service import TaskService
-from app.core.utils.active_options import switch_key
+from app.core.utils.active_options import is_applicable, merge_option_edits, selection_name, switch_key
 from app.core.utils.task_options import option_names
 from app.core.item import CoreSignalBus, TaskItem
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
@@ -101,7 +101,8 @@ class OptionService:
             return self._on_pretask_option_updated(task, option_data)
 
         # 更新任务中的选项并持久化
-        task.task_option.update(option_data)
+        task.task_option = merge_option_edits(task.task_option, option_data)
+        self.current_options = task.task_option
 
         # 基础任务不应该包含 speedrun_config
         from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION
@@ -203,7 +204,6 @@ class OptionService:
         sealed = self.seal_options({option_key: option_value})
         if not isinstance(sealed, dict):
             sealed = {option_key: option_value}
-        self.current_options[option_key] = sealed.get(option_key, option_value)
         return self._on_option_updated(sealed)
 
     def update_options(self, options: Dict[str, Any]) -> bool:
@@ -211,7 +211,6 @@ class OptionService:
         sealed = self.seal_options(options)
         if not isinstance(sealed, dict):
             sealed = options
-        self.current_options.update(sealed)
         return self._on_option_updated(sealed)
 
     @staticmethod
@@ -573,7 +572,9 @@ class OptionService:
             return False
         resource = self.task_service.get_task(_RESOURCE_)
         if resource:
-            resource.task_option.setdefault("setting_options", {}).update(deepcopy(sealed))
+            resource.task_option["setting_options"] = merge_option_edits(
+                resource.task_option.get("setting_options", {}), sealed
+            )
             if self.current_task_id == _RESOURCE_:
                 self.current_options = resource.task_option
         return True
@@ -611,8 +612,8 @@ class OptionService:
             if name in source and name not in stored_options:
                 stored_options[name] = deepcopy(source[name])
         if isinstance(submitted_options, dict):
-            stored_options.update(
-                {
+            stored_options = merge_option_edits(
+                stored_options, {
                     key: deepcopy(value)
                     for key, value in submitted_options.items()
                     if key in active_names
@@ -753,6 +754,8 @@ class OptionService:
         child_fields: list[Dict[str, Any]] = []
         for option_name in option_names:
             if not isinstance(option_name, str) or option_name not in all_options:
+                continue
+            if not self.is_option_visible(all_options[option_name]):
                 continue
             child_field = self.process_option_def(
                 all_options[option_name], all_options, option_name
@@ -926,38 +929,13 @@ class OptionService:
 
         return field_config
 
-    @staticmethod
-    def _is_allowed_by_name_list(value: Any, current: str) -> bool:
-        """resource/controller 字段的通用判断：缺省/空 => 允许；否则 current 必须命中（不区分大小写）。"""
-        if value in (None, "", [], {}):
-            return True
-        current_norm = (current or "").strip().lower()
-        if not current_norm:
-            return True
-        allowed: list[str] = []
-        if isinstance(value, str):
-            if value.strip():
-                allowed = [value.strip()]
-        elif isinstance(value, list):
-            allowed = [
-                str(x).strip()
-                for x in value
-                if x is not None and str(x).strip()
-            ]
-        else:
-            return True
-        allowed_norm = {s.lower() for s in allowed if s}
-        return current_norm in allowed_norm
-
     def get_current_controller_name(self) -> str:
         """当前选中的控制器 name（interface.controller[].name）。"""
         from app.common.constants import _CONTROLLER_
 
         controller_task = self.task_service.get_task(_CONTROLLER_)
         if controller_task and isinstance(controller_task.task_option, dict):
-            return str(
-                controller_task.task_option.get("controller_type", "") or ""
-            ).strip()
+            return selection_name(controller_task.task_option.get("controller_type"))
         return ""
 
     def get_current_resource_name(self) -> str:
@@ -966,35 +944,8 @@ class OptionService:
 
         resource_task = self.task_service.get_task(_RESOURCE_)
         if resource_task and isinstance(resource_task.task_option, dict):
-            return str(resource_task.task_option.get("resource", "") or "").strip()
+            return selection_name(resource_task.task_option.get("resource"))
         return ""
-
-    def _is_option_visible_for_controller(
-        self, option_def: Dict[str, Any], current_controller: str
-    ) -> bool:
-        """
-        根据 interface.option[*].controller 判断当前控制器下是否应显示该选项。
-
-        规则（与任务列表 controller 过滤一致）：
-        - 缺省/空：对所有控制器显示
-        - 字符串：仅当当前 controller 与该字符串匹配时显示
-        - 列表：仅当当前 controller 在列表中时显示（不区分大小写）
-        """
-        return self._is_allowed_by_name_list(
-            option_def.get("controller"), current_controller
-        )
-
-    def _is_option_visible_for_resource(
-        self, option_def: Dict[str, Any], current_resource: str
-    ) -> bool:
-        """
-        根据 interface.option[*].resource 判断当前资源下是否应显示该选项。
-
-        规则与 controller 一致：缺省/空=全部显示；字符串或列表为白名单（不区分大小写）。
-        """
-        return self._is_allowed_by_name_list(
-            option_def.get("resource"), current_resource
-        )
 
     def is_option_visible(
         self,
@@ -1008,9 +959,7 @@ class OptionService:
             current_controller = self.get_current_controller_name()
         if current_resource is None:
             current_resource = self.get_current_resource_name()
-        return self._is_option_visible_for_controller(
-            option_def, current_controller
-        ) and self._is_option_visible_for_resource(option_def, current_resource)
+        return is_applicable(option_def, current_controller, current_resource)
 
     def get_visible_unread_options(self, task_id: str) -> list[str]:
         """保留受资源或控制器限制的未读提醒，等对应选项可查看时再显示。"""
@@ -1120,13 +1069,7 @@ class OptionService:
             if not isinstance(entry, dict):
                 continue
 
-            if not self._is_allowed_by_name_list(
-                entry.get("controller"), current_controller
-            ):
-                continue
-            if not self._is_allowed_by_name_list(
-                entry.get("resource"), current_resource
-            ):
+            if not is_applicable(entry, current_controller, current_resource):
                 continue
             entry_data: Dict[str, Any] = {
                 "index": idx,
@@ -1142,6 +1085,8 @@ class OptionService:
                         continue
                     option_def = all_options.get(option_name)
                     if not isinstance(option_def, dict):
+                        continue
+                    if not self.is_option_visible(option_def):
                         continue
                     option_type = (option_def.get("type") or "select").lower()
                     if option_type not in (
@@ -1187,7 +1132,7 @@ class OptionService:
             entry_options = entry.setdefault("options", {})
             sealed_value = self.seal_options({option_name: value}).get(option_name, value)
             if isinstance(sealed_value, dict) and entry_options.get(option_name) != sealed_value:
-                entry_options[option_name] = sealed_value
+                entry["options"] = merge_option_edits(entry_options, {option_name: sealed_value})
 
         task.task_option["pretask_entries"] = pretask_entries
 

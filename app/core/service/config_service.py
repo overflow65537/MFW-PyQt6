@@ -15,6 +15,7 @@ from app.common.constants import (
     _SETTING_,
     POST_ACTION,
 )
+from app.core.utils.active_options import merge_option_edits
 from app.core.item import ConfigItem, TaskItem, CoreSignalBus
 
 
@@ -514,7 +515,9 @@ class ConfigService:
         # 表单仅提交当前资源/控制器可见的字段，保留其他环境下的选择。
         if not isinstance(setting_options, dict):
             return False
-        resource_task.task_option.setdefault("setting_options", {}).update(setting_options)
+        resource_task.task_option["setting_options"] = merge_option_edits(
+            resource_task.task_option.get("setting_options", {}), setting_options
+        )
         resource_task.task_option.pop("global_options", None)
         config.global_options = {}
         success = self.update_config(config.item_id, config)
