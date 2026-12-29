@@ -301,13 +301,15 @@ class ConfigService:
         self.signal_bus.config_changed.emit(value)
         return True
 
-    def _get_first_interface_name(self, key: str) -> str:
-        items = self.repo.interface.get(key, []) if isinstance(self.repo.interface, dict) else []
+    @staticmethod
+    def _get_first_interface_name(interface: dict, key: str) -> str:
+        items = interface.get(key, [])
         if isinstance(items, list) and items and isinstance(items[0], dict):
             return str(items[0].get("name", "") or "")
         return ""
 
-    def _make_base_task(self, item_id: str, task_option: Dict[str, Any] | None = None) -> TaskItem:
+    @staticmethod
+    def _make_base_task(item_id: str, task_option: Dict[str, Any] | None = None) -> TaskItem:
         names = {
             _PRETASK_: "PreTask",
             _CONTROLLER_: "Controller",
@@ -321,7 +323,8 @@ class ConfigService:
             task_option=dict(task_option or {}),
         )
 
-    def _ensure_base_task_order(self, config: ConfigItem) -> bool:
+    @classmethod
+    def _ensure_base_task_order(cls, config: ConfigItem, interface: dict) -> bool:
         """Ensure PreTask, Controller, Resource prefix and Post-Action suffix."""
         if not config or not isinstance(config.tasks, list):
             return False
@@ -340,20 +343,20 @@ class ConfigService:
                 normal_tasks.append(task)
 
         if _PRETASK_ not in first_by_id:
-            first_by_id[_PRETASK_] = self._make_base_task(_PRETASK_, {})
+            first_by_id[_PRETASK_] = cls._make_base_task(_PRETASK_, {})
             changed = True
         if _CONTROLLER_ not in first_by_id:
-            first_by_id[_CONTROLLER_] = self._make_base_task(
-                _CONTROLLER_, {"controller_type": self._get_first_interface_name("controller")}
+            first_by_id[_CONTROLLER_] = cls._make_base_task(
+                _CONTROLLER_, {"controller_type": cls._get_first_interface_name(interface, "controller")}
             )
             changed = True
         if _RESOURCE_ not in first_by_id:
-            first_by_id[_RESOURCE_] = self._make_base_task(
-                _RESOURCE_, {"resource": self._get_first_interface_name("resource")}
+            first_by_id[_RESOURCE_] = cls._make_base_task(
+                _RESOURCE_, {"resource": cls._get_first_interface_name(interface, "resource")}
             )
             changed = True
         if POST_ACTION not in first_by_id:
-            first_by_id[POST_ACTION] = self._make_base_task(POST_ACTION, {})
+            first_by_id[POST_ACTION] = cls._make_base_task(POST_ACTION, {})
             changed = True
 
         ordered = [
@@ -374,15 +377,13 @@ class ConfigService:
         if not config_data:
             return None
 
-        config = ConfigItem.from_dict(config_data)
-        
-        # 向后兼容：将历史 setting/global 选项统一迁移到 Resource.setting_options
-        changed = self._migrate_global_options_storage(config)
-        changed = self._ensure_base_task_order(config) or changed
-        if changed:
-            self.repo.save_config(config.item_id, config.to_dict())
-        
-        return config
+        return ConfigItem.from_dict(config_data)
+
+    @classmethod
+    def prepare_config(cls, config: ConfigItem, interface: dict) -> bool:
+        """仅在目标资源包已确定后迁移，调用方负责决定是否写回。"""
+        changed = cls._migrate_global_options_storage(config, interface)
+        return cls._ensure_base_task_order(config, interface) or changed
 
     def get_current_config(self) -> ConfigItem:
         """获取当前配置"""
@@ -506,7 +507,7 @@ class ConfigService:
     def update_current_setting_options(self, setting_options: Dict[str, Any]) -> bool:
         """更新当前配置的 setting 选项（写入 Resource.task_option.setting_options）。"""
         config = self.get_current_config()
-        self._ensure_base_task_order(config)
+        self.prepare_config(config, self.repo.interface)
         resource_task = next((task for task in config.tasks if task.item_id == _RESOURCE_), None)
         if resource_task is None:
             return False
@@ -644,15 +645,16 @@ class ConfigService:
         path = info.get("path") or "./"
         return str(path)
 
-    def _migrate_global_options_storage(self, config: ConfigItem) -> bool:
+    @classmethod
+    def _migrate_global_options_storage(cls, config: ConfigItem, interface: dict) -> bool:
         """将历史全局选项迁移到 Resource.task_option.setting_options。"""
         changed = False
         resource_task = next((task for task in config.tasks if task.item_id == _RESOURCE_), None)
         if resource_task is None:
-            resource_task = self._make_base_task(
+            resource_task = cls._make_base_task(
                 _RESOURCE_,
                 {
-                    "resource": self._get_first_interface_name("resource"),
+                    "resource": cls._get_first_interface_name(interface, "resource"),
                     "setting_options": {},
                 },
             )
@@ -704,7 +706,7 @@ class ConfigService:
 
         # 已加载 interface 中 global_option 已转为 setting；收集 setting 引用的 option key，迁移旧扁平值。
         setting_option_names: set[str] = set()
-        for section in self.repo.interface.get("setting", []) if isinstance(self.repo.interface, dict) else []:
+        for section in interface.get("setting", []):
             if not isinstance(section, dict):
                 continue
             for name in section.get("option", []) if isinstance(section.get("option"), list) else []:

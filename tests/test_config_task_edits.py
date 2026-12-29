@@ -144,3 +144,26 @@ def test_task_visibility_survives_cache_replacement(services):
     assert options.update_resource_selection("B")
     assert tasks.reorder_tasks([task.item_id])
     assert TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))
+
+
+def test_reading_another_bundle_does_not_migrate_with_active_interface(services):
+    from app.core.item import ConfigItem
+
+    configs, tasks, _ = services
+    old = ConfigItem("Other", "other", [], [], "Bundle B", global_options={"flag": "on"})
+    old.interface_task_list_materialized = True
+    configs.save_config("other", old)
+    raw = configs.repo.load_config("other")
+    assert configs.get_config("other").tasks == []
+    assert configs.repo.load_config("other") == raw
+    configs.current_config_id = "other"
+    tasks.reload_interface({
+        "name": "Bundle B",
+        "controller": [{"name": "PC"}],
+        "resource": [{"name": "Other"}],
+        "task": [],
+    })
+    migrated = configs.get_current_config()
+    assert migrated.tasks[1].task_option["controller_type"] == "PC"
+    assert migrated.tasks[2].task_option == {"resource": "Other", "setting_options": {"flag": "on"}}
+    assert not ConfigService.prepare_config(migrated, tasks.interface)

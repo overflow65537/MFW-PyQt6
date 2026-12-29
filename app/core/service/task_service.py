@@ -148,7 +148,8 @@ class TaskService:
         if config_id:
             config = self.config_service.get_config(config_id)
             if config:
-                changed = sync_task_options(config.tasks, self.interface, self.default_option)
+                changed = ConfigService.prepare_config(config, self.interface)
+                changed = sync_task_options(config.tasks, self.interface, self.default_option) or changed
                 if changed and not self.config_service.update_config(config_id, config):
                     logger.warning("任务新增选项保存失败: %s", config_id)
                 self._set_current_tasks(config.tasks)

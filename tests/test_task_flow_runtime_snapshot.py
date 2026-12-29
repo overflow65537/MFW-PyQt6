@@ -178,6 +178,18 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_background_migration_uses_target_bundle_after_interface_load(self):
+        self.config_a.tasks = []
+        self.config_a.global_options = {"legacy": "A"}
+        self.config_service.current_config_id = "config-b"
+        self.task_service.interface = self.interface_b
+        self.assertTrue(self.runner._prepare_runtime_snapshot())
+        self.runner._reload_interface_for_current_bundle()
+        self.assertEqual("CtrlA", self.runner._get_current_controller_name())
+        self.assertEqual("ResA", self.runner._get_current_resource_name())
+        self.assertEqual({"legacy": "A"}, self.runner._runtime_setting_options)
+        self.assertEqual([], self.config_service.update_calls)
+
     def test_snapshot_remains_bound_to_config_a_after_ui_switch(self):
         self.assertTrue(self.runner._prepare_runtime_snapshot())
         self.runner._reload_interface_for_current_bundle()

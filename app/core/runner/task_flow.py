@@ -495,6 +495,12 @@ class TaskFlowRunner(QObject):
         )
         self._runtime_interface_manager = interface_manager
         self._runtime_interface = deepcopy(interface_manager.get_interface() or {})
+        if self._runtime_config is not None:
+            # UI 所用的资源包可能不同，旧配置只按本次运行的声明迁移到快照。
+            ConfigService.prepare_config(self._runtime_config, self._runtime_interface)
+            self._runtime_tasks = self._runtime_config.tasks
+            resource = self._get_task(_RESOURCE_)
+            self._runtime_setting_options = deepcopy(resource.task_option["setting_options"])
         self._sync_runtime_task_options()
 
     def _sync_runtime_task_options(self) -> None:
