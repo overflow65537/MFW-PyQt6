@@ -1,5 +1,6 @@
 """普通任务的选项默认值与增量补全，供配置服务和独立运行快照共用。"""
 
+from collections.abc import Iterator
 from copy import deepcopy
 from typing import Any
 
@@ -95,13 +96,13 @@ def _switch_key(value: Any) -> str:
 
 
 def _fill_options(
-    saved: dict, defaults: dict, definitions: dict, added: list[str]
+    saved: dict, defaults: dict, definitions: dict, unread: list[str]
 ) -> None:
     """以选项和字段的键是否存在为准，保留空值、用户选择和旧版输入格式。"""
     for name, template in defaults.items():
         if name not in saved:
             saved[name] = deepcopy(template)
-            added.append(name)
+            unread.append(name)
             continue
 
         entry = saved[name]
@@ -113,12 +114,12 @@ def _fill_options(
                 for key, value in default_value.items():
                     if key not in values:
                         values[key] = deepcopy(value)
-                        added.append(name)
+                        unread.append(name)
             continue
 
         if isinstance(entry, dict) and "value" not in entry and "value" in template:
             entry["value"] = deepcopy(default_value)
-            added.append(name)
+            unread.append(name)
         if not template.get("branches"):
             continue
         # 旧配置可直接用标量或数组保存选择，新分支需要包装成 value + branches。
@@ -141,9 +142,9 @@ def _fill_options(
             group = branches.setdefault(key, {})
             if not isinstance(group, dict):
                 continue
-            before = len(added)
-            _fill_options(group, children, definitions, added)
-            if len(added) == before:
+            before = len(unread)
+            _fill_options(group, children, definitions, unread)
+            if len(unread) == before:
                 continue
             # 仅当分支有新增内容时，按父项实际选择校正可见性，包括新增字段的祖先。
             for child_name in children:
@@ -156,10 +157,18 @@ def _fill_options(
                     child["hidden"] = True
 
 
+def option_names(defaults: dict) -> Iterator[str]:
+    """枚举一组顶层选项及其所有分支中的子选项。"""
+    for name, template in defaults.items():
+        yield name
+        for children in template.get("branches", {}).values():
+            yield from option_names(children)
+
+
 def sync_task_options(
     tasks: list[TaskItem], interface: dict, defaults: dict | None = None
 ) -> bool:
-    """补齐已有任务，返回是否需要保存。按名称复用模板。"""
+    """补齐已有任务，返回是否需要保存。按任务实例记录未读，按名称复用模板。"""
     definitions = {task["name"]: task for task in interface.get("task", [])}
     options = interface.get("option", {})
     templates = {}
@@ -186,6 +195,14 @@ def sync_task_options(
             changed = True
         added: list[str] = []
         _fill_options(task.task_option, template, options, added)
-        if added:
-            changed = True
+        if task.unread_options or added:
+            valid = set(option_names(template))
+            unread = list(
+                dict.fromkeys(
+                    name for name in [*task.unread_options, *added] if name in valid
+                )
+            )
+            if added or unread != task.unread_options:
+                task.unread_options = unread
+                changed = True
     return changed

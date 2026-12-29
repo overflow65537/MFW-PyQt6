@@ -47,6 +47,7 @@ class UI_TaskInterface(object):
 
         self._init_control_panel()
         self._init_option_panel()
+        self.task_info.task_list.task_opened.connect(self.option_panel.on_task_opened)
 
         self.main_splitter = TaskInterfacePanelSplitter()
         self.main_splitter.addWidget(self.control_panel)

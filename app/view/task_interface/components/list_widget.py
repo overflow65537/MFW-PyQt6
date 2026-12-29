@@ -133,6 +133,7 @@ class TaskSkeletonWidget(SimpleCardWidget):
 class TaskDragListWidget(BaseListWidget):
     """任务拖拽列表组件：支持拖动排序、添加、修改、删除任务（基础任务禁止删除/拖动）"""
 
+    task_opened = Signal(str)
     _TASK_ITEM_HEIGHT = 44
     _DRAG_SCROLL_MARGIN = 40
     _DRAG_SCROLL_TIMER_INTERVAL_MS = 16
@@ -188,6 +189,7 @@ class TaskDragListWidget(BaseListWidget):
         self._init_loading_overlay()
 
         self.item_selected.connect(self._on_item_selected_to_service)
+        self.itemClicked.connect(self._on_task_opened)
         self.service_coordinator.view_signals.config_changed.connect(
             self._on_config_changed
         )
@@ -221,6 +223,20 @@ class TaskDragListWidget(BaseListWidget):
         if self._suppress_selection_notify or self._loading_tasks:
             return
         self.service_coordinator.select_task(item_id)
+
+    def _on_task_opened(self, item):
+        """仅响应用户点击和键盘选择，恢复高亮或勾选任务不算查看。"""
+        if self._suppress_selection_notify or self._loading_tasks or item is None:
+            return
+        widget = self.itemWidget(item)
+        if isinstance(widget, TaskListItem) and widget.task.unread_options:
+            self.task_opened.emit(widget.task.item_id)
+
+    def keyPressEvent(self, event):
+        previous = self.currentItem()
+        super().keyPressEvent(event)
+        if self.currentItem() != previous or event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._on_task_opened(self.currentItem())
 
     def _on_item_selected(self, current, previous):
         """选中项变化时发出 item_id 信号；刷新渲染期间忽略，防止中途切到 resource。"""

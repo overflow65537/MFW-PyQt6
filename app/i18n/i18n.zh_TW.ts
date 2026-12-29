@@ -6466,6 +6466,14 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>TaskListItem</name>
         <message>
+            <source>New options ({count})</source>
+            <translation>新增選項（{count}）</translation>
+        </message>
+        <message>
+            <source>Default values have been applied.</source>
+            <translation>已自動套用預設值。</translation>
+        </message>
+        <message>
             <source>Launch Program</source>
             <translation type="vanished">啟動程式</translation>
         </message>

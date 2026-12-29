@@ -6466,6 +6466,14 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>TaskListItem</name>
         <message>
+            <source>New options ({count})</source>
+            <translation>新しいオプション（{count} 件）</translation>
+        </message>
+        <message>
+            <source>Default values have been applied.</source>
+            <translation>既定値が適用されました。</translation>
+        </message>
+        <message>
             <source>Launch Program</source>
             <translation type="vanished">プログラムを起動</translation>
         </message>

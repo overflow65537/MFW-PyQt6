@@ -75,6 +75,8 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         # 先调用QWidget的初始化
         self.service_coordinator = service_coordinator
         QWidget.__init__(self, parent)
+        self._opened_task_id: str | None = None
+        self._displayed_task_id: str | None = None
 
         # 初始化UI组件（需要先创建布局）
         self._init_ui()
@@ -556,6 +558,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
 
     def reset(self, animate: bool = False):
         """重置选项区域和描述区域"""
+        self._opened_task_id = None
         self._clear_options()
         self.description_content.setText("")
         self._toggle_description(visible=False, animate=animate)
@@ -581,6 +584,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
 
     def _clear_options(self):
         """清空选项区域"""
+        self._displayed_task_id = None
         # 清空设置组件的字典
         if hasattr(self, "controller_setting_widget"):
             self.controller_setting_widget.resource_setting_widgets.clear()
@@ -636,6 +640,24 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self.option_page_layout.update()
         self.updateGeometry()
 
+    def on_task_opened(self, task_id: str):
+        # 点击释放可能发生在动画完成之前或之后，两种顺序都要处理。
+        self._opened_task_id = task_id
+        self._acknowledge_displayed_options()
+
+    def _acknowledge_displayed_options(self):
+        task_id = self._opened_task_id
+        if (
+            task_id
+            and task_id == self._displayed_task_id
+            and task_id == self.service_coordinator.options.current_task_id
+            and self.option_form_widget.isVisible()
+            and self.option_form_widget.option_items
+        ):
+            self._opened_task_id = None
+            visible = self.service_coordinator.options.get_visible_unread_options(task_id)
+            self.service_coordinator.tasks.mark_options_read(task_id, visible)
+
     def update_form_from_structure(self, form_structure: dict, config=None):
         """
         直接从表单结构更新表单
@@ -663,9 +685,10 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         # 如果有有效选项，构建表单；否则清空
         if has_valid_options:
             self.option_area_card.show()
+            task_id = self.service_coordinator.options.current_task_id
             self._option_animator.play(
                 lambda: self._apply_form_structure_with_animation(
-                    form_structure_copy, config
+                    form_structure_copy, config, task_id
                 )
             )
         else:
@@ -692,8 +715,10 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             return [self._translate_form_structure(item) for item in value]
         return value
 
-    def _apply_form_structure_with_animation(self, form_structure, config):
+    def _apply_form_structure_with_animation(self, form_structure, config, task_id):
         """异步更新选项表单并连接信号（用于动画回调）。"""
+        if task_id != self.service_coordinator.options.current_task_id:
+            return
         # 先清空旧选项
         self._clear_options()
         # 构建新选项
@@ -701,6 +726,8 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self._connect_option_signals()
         # 更新选项的启用/禁用状态
         self._update_options_enabled()
+        self._displayed_task_id = task_id
+        self._acknowledge_displayed_options()
 
     def get_current_form_config(self):
         """
@@ -799,6 +826,9 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         """
         当选项被加载时触发
         """
+        if self._opened_task_id != self.service_coordinator.options.current_task_id:
+            self._opened_task_id = None
+        self._displayed_task_id = None
         # 先从OptionService获取form_structure
         form_structure = self.service_coordinator.options.get_form_structure()
 

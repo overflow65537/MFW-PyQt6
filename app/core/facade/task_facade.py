@@ -31,6 +31,9 @@ class TaskFacade:
     def update_task_checked(self, task_id: str, is_checked: bool) -> bool:
         return self._service.update_task_checked(task_id, is_checked)
 
+    def mark_options_read(self, task_id: str, names: list[str]) -> bool:
+        return self._service.mark_options_read(task_id, names)
+
     def update_task(self, task: TaskItem, idx: int = -2) -> bool:
         return self._service.update_task(snapshot(task), idx)
 

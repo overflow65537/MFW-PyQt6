@@ -1046,6 +1046,28 @@ class TaskService:
                 return task
         return None
 
+    def mark_options_read(self, task_id: str, names: list[str]) -> bool:
+        """仅清除已展示任务的提醒，避免用界面快照覆盖运行期间的配置变化。"""
+        task = self.get_task(task_id)
+        if not task or not names or not task.unread_options:
+            return False
+        viewed = set(names).intersection(task.unread_options)
+        if not viewed:
+            return False
+        config_id = self.config_service.current_config_id
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+        saved = next((t for t in config.tasks if t.item_id == task_id), None)
+        if not saved:
+            return False
+        saved.unread_options = [key for key in saved.unread_options if key not in viewed]
+        if not self.config_service.update_config(config_id, config):
+            return False
+        task.unread_options = saved.unread_options
+        self.signal_bus.task_updated.emit(task)
+        return True
+
     def has_visible_pretask(self) -> bool:
         """当前 interface 与控制器/资源选择下是否应展示 PreTask。"""
         from app.core.utils.pretask_visibility import has_visible_pretask_entries

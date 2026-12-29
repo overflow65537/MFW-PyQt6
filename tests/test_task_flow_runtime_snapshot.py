@@ -223,16 +223,20 @@ class TaskFlowRuntimeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["config-a"], synced)
         self.assertEqual(["config-a"], [key for key, _ in self.config_service.update_calls])
         live = self.config_service.configs["config-a"].tasks[2]
+        self.assertEqual(["new", "other_resource"], live.unread_options)
         self.assertEqual({"value": "on"}, live.task_option["new"])
         self.assertEqual({}, self.config_b.tasks[-1].task_option)
 
-        # 用户在执行过程中修改同一任务，后续运行规则写回不能恢复旧状态。
+        # 用户在执行过程中查看、修改同一任务，后续运行规则写回不能恢复旧状态。
+        live.unread_options.clear()
         live.task_option["new"]["value"] = "off"
         snapshot = self.runner._get_task("task-a")
+        self.assertEqual(["new", "other_resource"], snapshot.unread_options)
         self.assertEqual("on", snapshot.task_option["new"]["value"])
         self.runner._resolve_speedrun_config(snapshot)
         latest = self.config_service.configs["config-a"].tasks[2]
         self.assertIn("_speedrun_config", latest.task_option)
+        self.assertEqual([], latest.unread_options)
         self.assertEqual("off", latest.task_option["new"]["value"])
 
     def test_ui_edits_do_not_mutate_snapshot_and_persistence_merges_latest_config(self):

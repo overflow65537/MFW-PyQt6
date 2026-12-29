@@ -1,5 +1,5 @@
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List
 from PySide6.QtCore import QObject, Signal
 from app.common.constants import _PRETASK_, POST_ACTION, _CONTROLLER_, _SETTING_, _RESOURCE_
@@ -72,6 +72,7 @@ class TaskItem:
     task_source: str = "resource"
     builtin_key: str = ""
     is_hidden: bool = False  # 标记任务是否被隐藏（不保存到配置，仅运行时使用）
+    unread_options: list[str] = field(default_factory=list)
 
     def is_base_task(self) -> bool:
         """判断是否为基础任务（预任务/控制器/资源/完成后操作）"""
@@ -93,6 +94,8 @@ class TaskItem:
             payload["task_source"] = self.task_source
         if self.builtin_key:
             payload["builtin_key"] = self.builtin_key
+        if self.unread_options:
+            payload["unread_options"] = list(self.unread_options)
         return payload
 
     @staticmethod
@@ -108,6 +111,9 @@ class TaskItem:
             item_id = cls.generate_id()
         
         task_option = data.get("task_option", {})
+        unread = data.get("unread_options", [])
+        if not isinstance(unread, list):
+            unread = []
         
         # 如果是基础任务，清理不应该存在的字段
         temp_task = cls(
@@ -164,6 +170,7 @@ class TaskItem:
             task_option=task_option,
             task_source=data.get("task_source", "resource") or "resource",
             builtin_key=data.get("builtin_key", "") or "",
+            unread_options=[key for key in unread if isinstance(key, str) and key],
         )
 
 

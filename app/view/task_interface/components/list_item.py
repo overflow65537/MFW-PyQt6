@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from PySide6.QtCore import Signal, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QPixmap, QColor
+from PySide6.QtCore import QPointF, Signal, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QPainter, QPixmap, QColor, QRadialGradient
 
 from qfluentwidgets import (
     CheckBox,
@@ -22,6 +22,7 @@ from qfluentwidgets import (
     FluentIcon as FIF,
     isDarkTheme,
     qconfig,
+    themeColor,
     RoundMenu,
     Action,
     MessageBoxBase,
@@ -208,6 +209,37 @@ class BaseListItem(QWidget):
 
 
 # 任务列表项组件
+class _NewOptionsDot(QWidget):
+    """悬浮在任务行右上角，不挤占名称、摘要或运行状态的布局空间。"""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setFixedSize(16, 16)
+        apply_fluent_tooltip(self)
+        qconfig.themeColorChanged.connect(self._refresh_color)
+        qconfig.themeChanged.connect(self._refresh_color)
+
+    def _refresh_color(self, *_):
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        center = QPointF(8, 8)
+        color = themeColor()
+        glow = QRadialGradient(center, 8)
+        halo = QColor(color)
+        halo.setAlphaF(0.38)
+        glow.setColorAt(0.4, halo)
+        halo.setAlpha(0)
+        glow.setColorAt(1.0, halo)
+        painter.setBrush(glow)
+        painter.drawEllipse(center, 8, 8)
+        painter.setBrush(color)
+        painter.drawEllipse(center, 3.5, 3.5)
+
+
 class TaskListItem(BaseListItem):
     checkbox_changed = Signal(str, bool)
 
@@ -221,6 +253,7 @@ class TaskListItem(BaseListItem):
         self.task = task
         self.interface = interface or {}
         self.service_coordinator = service_coordinator
+        self._new_options_dot: _NewOptionsDot | None = None
         super().__init__(task, parent)
 
         self._apply_interface_constraints()
@@ -280,6 +313,34 @@ class TaskListItem(BaseListItem):
         if hasattr(self, "option_label"):
             self._update_option_display()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._new_options_dot:
+            self._new_options_dot.move(self.width() - self._new_options_dot.width(), 0)
+
+    def _update_new_options_dot(self):
+        unread = self.task.unread_options
+        if unread and self.service_coordinator:
+            unread = self.service_coordinator.options.get_visible_unread_options(
+                self.task.item_id
+            )
+        if not unread or self.task.is_base_task() or not self.interface_allows:
+            if self._new_options_dot:
+                self._new_options_dot.hide()
+            return
+        if self._new_options_dot is None:
+            self._new_options_dot = _NewOptionsDot(self)
+        definitions = self.interface.get("option", {})
+        labels = [definitions.get(key, {}).get("label") or key for key in unread]
+        title = self.tr("New options ({count})").format(count=len(labels))
+        detail = "\n".join(f"• {label}" for label in labels)
+        note = self.tr("Default values have been applied.")
+        dot = self._new_options_dot
+        dot.setToolTip(f"{title}\n{detail}\n\n{note}")
+        dot.move(self.width() - dot.width(), 0)
+        dot.raise_()
+        dot.show()
+
     def _init_ui(self):
         # 创建水平布局
         layout = QHBoxLayout(self)
@@ -315,9 +376,6 @@ class TaskListItem(BaseListItem):
         # 添加选项显示标签
         self.option_label = self._create_option_label()
         name_option_layout.addWidget(self.option_label)
-        # 在添加到布局后更新显示
-        self._update_option_display()
-
         layout.addWidget(name_option_container, stretch=1)
 
         # 添加状态标志（在删除按钮之前）
@@ -331,6 +389,8 @@ class TaskListItem(BaseListItem):
         if self.task.is_base_task():
             self.setting_button.setDisabled(True)
         layout.addWidget(self.setting_button)
+
+        self._update_option_display()
 
         # 连接选项标签的resize事件，以便在大小改变时重新检查滚动
         if hasattr(self, "option_label"):
@@ -710,6 +770,7 @@ class TaskListItem(BaseListItem):
                 # 如果获取失败，继续使用当前的 task 对象
                 pass
 
+        self._update_new_options_dot()
         base_summary = self._base_task_option_summary()
         if base_summary is not None:
             self._set_option_summary(base_summary)

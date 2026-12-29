@@ -6913,6 +6913,14 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>TaskListItem</name>
         <message>
+            <source>New options ({count})</source>
+            <translation>新增选项（{count}）</translation>
+        </message>
+        <message>
+            <source>Default values have been applied.</source>
+            <translation>已自动使用默认值。</translation>
+        </message>
+        <message>
             <source>Pre-Configuration</source>
             <translation type="vanished">启动前配置</translation>
         </message>

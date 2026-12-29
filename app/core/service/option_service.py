@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 import jsonc
 
 from app.core.service.task_service import TaskService
+from app.core.utils.task_options import option_names
 from app.core.item import CoreSignalBus, TaskItem
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
 from app.core.run_rule import (
@@ -1009,6 +1010,25 @@ class OptionService:
         return self._is_option_visible_for_controller(
             option_def, current_controller
         ) and self._is_option_visible_for_resource(option_def, current_resource)
+
+    def get_visible_unread_options(self, task_id: str) -> list[str]:
+        """保留受资源或控制器限制的未读提醒，等对应选项可查看时再显示。"""
+        task = self.task_service.get_task(task_id)
+        if not task or not task.unread_options:
+            return []
+        definitions = self._interface_options()
+        defaults = self.task_service.default_option.get(task.name, {})
+        controller = self.get_current_controller_name()
+        resource = self.get_current_resource_name()
+        visible = {
+            name: template
+            for name, template in defaults.items()
+            if name in definitions and self.is_option_visible(
+                definitions[name], current_controller=controller, current_resource=resource
+            )
+        }
+        available = set(option_names(visible))
+        return [name for name in task.unread_options if name in available]
 
     def _refresh_current_task_form_structure(self) -> None:
         """资源/控制器变化后，为当前选中的普通任务重算表单结构并通知 UI。"""

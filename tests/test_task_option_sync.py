@@ -5,18 +5,26 @@ import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _RESOURCE_
-from app.core.item import ConfigItem, CoreSignalBus, TaskItem
+from app.core.facade.option_facade import OptionFacade
+from app.core.facade.task_facade import TaskFacade
+from app.core.item import ConfigItem, CoreSignalBus, TaskItem, ViewSignalBus
 from app.core.service.config_service import ConfigService, JsonConfigRepository
+from app.core.service.option_service import OptionService
 from app.core.service.task_service import TaskService
 from app.core.utils.pipeline_helper import get_pipeline_override_from_task_option
 from app.core.utils.task_options import sync_task_options
+from app.view.task_interface.components.list_widget import TaskDragListWidget
+from app.view.task_interface.components.option_widget import OptionWidget
 
 
 def _interface():
@@ -109,6 +117,7 @@ class TaskOptionSyncTests(unittest.TestCase):
         self.assertEqual({"one": "", "two": "B"}, task.task_option["keys"]["value"])
         self.assertFalse(task.task_option["old"])
         self.assertEqual({"enabled": False}, task.task_option["_speedrun_config"])
+        self.assertCountEqual(["collect", "count", "keys"], task.unread_options)
         self.assertFalse(sync_task_options([task], interface))
         self.assertNotIn(
             "Claim",
@@ -141,9 +150,11 @@ class TaskOptionSyncTests(unittest.TestCase):
         interface["option"]["new"] = {"cases": [{"name": "x"}]}
         task = TaskItem("Daily", "1", True, {"collect": "No"})
         self.assertTrue(sync_task_options([task], interface))
+        self.assertEqual(["new"], task.unread_options)
         self.assertEqual("No", task.task_option["collect"]["value"])
         previous = deepcopy(task.task_option)
-        sync_task_options([task], _interface())
+        self.assertTrue(sync_task_options([task], _interface()))
+        self.assertEqual([], task.unread_options)
         self.assertEqual(previous, task.task_option)
 
     def test_switch_alias_merges_into_saved_branch_once(self):
@@ -167,6 +178,7 @@ class TaskOptionSyncTests(unittest.TestCase):
         self.assertEqual(
             {"Yes": {"input": {"count": 0}, "extra": {"value": "A"}}}, branches
         )
+        self.assertEqual(["extra"], task.unread_options)
         self.assertFalse(sync_task_options([task], interface))
 
     def test_builtin_defaults_follow_the_same_rules(self):
@@ -178,6 +190,7 @@ class TaskOptionSyncTests(unittest.TestCase):
         other = TaskItem("Daily", "t2", True, {})
         self.assertTrue(sync_task_options([task, other], interface))
         self.assertEqual({"collect": {"value": "Yes"}}, task.task_option)
+        self.assertEqual(["collect"], task.unread_options)
         self.assertEqual({}, other.task_option)
 
 
@@ -204,7 +217,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         config.interface_task_list_materialized = True
         self.configs.update_config(self.config_id, config)
 
-    def test_startup_persists_once_and_keeps_instances_independent(self):
+    def test_startup_persists_once_and_read_state_is_per_instance(self):
         with patch.object(
             self.configs, "update_config", wraps=self.configs.update_config
         ) as save:
@@ -212,20 +225,51 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             save.assert_called_once()
             saved = self.configs.repo.load_config(self.config_id)["tasks"][3]
             self.assertEqual({"collect": {"value": "Yes"}}, saved["task_option"])
+            self.assertEqual(["collect"], saved["unread_options"])
             service.on_config_changed(self.config_id)
             service.reload_interface(self.interface)
             save.assert_called_once()
+        self.assertTrue(service.update_task_checked("t1", False))
+        self.assertEqual(["collect"], service.get_task("t1").unread_options)
+        self.assertTrue(service.mark_options_read("t1", ["collect"]))
+        self.assertFalse(service.mark_options_read("t1", ["collect"]))
+        self.assertNotIn(
+            "unread_options", self.configs.repo.load_config(self.config_id)["tasks"][3]
+        )
+        service = TaskService(self.configs, self.bus, self.interface)
+        self.assertEqual([], service.get_task("t1").unread_options)
+        self.assertEqual(["collect"], service.get_task("t2").unread_options)
         service.add_task("Daily")
         added = service.get_tasks()[-2]
+        self.assertEqual([], added.unread_options)
         self.assertEqual({"value": "Yes"}, added.task_option["collect"])
         added.task_option["collect"]["value"] = "No"
         self.assertEqual("Yes", service.get_task("t2").task_option["collect"]["value"])
+
+    def test_filtered_options_wait_for_the_matching_resource(self):
+        self.interface["task"][0]["option"].append("hidden")
+        self.interface["option"]["hidden"] = {
+            "resource": ["Other"],
+            "cases": [{"name": "on", "option": "child"}],
+        }
+        self.interface["option"]["child"] = {"cases": [{"name": "x"}]}
+        service = TaskService(self.configs, self.bus, self.interface)
+        options = OptionService(service, self.bus)
+        self.assertEqual(["collect"], options.get_visible_unread_options("t1"))
+        service.mark_options_read("t1", ["collect"])
+        self.assertEqual([], options.get_visible_unread_options("t1"))
+        self.assertEqual(
+            ["hidden"], self.configs.get_current_config().tasks[3].unread_options
+        )
+        service.get_task(_RESOURCE_).task_option["resource"] = "Other"
+        self.assertEqual(["hidden"], options.get_visible_unread_options("t1"))
 
     def test_hot_reload_and_bundle_switch_target_only_the_new_config(self):
         old = _interface()
         old["task"][0].pop("option")
         service = TaskService(self.configs, self.bus, old)
         service.reload_interface(self.interface)
+        self.assertEqual(["collect"], service.get_task("t1").unread_options)
         other = ConfigItem(
             "Other",
             "other",
@@ -245,3 +289,56 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         )
         original = self.configs.get_config(self.config_id).tasks[3]
         self.assertEqual({"collect": {"value": "Yes"}}, original.task_option)
+
+    def test_dot_clears_only_after_user_opens_form(self):
+        service = TaskService(self.configs, self.bus, self.interface)
+        options = OptionService(service, self.bus)
+        signals = ViewSignalBus()
+        self.bus.task_updated.connect(
+            signals.task_modified.emit, Qt.ConnectionType.QueuedConnection
+        )
+        self.bus.options_loaded.connect(
+            signals.options_loaded.emit, Qt.ConnectionType.QueuedConnection
+        )
+        coordinator = SimpleNamespace(
+            tasks=TaskFacade(service),
+            options=OptionFacade(options),
+            view_signals=signals,
+            runtime=SimpleNamespace(is_running=False),
+            interface_api=SimpleNamespace(data=self.interface),
+            select_task=options.select_task,
+            update_task_checked=service.update_task_checked,
+        )
+        rows = TaskDragListWidget(coordinator)
+        panel = OptionWidget(coordinator)
+        self.addCleanup(rows.close)
+        self.addCleanup(panel.close)
+        rows.task_opened.connect(panel.on_task_opened)
+        rows.resize(340, 320)
+        rows.show()
+        panel.show()
+
+        def wait_until(predicate):
+            for _ in range(100):
+                if predicate():
+                    return
+                QTest.qWait(20)
+            self.fail("等待任务列表或选项面板刷新超时")
+
+        wait_until(lambda: not rows._loading_tasks)
+        row = rows._task_widgets["t1"]
+        dot = row._new_options_dot
+        self.assertTrue(dot.isVisible())
+        self.assertIn("领取奖励", dot.toolTip())
+        self.assertEqual(row.width(), dot.geometry().right() + 1)
+        QTest.mouseClick(row.checkbox, Qt.MouseButton.LeftButton)
+        rows.select_item("t1")
+        wait_until(lambda: "collect" in panel.option_form_widget.option_items)
+        self.assertTrue(dot.isVisible())
+        QTest.mouseClick(row.name_label, Qt.MouseButton.LeftButton)
+        wait_until(dot.isHidden)
+        self.assertEqual([], self.configs.get_current_config().tasks[3].unread_options)
+        second = rows._task_widgets["t2"]
+        QTest.mouseClick(second.name_label, Qt.MouseButton.LeftButton)
+        self.assertTrue(second._new_options_dot.isVisible())
+        wait_until(second._new_options_dot.isHidden)

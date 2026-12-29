@@ -351,6 +351,8 @@ class TaskFlowRunner(QObject):
             persisted_task = deepcopy(task)
             for index, current in enumerate(latest.tasks):
                 if current.item_id == task.item_id:
+                    # 已读状态只由界面管理，不能用启动时的未读列表覆盖它。
+                    persisted_task.unread_options = current.unread_options
                     if not task.is_base_task() and isinstance(current.task_option, dict):
                         # 运行规则写回期间，保留同一任务刚补齐或编辑的普通选项。
                         for key, value in current.task_option.items():
@@ -503,7 +505,7 @@ class TaskFlowRunner(QObject):
         if not sync_task_options(self._runtime_tasks, interface):
             return
 
-        # 快照与磁盘独立补全，不把启动后用户的编辑覆盖掉。
+        # 快照与磁盘独立补全，不把启动后用户的编辑或已读状态覆盖掉。
         config_id = self._target_config_id()
         latest = self.config_service.get_config(config_id)
         if not latest or latest.bundle != self._runtime_config.bundle:

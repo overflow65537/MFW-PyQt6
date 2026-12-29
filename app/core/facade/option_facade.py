@@ -43,6 +43,9 @@ class OptionFacade:
     def is_option_visible(self, option_def: dict[str, Any]) -> bool:
         return self._service.is_option_visible(snapshot(option_def))
 
+    def get_visible_unread_options(self, task_id: str) -> list[str]:
+        return self._service.get_visible_unread_options(task_id)
+
     def process_option_def(
         self,
         option_def: dict[str, Any],
