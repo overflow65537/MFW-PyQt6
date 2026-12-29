@@ -6,7 +6,7 @@ from app.utils.logger import logger
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.service.config_service import ConfigService
 from app.core.service.i18n_service import I18nService
-from app.core.utils.active_options import OptionResolver, switch_key
+from app.core.utils.active_options import OptionResolver, is_applicable, selection_name, switch_key
 from app.core.utils.task_options import build_option_defaults, option_paths, sync_task_options
 from app.core.item import TaskItem, CoreSignalBus
 from app.core.builtin_task_loader import (
@@ -23,13 +23,6 @@ from app.core.run_rule import (
     normalize_run_rule_config,
 )
 from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, POST_ACTION
-
-
-def _option_value(raw: Any) -> str:
-    """读取 task_option 中的基础任务取值，兼容历史配置的 ``{"value": ...}`` 形态。"""
-    if isinstance(raw, dict):
-        return str(raw.get("value", "") or "").strip()
-    return str(raw or "").strip()
 
 
 class TaskService:
@@ -158,10 +151,8 @@ class TaskService:
                 changed = sync_task_options(config.tasks, self.interface, self.default_option)
                 if changed and not self.config_service.update_config(config_id, config):
                     logger.warning("任务新增选项保存失败: %s", config_id)
-                self.current_tasks = config.tasks
+                self._set_current_tasks(config.tasks)
                 self.know_task = config.know_task
-                # 在配置加载时就计算一次“可运行/隐藏”标记，确保 runner 可直接使用
-                self.refresh_hidden_flags()
 
                 # 发出 TaskItem 列表，UI 层可以选择转换为 dict 显示
                 self.signal_bus.tasks_loaded.emit(self.current_tasks)
@@ -343,9 +334,8 @@ class TaskService:
         config.know_task = list(ordered_names)
         ok = self.config_service.update_config(config_id, config)
         if ok:
-            self.current_tasks = config.tasks
+            self._set_current_tasks(config.tasks)
             self.know_task = list(ordered_names)
-            self.refresh_hidden_flags()
             self.signal_bus.tasks_loaded.emit(self.current_tasks)
         return ok
 
@@ -435,9 +425,8 @@ class TaskService:
         sync_task_options(config.tasks, self.interface, self.default_option)
         ok = self.config_service.update_config(config_id, config)
         if ok:
-            self.current_tasks = config.tasks
+            self._set_current_tasks(config.tasks)
             self.know_task = list(ordered_names)
-            self.refresh_hidden_flags()
             self.signal_bus.tasks_loaded.emit(self.current_tasks)
         return ok
 
@@ -534,8 +523,7 @@ class TaskService:
 
         ok = self.config_service.update_config(config_id, config)
         if ok:
-            self.current_tasks = config.tasks
-            self.refresh_hidden_flags()
+            self._set_current_tasks(config.tasks)
             self.signal_bus.tasks_loaded.emit(self.current_tasks)
         return bool(ok)
 
@@ -706,6 +694,11 @@ class TaskService:
 
         logger.info("interface 数据重新加载完成")
 
+    def _set_current_tasks(self, tasks: list[TaskItem]) -> None:
+        """所有从持久层替换的任务都需重新计算非持久化的可见性。"""
+        self.current_tasks = tasks
+        self.refresh_hidden_flags()
+
     def refresh_hidden_flags(
         self,
         tasks: Optional[List[TaskItem]] = None,
@@ -723,82 +716,22 @@ class TaskService:
                 ``self.interface``。runner 应传入自己按当前 bundle 加载的 interface，
                 否则后台运行非活动配置时会读到全局（活动配置）的约束。
         """
-        try:
-            task_list = list(tasks) if tasks is not None else list(self.current_tasks or [])
-            # 显式传入任务列表时不再回落到 current_tasks：那是“活动配置”的任务，
-            # 后台运行其他配置时会读到另一份配置的 controller/resource。
-            fallback_to_current = tasks is None
-
-            # 当前资源与控制器类型（为空则视为“不过滤”）
-            resource_name = ""
-            controller_type = ""
-
-            res_task = next(
-                (t for t in task_list if isinstance(t, TaskItem) and t.item_id == _RESOURCE_),
-                None,
+        task_list = self.current_tasks if tasks is None else tasks
+        source = getattr(self, "interface", {}) if interface is None else interface
+        definitions = {
+            item["name"]: item for item in source.get("task", [])
+            if isinstance(item, dict) and item.get("name")
+        }
+        base = {
+            t.item_id: t.task_option for t in task_list
+            if t.is_base_task() and isinstance(t.task_option, dict)
+        }
+        resource = selection_name(base.get(_RESOURCE_, {}).get("resource"))
+        controller = selection_name(base.get(_CONTROLLER_, {}).get("controller_type"))
+        for task in task_list:
+            task.is_hidden = not task.is_base_task() and not is_applicable(
+                definitions.get(task.name, {}), controller, resource
             )
-            if res_task is None and fallback_to_current:
-                res_task = self.get_task(_RESOURCE_)
-            if res_task and isinstance(res_task.task_option, dict):
-                resource_name = _option_value(res_task.task_option.get("resource"))
-
-            ctrl_task = next(
-                (t for t in task_list if isinstance(t, TaskItem) and t.item_id == _CONTROLLER_),
-                None,
-            )
-            if ctrl_task is None and fallback_to_current:
-                ctrl_task = self.get_task(_CONTROLLER_)
-            if ctrl_task and isinstance(ctrl_task.task_option, dict):
-                controller_type = _option_value(ctrl_task.task_option.get("controller_type"))
-
-            source_interface = interface if interface is not None else self.interface
-            interface_tasks = (
-                source_interface.get("task", [])
-                if isinstance(source_interface, dict)
-                else []
-            )
-            # name -> def 快速索引
-            task_def_map: dict[str, dict] = {}
-            if isinstance(interface_tasks, list):
-                for td in interface_tasks:
-                    if isinstance(td, dict) and isinstance(td.get("name"), str) and td.get("name"):
-                        task_def_map[td["name"]] = td
-
-            def _allowed_by_list(value: Any, current: str) -> bool:
-                """controller/resource 字段的通用判断：缺省/空 => 允许；否则必须命中。"""
-                if not current:
-                    return True
-                if value in (None, "", [], {}):
-                    return True
-                allowed: list[str] = []
-                if isinstance(value, str):
-                    if value.strip():
-                        allowed = [value.strip()]
-                elif isinstance(value, list):
-                    allowed = [str(x).strip() for x in value if x is not None and str(x).strip()]
-                else:
-                    # 非支持格式：兜底为允许，避免误伤
-                    return True
-                allowed_norm = {s.lower() for s in allowed if s}
-                return current.strip().lower() in allowed_norm
-
-            for t in task_list:
-                if not isinstance(t, TaskItem):
-                    continue
-                if t.is_base_task():
-                    t.is_hidden = False
-                    continue
-                td = task_def_map.get(t.name)
-                if not td:
-                    # interface 未定义该任务：默认不隐藏（兼容旧配置）
-                    t.is_hidden = False
-                    continue
-
-                ok_resource = _allowed_by_list(td.get("resource", None), resource_name)
-                ok_controller = _allowed_by_list(td.get("controller", None), controller_type)
-                t.is_hidden = not (ok_resource and ok_controller)
-        except Exception as exc:
-            logger.warning(f"刷新任务隐藏标记失败，将保持现状: {exc}")
 
     def _get_interface_speedrun(self, task_name: str) -> Dict[str, Any]:
         """从 interface 中获取任务的 speedrun 配置"""
@@ -1004,7 +937,7 @@ class TaskService:
         # 保存配置（直接传入 ConfigItem，由底层处理转换）
         if self.config_service.update_config(config_id, config):
             # 更新本地任务列表并发出对象列表
-            self.current_tasks = config.tasks
+            self._set_current_tasks(config.tasks)
             self.signal_bus.tasks_loaded.emit(self.current_tasks)
             return True
         return False
@@ -1055,7 +988,7 @@ class TaskService:
         config.tasks = self._normalize_task_order(ordered_tasks)
 
         if self.config_service.update_config(config_id, config):
-            self.current_tasks = config.tasks
+            self._set_current_tasks(config.tasks)
             return True
         return False
 
@@ -1075,8 +1008,8 @@ class TaskService:
         resource = self.get_task(_RESOURCE_)
         resolver = OptionResolver(
             self.interface,
-            _option_value(controller.task_option.get("controller_type")) if controller else "",
-            _option_value(resource.task_option.get("resource")) if resource else "",
+            selection_name(controller.task_option.get("controller_type")) if controller else "",
+            selection_name(resource.task_option.get("resource")) if resource else "",
         )
         tree = resolver.for_task(task.name, task.task_option)
         return set(option_paths(tree, self.interface.get("option", {})))
@@ -1125,15 +1058,11 @@ class TaskService:
 
         current_controller = ""
         if controller_task and isinstance(controller_task.task_option, dict):
-            current_controller = str(
-                controller_task.task_option.get("controller_type", "") or ""
-            ).strip()
+            current_controller = selection_name(controller_task.task_option.get("controller_type"))
 
         current_resource = ""
         if resource_task and isinstance(resource_task.task_option, dict):
-            current_resource = str(
-                resource_task.task_option.get("resource", "") or ""
-            ).strip()
+            current_resource = selection_name(resource_task.task_option.get("resource"))
 
         return has_visible_pretask_entries(
             self.interface if isinstance(self.interface, dict) else None,
@@ -1168,7 +1097,7 @@ class TaskService:
         if not self.config_service.update_config(config_id, config):
             return False
 
-        self.current_tasks = config.tasks
+        self._set_current_tasks(config.tasks)
         self.signal_bus.task_updated.emit(target_task)
         return True
 
@@ -1213,7 +1142,7 @@ class TaskService:
         ok = self.config_service.update_config(config_id, config)
         if ok:
             # 更新本地任务列表并发送整体 loaded 信号（UI 会进行 diff）
-            self.current_tasks = config.tasks
+            self._set_current_tasks(config.tasks)
             # 优先发送 tasks_loaded 以便视图基于完整列表做最小更新
             self.signal_bus.tasks_loaded.emit(self.current_tasks)
         return ok
@@ -1247,7 +1176,7 @@ class TaskService:
         # 保存配置
         if self.config_service.update_config(config_id, config):
             # 更新本地任务列表
-            self.current_tasks = config.tasks
+            self._set_current_tasks(config.tasks)
             self.signal_bus.tasks_loaded.emit(self.current_tasks)
             return True
 
@@ -1322,7 +1251,7 @@ class TaskService:
         controller_type = resolve_controller_type(self.interface, controller_name)
 
         resource = self.get_task(_RESOURCE_)
-        resource_name = _option_value(resource.task_option.get("resource")) if resource else ""
+        resource_name = selection_name(resource.task_option.get("resource")) if resource else ""
         resolver = OptionResolver(self.interface, controller_name, resource_name)
         option_pipeline_override = get_pipeline_override_from_task_option(
             self.interface,

@@ -130,3 +130,17 @@ def test_form_and_task_execution_omit_nested_options_for_other_resources(service
     assert tasks.get_task(task.item_id).task_option["level"]["branches"]["1"]["regional"] == {
         "value": "on"
     }
+
+
+def test_task_visibility_survives_cache_replacement(services):
+    from app.view.task_interface.components.list_widget import TaskDragListWidget
+
+    _, tasks, options = services
+    tasks.interface["task"][0]["resource"] = ["b"]
+    task = tasks.get_tasks()[3]
+    assert tasks.update_task_checked(task.item_id, True)
+    assert tasks.get_task(task.item_id).is_hidden
+    assert not TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))
+    assert options.update_resource_selection("B")
+    assert tasks.reorder_tasks([task.item_id])
+    assert TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))

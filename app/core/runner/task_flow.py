@@ -42,7 +42,7 @@ from app.utils.notice import (
 from app.utils.logger import logger
 from app.core.service.config_service import ConfigService
 from app.core.utils.holiday import emit_holiday_startup_logs
-from app.core.utils.active_options import OptionResolver
+from app.core.utils.active_options import OptionResolver, is_applicable
 from app.core.utils.task_options import sync_task_options
 from app.core.utils.win32_methods import (
     resolve_win32_input_method,
@@ -1766,43 +1766,6 @@ class TaskFlowRunner(QObject):
 
         return tasks
 
-    @staticmethod
-    def _is_pretask_entry_allowed(
-        entry: dict, current_controller: str, current_resource: str
-    ) -> bool:
-        """按 pretask 条目的 controller/resource 白名单过滤。"""
-        for key, current in (("controller", current_controller), ("resource", current_resource)):
-            value = entry.get(key)
-            if value in (None, "", [], {}):
-                continue
-            if not current:
-                continue
-            allowed: list[str] = []
-            if isinstance(value, str):
-                if value.strip():
-                    allowed = [value.strip()]
-            elif isinstance(value, list):
-                allowed = [str(x).strip() for x in value if x is not None and str(x).strip()]
-            else:
-                continue
-            if current.lower() not in {s.lower() for s in allowed if s}:
-                return False
-        return True
-
-    def _get_current_pretask_filter_name(self, item_id: str) -> str:
-        """获取当前选中的控制器或资源 name，用于 pretask 条目过滤。"""
-        task = self._get_task(item_id)
-        if not task or not isinstance(task.task_option, dict):
-            return ""
-        raw = task.task_option.get(
-            "controller_type" if item_id == _CONTROLLER_ else "resource"
-        )
-        if isinstance(raw, str):
-            return raw.strip()
-        if isinstance(raw, dict):
-            return str(raw.get("value", "") or "").strip()
-        return ""
-
     async def _execute_pretasks(self) -> bool:
         """执行预任务：在资源加载和控制器连接之前，按序执行 interface.pretask 中定义的每个程序。
 
@@ -1820,8 +1783,8 @@ class TaskFlowRunner(QObject):
         if not pretask_entries:
             return True
 
-        current_controller = self._get_current_pretask_filter_name(_CONTROLLER_)
-        current_resource = self._get_current_pretask_filter_name(_RESOURCE_)
+        current_controller = self._get_current_controller_name()
+        current_resource = self._get_current_resource_name()
 
         task_option = pretask_task.task_option or {}
         pretask_option_entries: list = list(task_option.get("pretask_entries", []) or [])
@@ -1832,7 +1795,7 @@ class TaskFlowRunner(QObject):
 
         # 表单按 interface 原始序号保存选项，过滤条目时必须保留该序号。
         for idx, entry in enumerate(pretask_entries):
-            if not isinstance(entry, dict) or not self._is_pretask_entry_allowed(
+            if not isinstance(entry, dict) or not is_applicable(
                 entry, current_controller, current_resource
             ):
                 continue
@@ -1975,7 +1938,7 @@ class TaskFlowRunner(QObject):
             for entry, saved in zip(interface.get("pretask", []) or [], saved_entries):
                 if not isinstance(entry, dict) or not isinstance(saved, dict):
                     continue
-                if self._is_pretask_entry_allowed(entry, resolver.controller, resolver.resource):
+                if is_applicable(entry, resolver.controller, resolver.resource):
                     option_maps.append(resolver.resolve(entry.get("option"), saved.get("options", {})))
 
         for task in self._get_tasks():

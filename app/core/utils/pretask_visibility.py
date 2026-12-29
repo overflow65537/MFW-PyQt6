@@ -3,33 +3,13 @@ from __future__ import annotations
 from typing import Any
 
 
+from app.core.utils.active_options import is_applicable
+
+
 def is_pretask_entry_allowed(
-    entry: dict[str, Any],
-    current_controller: str,
-    current_resource: str,
+    entry: dict[str, Any], current_controller: str, current_resource: str
 ) -> bool:
-    """按 pretask 条目的 controller/resource 白名单过滤。"""
-    for key, current in (("controller", current_controller), ("resource", current_resource)):
-        value = entry.get(key)
-        if value in (None, "", [], {}):
-            continue
-        if not current:
-            continue
-        allowed: list[str] = []
-        if isinstance(value, str):
-            if value.strip():
-                allowed = [value.strip()]
-        elif isinstance(value, list):
-            allowed = [
-                str(item).strip()
-                for item in value
-                if item is not None and str(item).strip()
-            ]
-        else:
-            continue
-        if current.lower() not in {name.lower() for name in allowed if name}:
-            return False
-    return True
+    return is_applicable(entry, current_controller, current_resource)
 
 
 def iter_visible_pretask_entries(
