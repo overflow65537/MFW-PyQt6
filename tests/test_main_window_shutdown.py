@@ -13,12 +13,14 @@ class MainWindowShutdownFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         harness = SimpleNamespace(
             service_coordinator=coordinator,
+            archives=SimpleNamespace(close=AsyncMock()),
             _shutdown_stop_task=object(),
             _start_shutdown_cleanup_thread=Mock(),
         )
 
         await MainWindow._stop_all_runtimes_before_cleanup(harness)
 
+        harness.archives.close.assert_awaited_once()
         self.assertEqual(coordinator.close.await_count, 2)
         self.assertEqual(coordinator.close.await_args_list[0].kwargs, {"timeout": 5.0})
         self.assertIsNone(harness._shutdown_stop_task)
@@ -30,6 +32,7 @@ class MainWindowShutdownFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         harness = SimpleNamespace(
             service_coordinator=coordinator,
+            archives=SimpleNamespace(close=AsyncMock()),
             _shutdown_stop_task=object(),
             _start_shutdown_cleanup_thread=Mock(),
         )
@@ -49,6 +52,7 @@ class MainWindowShutdownFlowTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await finished.wait()
         harness = SimpleNamespace(service_coordinator=SimpleNamespace(close=close),
+                                  archives=SimpleNamespace(close=AsyncMock()),
                                   _start_shutdown_cleanup_thread=Mock())
         waiting = asyncio.create_task(MainWindow._stop_all_runtimes_before_cleanup(harness))
         await asyncio.wait_for(started.wait(), 1)

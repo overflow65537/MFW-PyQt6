@@ -33,6 +33,7 @@ from app.common.signal_bus import signalBus
 from app.common.config import cfg
 from app.utils.logger import logger
 from app.desktop.coordinator import ServiceCoordinator
+from app.desktop.log_archive import LiveImage
 from app.presentation.task.logs import RuntimeLogBinding
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
@@ -376,7 +377,7 @@ class LogoutputWidget(QWidget):
             capture_image=capture_image,
         )
         if capture_image and entry.image_bytes is None and self._log_items:
-            entry.image_bytes = self._log_items[-1]._data.image_bytes
+            entry.image_bytes = self._log_items[-1].data.image_bytes
         if capture_image:
             logger.info(f"[{entry.level}] {entry.text}")
 
@@ -1019,37 +1020,11 @@ class LogoutputWidget(QWidget):
         self._cached_placeholder_path = None
         return QIcon()
 
-    def collect_log_images(self) -> dict[str, tuple[QByteArray, list[int]]]:
-        """
-        收集日志条目中的图片，建立图片到日志索引的映射。
-        只收集最近 log_max_images 条日志中的图片，与界面显示的数量保持一致。
-        
-        Returns:
-            dict: key 为图片的唯一标识（hash），value 为 (image_bytes, [日志索引列表])
-        """
-        from hashlib import md5
-        
-        # 获取配置的最大图片数量，与界面显示保持一致
-        max_images = self._visible_limit()
-        
-        image_map: dict[str, tuple[QByteArray, list[int]]] = {}
-        
-        offset = max(0, len(self._log_items) - max_images)
-        for original_idx, item in enumerate(self._log_items[offset:], offset):
-            data = getattr(item, "_data", None)
-            if not data or not data.image_bytes or data.image_bytes.isEmpty():
-                continue
-            
-            # 使用图片 bytes 的 MD5 作为唯一标识
-            raw_bytes = data.image_bytes.data()
-            img_hash = md5(raw_bytes).hexdigest()
-            
-            if img_hash in image_map:
-                # 同一张图片，追加日志索引（使用原始索引）
-                image_map[img_hash][1].append(original_idx)
-            else:
-                # 新图片，创建映射
-                image_map[img_hash] = (data.image_bytes, [original_idx])
-        
-        return image_map
-
+    def snapshot_images(self) -> tuple[LiveImage, ...]:
+        """Copy Qt-owned bytes before handing the snapshot to the archive worker."""
+        offset = max(0, len(self._log_items) - self._visible_limit())
+        return tuple(
+            LiveImage(index, item.data.timestamp, item.data.task_name, bytes(item.data.image_bytes))
+            for index, item in enumerate(self._log_items[offset:], offset)
+            if item.data.image_bytes
+        )

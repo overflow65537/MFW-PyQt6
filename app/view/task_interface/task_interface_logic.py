@@ -121,3 +121,6 @@ class TaskInterface(UI_TaskInterface, QWidget):
         if hasattr(self, "main_splitter"):
             self.main_splitter.save_layout_to_config()
         super().hideEvent(event)
+
+    def snapshot_log_images(self):
+        return self.log_output_widget.snapshot_images()

@@ -35,8 +35,6 @@ import hashlib
 import json
 import sys
 import threading
-import zipfile
-from datetime import datetime
 
 from collections import OrderedDict
 from pathlib import Path
@@ -48,14 +46,12 @@ from PySide6.QtCore import (
     QSize,
     QTimer,
     Qt,
-    QUrl,
     QPoint,
     QRect,
     QRectF,
     Signal,
 )
 from PySide6.QtGui import (
-    QDesktopServices,
     QPainter,
     QColor,
     QPen,
@@ -102,48 +98,11 @@ from app.common.signal_bus import signalBus
 from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, app_logo_icon, resolve_window_icon
 from app.utils.hotkey_manager import GlobalHotkeyManager
 from app.utils.logger import logger
-from app.utils.release_notes import _safe_path_segment, _safe_version_file_stem
-from app.utils.version_policy import resolve_resource_version
 from app.utils.local_update import path_is_update_archive_readable
 from app.desktop.coordinator import ServiceCoordinator
-from app.core.utils.debug_cleanup import (
-    build_debug_retention,
-    cleanup_old_debug_files,
-)
-from app.core.utils.maafw_log_files import (
-    ACTIVE_LOG_NAME,
-    LEGACY_BACKUP_LOG_NAMES,
-    iter_maafw_log_files,
-    read_log_tail,
-    should_tail_trim,
-)
-from app.utils.maafw_version import maafw_manages_debug_images
 from app.widget.notice_message import NoticeMessageBox, DelayedCloseNoticeMessageBox
-from app.view.main_window.log_zip_dialog import (
-    LogZipDialog,
-    LogZipOptions,
-    LogZipPreview,
-    TimeRangeValue,
-    build_time_cutoff,
-)
-
-
-class LogZipCancelled(Exception):
-    """日志打包被用户取消。"""
-
-
-@dataclass(slots=True)
-class LogZipFileEntry:
-    path: Path
-    arcname: str
-    locked: bool = False
-    category: str = ""
-
-
-@dataclass(slots=True)
-class LogZipLiveEntry:
-    arcname: str
-    image_bytes: bytes
+from app.desktop.archive_service import ArchiveService
+from app.view.main_window.archive import ArchiveDialogController
 
 
 class TutorialHighlightOverlay(QWidget):
@@ -258,15 +217,6 @@ class MainWindow(MSFluentWindow):
 
     _TUTORIAL_PAGE_SWITCH_DELAY_MS = 500
 
-    # 可能被占用的日志文件名（需要特殊读取方式）
-    _LOCKED_LOG_NAMES = {
-        ACTIVE_LOG_NAME,
-        "clash.log",
-        *LEGACY_BACKUP_LOG_NAMES,
-    }
-    _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
-    _OTHER_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
-
     def __init__(
         self,
         loop: asyncio.AbstractEventLoop | None = None,
@@ -312,9 +262,6 @@ class MainWindow(MSFluentWindow):
         self._tutorial_any_step_shown = False
         self._tutorial_pending = False
         # _tutorial_overlay 已在 super().__init__() 之前初始化
-        self._startup_cleanup_scheduled = (
-            False  # 启动完成后清理旧图片/旧文件，仅执行一次
-        )
 
         cfg.set(cfg.save_screenshot, False)
         # 高级启动选项（截图/输入方式等）由用户配置持久化，重启后保持生效
@@ -331,10 +278,7 @@ class MainWindow(MSFluentWindow):
         self._announcement_pending_show = False
         # 多资源适配开启时：公告功能彻底关闭（不加载、不比对、不自动弹窗、无入口）
         self._announcement_enabled = not bool(cfg.get(cfg.multi_resource_adaptation))
-        self._log_zip_running = False
-        self._log_zip_infobar: InfoBar | None = None
-        self._log_zip_cancel_event: threading.Event | None = None
-        self._log_zip_dialog: LogZipDialog | None = None
+        self.archives = ArchiveService(Path.cwd(), self)
 
         self._init_announcement()
 
@@ -359,6 +303,10 @@ class MainWindow(MSFluentWindow):
             preview_feed=self.MonitorInterface.feed,
         )
         self.run_controls = self.TaskInterface.run_controls
+        self.archive_dialog = ArchiveDialogController(
+            self, self.archives, self.service_coordinator.interface_api,
+            self.TaskInterface.snapshot_log_images,
+        )
         self.routes.add("task", self.TaskInterface, FIF.CHECKBOX, self.tr("Task"))
 
         self.routes.add(
@@ -445,33 +393,7 @@ class MainWindow(MSFluentWindow):
             logger.warning(f"运行多资源适配启动钩子失败: {exc}")
 
         logger.info(" 主界面初始化完成。")
-        self._schedule_startup_cleanup_old_debug_files()
-
-    def _schedule_startup_cleanup_old_debug_files(self) -> None:
-        """把 debug 目录旧图片/旧文件清理从“打包日志前”转移到“启动完成后”执行。
-
-        目的：
-        - 避免用户点击“打包日志”时发生删除，造成“打包前文件被清理”的体验问题
-        - 清理动作放到事件循环开始后，并在后台线程执行，尽量不阻塞 UI
-        """
-        if self._startup_cleanup_scheduled:
-            return
-        self._startup_cleanup_scheduled = True
-
-        def _kickoff():
-            debug_dir = Path.cwd() / "debug"
-
-            def _run():
-                try:
-                    if debug_dir.exists() and debug_dir.is_dir():
-                        self._cleanup_old_files(debug_dir)
-                except Exception as exc:
-                    logger.warning("启动后清理 debug 旧文件失败：%s", exc)
-
-            threading.Thread(target=_run, daemon=True).start()
-
-        # 等主界面初始化完成并进入事件循环后再执行
-        QTimer.singleShot(0, self, _kickoff)
+        QTimer.singleShot(0, self.archives, self.archives.cleanup)
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.WindowStateChange and self.tray is not None:
@@ -625,7 +547,6 @@ class MainWindow(MSFluentWindow):
         signalBus.title_changed.connect(self.set_title)
         signalBus.set_window_title.connect(self.setWindowTitle)
         signalBus.info_bar_requested.connect(self.show_info_bar)
-        signalBus.request_log_zip.connect(self._on_request_log_zip)
         signalBus.update_stopped.connect(self._on_update_stopped_main)
         signalBus.check_auto_run_after_update_cancel.connect(
             self._on_check_auto_run_after_update_cancel
@@ -789,638 +710,6 @@ class MainWindow(MSFluentWindow):
         """配置变更后重新注册全局快捷键。"""
         if getattr(self, "_hotkey_manager", None):
             self._hotkey_manager.reload()
-
-    def _on_request_log_zip(self):
-        """打开日志打包对话框，并在确认后启动后台打包。"""
-        if self._log_zip_running:
-            dialog = self._log_zip_dialog
-            if dialog is not None:
-                dialog.raise_()
-                dialog.activateWindow()
-            signalBus.info_bar_requested.emit(
-                "warning", self.tr("Log is being packaged, please wait...")
-            )
-            return
-
-        dialog = LogZipDialog(self, preview_provider=self._build_log_zip_preview)
-        dialog.startRequested.connect(self._start_log_zip_from_dialog)
-        dialog.cancelRequested.connect(self._cancel_log_zip)
-        self._log_zip_dialog = dialog
-        dialog.exec()
-        if self._log_zip_dialog is dialog:
-            self._log_zip_dialog = None
-
-    def _start_log_zip_from_dialog(self, options: LogZipOptions) -> None:
-        """根据用户在对话框中的选择启动日志打包。"""
-        if self._log_zip_running:
-            return
-
-        self._log_zip_running = True
-        self._log_zip_cancel_event = threading.Event()
-        if self._log_zip_dialog is not None:
-            self._log_zip_dialog.set_running(True)
-            self._log_zip_dialog.update_progress(0, 1, self.tr("Preparing files..."))
-        self._log_zip_running = True
-        signalBus.log_zip_started.emit()
-        threading.Thread(
-            target=self._generate_log_zip,
-            args=(options,),
-            daemon=True,
-        ).start()
-
-    def _cancel_log_zip(self) -> None:
-        """请求取消当前日志打包。"""
-        cancel_event = self._log_zip_cancel_event
-        if cancel_event is not None:
-            cancel_event.set()
-        if self._log_zip_dialog is not None:
-            self._log_zip_dialog.mark_cancelling()
-
-    def _generate_log_zip(self, options: LogZipOptions):
-        """根据用户选择打包 debug 目录内容，并支持取消。"""
-        debug_dir = Path.cwd() / "debug"
-        if not debug_dir.exists() or not debug_dir.is_dir():
-            self._set_log_zip_dialog_finished(
-                self.tr("Debug directory not found, cannot package logs."),
-                error=True,
-            )
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Debug directory not found, cannot package logs.")
-            )
-            self._log_zip_running = False
-            self._log_zip_cancel_event = None
-            signalBus.log_zip_finished.emit()
-            return
-
-        zip_path = self._build_log_zip_path()
-        errors: list[str] = []
-        cancel_event = self._log_zip_cancel_event or threading.Event()
-        try:
-            file_entries, live_entries = self._collect_log_zip_entries(debug_dir, options)
-            total_items = len(file_entries) + len(live_entries)
-            if total_items <= 0:
-                self._set_log_zip_dialog_finished(
-                    self.tr("No matching files were found for the selected options."),
-                    error=True,
-                )
-                signalBus.info_bar_requested.emit(
-                    "warning",
-                    self.tr("No matching files were found for the selected options."),
-                )
-                return
-
-            self._update_log_zip_dialog_progress(0, total_items, self.tr("Preparing files..."))
-            processed = 0
-            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for entry in file_entries:
-                    if cancel_event.is_set():
-                        raise LogZipCancelled()
-                    self._update_log_zip_dialog_progress(
-                        processed,
-                        total_items,
-                        self.tr("Packing:") + f" {entry.path.name}",
-                    )
-                    if entry.locked:
-                        self._write_locked_log(zf, entry.path, entry.arcname, errors, cancel_event)
-                    else:
-                        self._write_file_to_zip(zf, entry.path, entry.arcname, errors, cancel_event)
-                    processed += 1
-                    self._update_log_zip_dialog_progress(processed, total_items)
-
-                for entry in live_entries:
-                    if cancel_event.is_set():
-                        raise LogZipCancelled()
-                    self._update_log_zip_dialog_progress(
-                        processed,
-                        total_items,
-                        self.tr("Packing:") + f" {Path(entry.arcname).name}",
-                    )
-                    zf.writestr(entry.arcname, entry.image_bytes)
-                    processed += 1
-                    self._update_log_zip_dialog_progress(processed, total_items)
-
-            message = self._build_log_zip_result_message(zip_path, errors)
-            self._set_log_zip_dialog_finished(message, error=False)
-            self._notify_log_zip_result(zip_path, errors)
-            self._open_debug_dir(zip_path.parent)
-            logger.info(" 日志压缩包生成完成：%s", zip_path)
-        except LogZipCancelled:
-            logger.info("日志打包已取消")
-            try:
-                if zip_path.exists():
-                    zip_path.unlink()
-            except Exception as exc:
-                logger.warning("取消后删除未完成压缩包失败：%s", exc)
-            self._set_log_zip_dialog_finished(self.tr("Log packaging cancelled."), error=False)
-            signalBus.info_bar_requested.emit("warning", self.tr("Log packaging cancelled."))
-        except Exception as exc:
-            logger.exception("生成日志压缩包失败")
-            self._set_log_zip_dialog_finished(
-                self.tr("Log packaging failed:") + str(exc),
-                error=True,
-            )
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Log packaging failed:") + str(exc)
-            )
-        finally:
-            self._log_zip_running = False
-            self._log_zip_cancel_event = None
-            signalBus.log_zip_finished.emit()
-
-    def _collect_log_zip_entries(
-        self,
-        debug_dir: Path,
-        options: LogZipOptions,
-    ) -> tuple[list[LogZipFileEntry], list[LogZipLiveEntry]]:
-        """按用户选择生成待打包文件列表（按 debug 目录类别）。"""
-        seen: set[Path] = set()
-        file_entries: list[LogZipFileEntry] = []
-
-        def _add_file(
-            path: Path,
-            category: str,
-            time_range: TimeRangeValue = None,
-        ) -> None:
-            resolved = path.resolve()
-            if resolved in seen or not path.is_file():
-                return
-            cutoff = build_time_cutoff(time_range)
-            if cutoff is not None:
-                try:
-                    if datetime.fromtimestamp(path.stat().st_mtime) < cutoff:
-                        return
-                except OSError:
-                    return
-            seen.add(resolved)
-            rel_path = path.relative_to(debug_dir).as_posix()
-            file_entries.append(
-                LogZipFileEntry(
-                    path=path,
-                    arcname=rel_path,
-                    locked=path.name in self._LOCKED_LOG_NAMES,
-                    category=category,
-                )
-            )
-
-        if options.include_maafw_logs:
-            # 5.13 起备份是 maafw.bak.<时间戳>.log，6.0 起还会压缩成 .log.gz
-            for log_path in iter_maafw_log_files(debug_dir):
-                _add_file(log_path, "maafw_logs", options.maafw_logs_time_range)
-
-        if options.include_gui_logs:
-            for log_path in sorted(
-                debug_dir.glob("gui.log*"), key=lambda p: str(p).lower()
-            ):
-                if log_path.is_file():
-                    _add_file(log_path, "gui_logs", options.gui_logs_time_range)
-
-        if options.include_other_text_logs:
-            for path in sorted(debug_dir.rglob("*"), key=lambda item: str(item).lower()):
-                if not path.is_file():
-                    continue
-                lowered = path.name.lower()
-                if lowered.startswith(("gui.log", "maafw")):
-                    continue
-                if path.suffix.lower() not in {".log", ".txt"}:
-                    continue
-                _add_file(path, "other_text_logs", options.other_text_logs_time_range)
-
-        if options.include_other_files:
-            self._collect_other_files(debug_dir, seen, file_entries)
-
-        if options.include_on_error_images:
-            self._collect_image_files(
-                debug_dir / "on_error",
-                debug_dir,
-                options.on_error_time_range,
-                seen,
-                file_entries,
-                "on_error_images",
-            )
-
-        if options.include_vision_images:
-            self._collect_image_files(
-                debug_dir / "vision",
-                debug_dir,
-                options.vision_time_range,
-                seen,
-                file_entries,
-                "vision_images",
-            )
-
-        if options.include_screenshot_images:
-            self._collect_image_files(
-                debug_dir / "screenshot",
-                debug_dir,
-                options.screenshot_time_range,
-                seen,
-                file_entries,
-                "screenshot_images",
-            )
-
-        if options.include_other_images:
-            self._collect_other_image_files(
-                debug_dir,
-                options.other_images_time_range,
-                seen,
-                file_entries,
-                "other_images",
-            )
-
-        live_entries = (
-            self._collect_live_images_for_zip() if options.include_live_images else []
-        )
-        return file_entries, live_entries
-
-    def _collect_image_files(
-        self,
-        folder: Path,
-        debug_dir: Path,
-        time_range: TimeRangeValue,
-        seen: set[Path],
-        output: list[LogZipFileEntry],
-        category: str,
-    ) -> None:
-        if not folder.exists() or not folder.is_dir():
-            return
-        cutoff = build_time_cutoff(time_range)
-        for path in sorted(folder.rglob("*"), key=lambda item: str(item).lower()):
-            if not path.is_file() or path.suffix.lower() not in self._IMAGE_SUFFIXES:
-                continue
-            if cutoff is not None:
-                try:
-                    if datetime.fromtimestamp(path.stat().st_mtime) < cutoff:
-                        continue
-                except OSError:
-                    continue
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            output.append(
-                LogZipFileEntry(
-                    path=path,
-                    arcname=path.relative_to(debug_dir).as_posix(),
-                    locked=False,
-                    category=category,
-                )
-            )
-
-    def _collect_other_image_files(
-        self,
-        debug_dir: Path,
-        time_range: TimeRangeValue,
-        seen: set[Path],
-        output: list[LogZipFileEntry],
-        category: str,
-    ) -> None:
-        cutoff = build_time_cutoff(time_range)
-        excluded_roots = {"on_error", "vision", "screenshot"}
-        for path in sorted(debug_dir.rglob("*"), key=lambda item: str(item).lower()):
-            if not path.is_file() or path.suffix.lower() not in self._OTHER_IMAGE_SUFFIXES:
-                continue
-            parts = path.relative_to(debug_dir).parts
-            if parts and parts[0] in excluded_roots:
-                continue
-            if cutoff is not None:
-                try:
-                    if datetime.fromtimestamp(path.stat().st_mtime) < cutoff:
-                        continue
-                except OSError:
-                    continue
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            output.append(
-                LogZipFileEntry(
-                    path=path,
-                    arcname=path.relative_to(debug_dir).as_posix(),
-                    locked=False,
-                    category=category,
-                )
-            )
-
-    def _collect_other_files(
-        self,
-        debug_dir: Path,
-        seen: set[Path],
-        output: list[LogZipFileEntry],
-    ) -> None:
-        for path in sorted(debug_dir.rglob("*"), key=lambda item: str(item).lower()):
-            if not path.is_file():
-                continue
-            if path.suffix.lower() == ".zip" and path.parent.resolve() == debug_dir.resolve():
-                continue
-            if path.suffix.lower() in self._IMAGE_SUFFIXES:
-                continue
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            output.append(
-                LogZipFileEntry(
-                    path=path,
-                    arcname=path.relative_to(debug_dir).as_posix(),
-                    locked=path.name in self._LOCKED_LOG_NAMES,
-                    category="other_files",
-                )
-            )
-
-    def _collect_live_images_for_zip(self) -> list[LogZipLiveEntry]:
-        """收集日志面板中的实时截图，作为独立的 live 分类打包。"""
-        try:
-            log_widget = getattr(
-                getattr(self, "TaskInterface", None), "log_output_widget", None
-            )
-            if not log_widget or not hasattr(log_widget, "collect_log_images"):
-                return []
-
-            image_map = log_widget.collect_log_images()
-            if not image_map:
-                return []
-
-            log_items = getattr(log_widget, "_log_items", [])
-            timestamps: list[str] = []
-            task_names: list[str] = []
-            for item in log_items:
-                data = getattr(item, "_data", None)
-                if data is None:
-                    timestamps.append(datetime.now().strftime("%H_%M_%S"))
-                    task_names.append("Unknown")
-                    continue
-                timestamps.append(
-                    (data.timestamp or datetime.now().strftime("%H:%M:%S")).replace(":", "_")
-                )
-                task_names.append(self._sanitize_archive_name(data.task_name or "Unknown"))
-
-            entries: list[LogZipLiveEntry] = []
-            for _, (image_bytes, indices) in image_map.items():
-                if not image_bytes or image_bytes.isEmpty() or not indices:
-                    continue
-                min_idx = min(indices)
-                max_idx = max(indices)
-                timestamp_str = (
-                    timestamps[min_idx]
-                    if min_idx < len(timestamps)
-                    else datetime.now().strftime("%H_%M_%S")
-                )
-                task_name = task_names[min_idx] if min_idx < len(task_names) else "Unknown"
-                if len(indices) == 1:
-                    filename = f"{min_idx:04d}_{task_name}_{timestamp_str}.png"
-                else:
-                    filename = (
-                        f"{min_idx:04d}_[{min_idx:04d}-{max_idx:04d}]_{task_name}_{timestamp_str}.png"
-                    )
-                entries.append(
-                    LogZipLiveEntry(
-                        arcname=f"live/{filename}",
-                        image_bytes=image_bytes.data(),
-                    )
-                )
-            return entries
-        except Exception:
-            logger.exception("收集实时图片失败")
-            return []
-
-    def _build_log_zip_preview(self, options: LogZipOptions) -> LogZipPreview:
-        debug_dir = Path.cwd() / "debug"
-        if not debug_dir.exists() or not debug_dir.is_dir():
-            return LogZipPreview()
-
-        file_entries, live_entries = self._collect_log_zip_entries(debug_dir, options)
-        preview = LogZipPreview()
-
-        for entry in file_entries:
-            try:
-                size = entry.path.stat().st_size
-            except OSError:
-                size = 0
-            cat = entry.category
-            if cat == "maafw_logs":
-                preview.maafw_logs_size += size
-            elif cat == "gui_logs":
-                preview.gui_logs_size += size
-            elif cat == "other_text_logs":
-                preview.other_text_logs_size += size
-            elif cat == "other_files":
-                preview.other_files_size += size
-            elif cat == "on_error_images":
-                preview.on_error_images_size += size
-            elif cat == "vision_images":
-                preview.vision_images_size += size
-            elif cat == "screenshot_images":
-                preview.screenshot_images_size += size
-            elif cat == "other_images":
-                preview.other_images_size += size
-
-        preview.live_images_size += sum(len(e.image_bytes) for e in live_entries)
-        preview.total_size = (
-            preview.maafw_logs_size
-            + preview.gui_logs_size
-            + preview.other_text_logs_size
-            + preview.other_files_size
-            + preview.on_error_images_size
-            + preview.vision_images_size
-            + preview.screenshot_images_size
-            + preview.other_images_size
-            + preview.live_images_size
-        )
-        return preview
-
-    def _sanitize_archive_name(self, text: str) -> str:
-        safe = "".join("_" if ch in '<>:"/\\|?*' else ch for ch in text.strip())
-        safe = safe.replace(" ", "_")
-        return safe or "Unknown"
-
-    def _cleanup_old_files(self, debug_dir: Path) -> None:
-        """清理 debug 目录中的旧文件。
-
-        保留时长随 MaaFramework 版本变化（分工见 ``app/core/utils/debug_cleanup.py``）：
-        5.x 由 MFW 用 vision 1 天 / on_error 3 天兜底；6.0 起框架自己维护这两个目录，
-        MFW 只保留 ``stop`` 清理，并把阈值放宽到框架同档。
-        """
-        retention = build_debug_retention(maafw_manages_debug_images())
-        for file_path in cleanup_old_debug_files(debug_dir, retention):
-            logger.info(f"删除过期文件：{file_path}")
-
-    def _write_locked_log(
-        self,
-        zip_file: zipfile.ZipFile,
-        file_path: Path,
-        arcname: str,
-        errors: list[str],
-        cancel_event: threading.Event | None = None,
-    ) -> None:
-        """读取可能被占用的日志文件并写入压缩包。
-
-        对 maafw 的未压缩日志（``maafw.log`` 与旧备份 ``maa.bak.log``）做大小判断：
-        - 小于约 100MB：完整保存
-        - 大于约 100MB：仅保留末尾约 100MB 的内容，并尽量按行对齐（从下一行开始截取）
-
-        MaaFramework 5.13 起的轮转备份 ``maafw.bak.<时间戳>.log``（6.0 起还有
-        ``.log.gz``）已经受轮转阈值约束，且 gzip 为二进制，不做截断、按原样写入。
-        其他被占用日志（如 clash.log）仍然完整读取。
-        """
-        MAX_TAIL_BYTES = 100 * 1024 * 1024  # 约 100MB
-
-        try:
-            if should_tail_trim(file_path.name):
-                try:
-                    file_size = file_path.stat().st_size
-                except OSError:
-                    # 获取大小失败时，回退为完整读取
-                    data = file_path.read_bytes()
-                    zip_file.writestr(arcname, data)
-                    return
-
-                # 小于等于 100MB：直接完整保存
-                if file_size <= MAX_TAIL_BYTES:
-                    with file_path.open("rb") as src, zip_file.open(arcname, "w") as dest:
-                        self._copy_stream_with_cancel(src, dest, cancel_event)
-                    return
-
-                # 大于 100MB：只保留末尾约 100MB，并按行对齐
-                if cancel_event is not None and cancel_event.is_set():
-                    raise LogZipCancelled()
-                tail = read_log_tail(file_path, MAX_TAIL_BYTES)
-                if cancel_event is not None and cancel_event.is_set():
-                    raise LogZipCancelled()
-                zip_file.writestr(arcname, tail)
-            else:
-                # 其他被占用日志（如 clash.log）仍然尝试完整读取
-                with file_path.open("rb") as src, zip_file.open(arcname, "w") as dest:
-                    self._copy_stream_with_cancel(src, dest, cancel_event)
-        except LogZipCancelled:
-            raise
-        except Exception as exc:
-            errors.append(f"{arcname} ({exc})")
-            logger.warning(" 读取占用日志失败：%s (%s)", file_path, exc)
-
-    def _write_file_to_zip(
-        self,
-        zip_file: zipfile.ZipFile,
-        file_path: Path,
-        arcname: str,
-        errors: list[str],
-        cancel_event: threading.Event | None = None,
-    ) -> None:
-        """流式复制文件到压缩包，单个文件出错不影响整体。"""
-        try:
-            with file_path.open("rb") as src, zip_file.open(arcname, "w") as dest:
-                self._copy_stream_with_cancel(src, dest, cancel_event)
-        except LogZipCancelled:
-            raise
-        except Exception as exc:
-            errors.append(f"{arcname} ({exc})")
-            logger.warning(" 添加日志文件失败：%s (%s)", file_path, exc)
-
-    def _copy_stream_with_cancel(self, src, dest, cancel_event: threading.Event | None) -> None:
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                raise LogZipCancelled()
-            chunk = src.read(1024 * 512)
-            if not chunk:
-                break
-            dest.write(chunk)
-
-    def _build_log_zip_filename(self) -> str:
-        """生成日志压缩包文件名：资源名-资源版本-时间.zip"""
-        interface = self.service_coordinator.interface_api.data
-        resource_name = _safe_path_segment(str(interface.get("name", "") or ""), "MFW_CFA")
-        resource_version = _safe_version_file_stem(
-            resolve_resource_version(interface=interface),
-            "unknown",
-        )
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        return f"{resource_name}-{resource_version}-{timestamp}.zip"
-
-    def _cleanup_previous_log_zips(self, report_dir: Path) -> None:
-        """删除 report 目录内上一次（及更早）生成的日志压缩包。"""
-        for path in report_dir.glob("*.zip"):
-            if not path.is_file():
-                continue
-            try:
-                path.unlink()
-                logger.info("删除旧日志压缩包：%s", path.name)
-            except Exception as exc:
-                logger.warning("删除旧日志压缩包失败：%s (%s)", path.name, exc)
-
-    def _build_log_zip_path(self) -> Path:
-        """生成日志压缩包路径（放在 report 目录内），并删除旧压缩包。"""
-        report_dir = Path.cwd() / "report"
-        report_dir.mkdir(parents=True, exist_ok=True)
-        self._cleanup_previous_log_zips(report_dir)
-        return report_dir / self._build_log_zip_filename()
-
-    def _notify_log_zip_result(self, zip_path: Path, errors: list[str]) -> None:
-        """汇报日志打包结果并提示可能跳过的文件。"""
-        if errors:
-            preview = "; ".join(errors[:3])
-            more_count = len(errors) - len(errors[:3])
-            suffix = ""
-            if more_count > 0:
-                suffix = (
-                    self.tr(", there are ")
-                    + str(more_count)
-                    + self.tr(" files not added")
-                )
-            signalBus.info_bar_requested.emit(
-                "warning",
-                self.tr("Log has been packaged, but some files failed to read:")
-                + preview
-                + suffix,
-            )
-            return
-
-        signalBus.info_bar_requested.emit(
-            "info", self.tr("Log has been packaged:") + str(zip_path.resolve())
-        )
-
-    def _build_log_zip_result_message(self, zip_path: Path, errors: list[str]) -> str:
-        if errors:
-            return self.tr("Packaging completed, but some files were skipped.")
-        return self.tr("Packaging completed:") + str(zip_path.resolve())
-
-    def _update_log_zip_dialog_progress(
-        self,
-        current: int,
-        total: int,
-        message: str | None = None,
-    ) -> None:
-        dialog = self._log_zip_dialog
-        if dialog is None:
-            return
-
-        def _update():
-            if self._log_zip_dialog is dialog:
-                dialog.update_progress(current, total, message or "")
-
-        self._invoke_in_ui(_update)
-
-    def _set_log_zip_dialog_finished(self, message: str, *, error: bool) -> None:
-        dialog = self._log_zip_dialog
-        if dialog is None:
-            return
-
-        def _finish():
-            if self._log_zip_dialog is dialog:
-                dialog.set_finished(message, error=error)
-
-        self._invoke_in_ui(_finish)
-
-    def _open_debug_dir(self, target_dir: Path):
-        """压缩完成后打开目标目录。"""
-        if not target_dir.exists():
-            return
-
-        def _open():
-            try:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target_dir.resolve())))
-            except Exception as exc:
-                logger.warning(" 打开目录失败：%s", exc)
-
-        self._invoke_in_ui(_open)
 
     def _invoke_in_ui(self, func):
         """在 UI 线程异步执行回调。"""
@@ -2400,6 +1689,7 @@ class MainWindow(MSFluentWindow):
         self._shutdown_ui_cleanup_completed = True
 
         cleanup_steps: list[tuple[str, Callable[[], None]]] = [
+            ("日志打包", self.archive_dialog.shutdown),
             ("托盘图标", self.tray.close),
             ("主题监听", self.appearance.close),
         ]
@@ -2462,6 +1752,7 @@ class MainWindow(MSFluentWindow):
             if pending:
                 logger.warning("仍在等待以下配置安全退出: %s", ", ".join(pending))
             await self.service_coordinator.close()
+            await self.archives.close()
         except Exception:
             self._shutdown_cleanup_started = False
             logger.exception("关闭运行时失败")

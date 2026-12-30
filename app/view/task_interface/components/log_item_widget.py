@@ -178,6 +178,10 @@ class LogItemWidget(SimpleCardWidget):
             self._preview_button.setVisible(False)
 
     @property
+    def data(self) -> LogItemData:
+        return self._data
+
+    @property
     def level(self) -> str:
         return self._data.level or "INFO"
 
