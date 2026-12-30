@@ -1,8 +1,8 @@
 """Manual checks available only through the --dev startup option."""
 
 from PySide6.QtCore import Slot
-from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, PrimaryPushButton
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import BodyLabel, PlainTextEdit, PrimaryPushButton
 
 from app.common.signal_bus import signalBus
 from app.presentation.task.logs import RuntimeLogBinding
@@ -53,7 +53,7 @@ class TestInterface(QWidget):
             buttons.addWidget(button)
         layout.addLayout(buttons)
 
-        self.log_view = QPlainTextEdit(self)
+        self.log_view = PlainTextEdit(self)
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(500)
         self.log_view.setPlaceholderText(self.tr("Runtime logs"))
