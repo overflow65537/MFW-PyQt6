@@ -4,6 +4,7 @@ import sys
 from datetime import datetime
 
 from PySide6.QtCore import QCoreApplication, QDateTime, QSignalBlocker, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFormLayout,
@@ -19,9 +20,7 @@ from qfluentwidgets import (
     CheckBox,
     ComboBox,
     DatePicker,
-    PrimaryPushButton,
     RadioButton,
-    SimpleCardWidget,
     SpinBox,
     TimePicker,
     ZhDatePicker,
@@ -39,6 +38,32 @@ from app.desktop.facade.schedule_facade import (
 from app.presentation.schedule import ScheduleDraft
 from app.utils.admin_check import is_admin
 from app.widget.elided_combo_box import ElidedComboBox
+from app.widget.motion import CONTENT_MS, Transition
+from app.widget.visual import (
+    SECONDARY,
+    PanelCard,
+    PrimaryAction,
+    SectionTitle,
+    accent,
+    alpha,
+)
+
+
+class _TimingDetails(QWidget):
+    """A brief tint behind just the fields that were replaced."""
+
+    def __init__(self):
+        super().__init__()
+        self.emphasis = Transition(self)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.emphasis.value:
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(alpha(accent(), 0.09 * self.emphasis.value))
+                painter.drawRoundedRect(self.rect(), 5, 5)
 
 
 class ScheduleDateTimeInput(QWidget):
@@ -81,7 +106,7 @@ class ScheduleDateTimeInput(QWidget):
         self.time_picker.setTime(qdatetime.time())
 
 
-class ScheduleForm(SimpleCardWidget):
+class ScheduleForm(PanelCard):
     def __init__(self, supports_disabled, parent=None):
         super().__init__(parent)
         self.supports_disabled = supports_disabled
@@ -172,13 +197,14 @@ class ScheduleForm(SimpleCardWidget):
         card_layout = QVBoxLayout(self)
         card_layout.setSpacing(16)
 
-        title = BodyLabel(
+        title = SectionTitle(
             QCoreApplication.translate("ScheduleInterface", "Add schedule")
         )
         title.setStyleSheet("font-weight: 600; font-size: 16px;")
         card_layout.addWidget(title)
 
         info_label = CaptionLabel(self._schedule_info_text())
+        info_label.setTextColor(*SECONDARY)
         info_label.setWordWrap(True)
         card_layout.addWidget(info_label)
 
@@ -233,7 +259,7 @@ class ScheduleForm(SimpleCardWidget):
         timing_label.setStyleSheet("font-weight: 600;")
         card_layout.addWidget(timing_label)
 
-        self.detail_container = QWidget()
+        self.detail_container = _TimingDetails()
         self.detail_layout = QVBoxLayout(self.detail_container)
         self.detail_layout.setContentsMargins(0, 0, 0, 0)
         self.detail_layout.setSpacing(0)
@@ -284,7 +310,7 @@ class ScheduleForm(SimpleCardWidget):
         control_layout.addStretch()
         card_layout.addLayout(control_layout)
 
-        self.add_button = PrimaryPushButton(
+        self.add_button = PrimaryAction(
             QCoreApplication.translate("ScheduleInterface", "Add schedule")
         )
         self.add_button.setFixedHeight(36)
@@ -527,5 +553,8 @@ class ScheduleForm(SimpleCardWidget):
     def _switch_schedule_detail(self) -> None:
         index = self.trigger_group.checkedId()
         index = max(index, 0)
+        changed = self._detail_pages[index].isHidden()
         for page_index, page in enumerate(self._detail_pages):
             page.setVisible(page_index == index)
+        if changed:
+            self.detail_container.emphasis.to(0, CONTENT_MS, start=1)

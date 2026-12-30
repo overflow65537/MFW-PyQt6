@@ -65,6 +65,8 @@ class ScheduleInterface(QWidget):
 
     def _update_status(self):
         ready = self.api.loaded and not self.api.busy
+        if not self.api.busy:
+            self.listing.pending_id = None
         self.form.add_button.setEnabled(ready)
         self.listing.setEnabled(ready)
         self.listing.setVisible(self.api.loaded)
@@ -77,7 +79,7 @@ class ScheduleInterface(QWidget):
         except ValueError:
             self._warning(self.tr("Please choose a valid date and time."))
             return
-        self.model.submit(draft)
+        self.listing.pending_id = self.model.submit(draft)
 
     def _warning(self, text):
         signalBus.info_bar_requested.emit("warning", text)

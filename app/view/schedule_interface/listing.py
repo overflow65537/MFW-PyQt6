@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -11,10 +12,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel,
     CaptionLabel,
     CheckBox,
-    SimpleCardWidget,
     TableWidget,
     TransparentToolButton,
 )
@@ -24,26 +23,49 @@ from qfluentwidgets import (
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.presentation.schedule import ScheduleRow
+from app.widget.motion import PAGE_MS, Transition
+from app.widget.visual import SECONDARY, SUCCESS, PanelCard, SectionTitle, alpha, color
 
 
-class ScheduleList(SimpleCardWidget):
+class _ScheduleTable(TableWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.arrival = Transition(self)
+        self.added_row = -1
+
+    def mark_added(self, row):
+        self.added_row = row
+        self.arrival.to(0, PAGE_MS, start=1 if row >= 0 else 0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.arrival.value and 0 <= self.added_row < self.rowCount():
+            rect = self.viewport().rect()
+            rect.moveTop(self.rowViewportPosition(self.added_row))
+            rect.setHeight(self.rowHeight(self.added_row))
+            with QPainter(self.viewport()) as painter:
+                painter.fillRect(rect, alpha(color(SUCCESS), 0.12 * self.arrival.value))
+
+
+class ScheduleList(PanelCard):
     toggle = Signal(str, bool)
     remove = Signal(str)
 
     def __init__(self, supports_disabled, parent=None):
         super().__init__(parent)
         self._generation = 0
+        self.pending_id = None
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
 
-        title = BodyLabel(
+        title = SectionTitle(
             QCoreApplication.translate("ScheduleInterface", "Scheduled tasks")
         )
         title.setStyleSheet("font-weight: 600; font-size: 16px;")
         layout.addWidget(title)
 
-        self.schedule_table = TableWidget(self)
+        self.schedule_table = _ScheduleTable(self)
         self.schedule_table.setColumnCount(9)
         self.schedule_table.setWordWrap(False)
         self.schedule_table.setSizePolicy(
@@ -90,6 +112,7 @@ class ScheduleList(SimpleCardWidget):
         self.empty_label = CaptionLabel(
             QCoreApplication.translate("ScheduleInterface", "No schedules yet.")
         )
+        self.empty_label.setTextColor(*SECONDARY)
         empty_page = QWidget()
         empty_layout = QVBoxLayout(empty_page)
         empty_layout.setContentsMargins(0, 4, 0, 4)
@@ -129,13 +152,18 @@ class ScheduleList(SimpleCardWidget):
     def display(self, entries: list[ScheduleRow]) -> None:
         self._generation += 1
         self.schedule_table.setRowCount(len(entries))
+        added = -1
         for row, entry in enumerate(entries):
             self._write_schedule_row(row, entry)
+            if entry.entry_id == self.pending_id:
+                added = row
+                self.pending_id = None
         has_entries = bool(entries)
         self._list_empty_page.setVisible(not has_entries)
         self._list_table_page.setVisible(has_entries)
         if has_entries:
             self._resize_schedule_table(len(entries))
+        self.schedule_table.mark_added(added)
 
     def _write_schedule_row(self, row: int, entry: ScheduleRow):
         text = [

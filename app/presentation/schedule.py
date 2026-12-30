@@ -177,4 +177,6 @@ class ScheduleViewModel(QObject):
         except ValueError as exc:
             self.invalid.emit(str(exc))
             return
-        self.api.add_schedule(entry)
+        if self.api.add_schedule(entry) is not None:
+            return entry.entry_id
+        return None
