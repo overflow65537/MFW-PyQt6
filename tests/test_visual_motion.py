@@ -338,3 +338,54 @@ def test_description_interruption_resize_and_late_image_respect_drag(surface):
     splitter.hide()
     assert section.isHidden() and not animator.is_expanded()
     assert animator._size_animation.state() == animator._size_animation.State.Stopped
+
+
+def test_task_status_is_idempotent_and_offscreen_rings_pause(surface):
+    from qfluentwidgets import FluentIcon as FIF
+
+    from app.core.item import TaskItem
+    from app.presentation.task.task_list import task_row
+    from app.view.task_interface.components.list_item import TaskListItem
+
+    item = TaskListItem(task_row(TaskItem("Daily", "T", True, {}), {}), parent=surface)
+    item.setGeometry(0, 0, 330, 44)
+    item.show()
+    item.update_status("running")
+    QApplication.processEvents()
+    ring = item._status_progress
+    assert ring.isVisible() and ring._spinning
+    item.update_status("running")
+    assert item._status_progress is ring
+    item.move(0, 180)
+    assert not ring._spinning
+    item.move(0, 0)
+    assert ring._spinning
+    preferences().set_static(True)
+    assert not ring._spinning and not ring.grab().isNull()
+    preferences().set_static(False)
+    assert ring._spinning
+    surface.hide()
+    assert not ring._spinning
+    surface.show()
+    item.update_status("completed", animate=False)
+    icon = item._status_icon
+    assert icon._icon == FIF.ACCEPT and icon.emphasis.value == 0
+    assert ring.isHidden() and not ring._active
+    names = set()
+    for status, glyph in [
+        ("completed", FIF.ACCEPT),
+        ("skipped", FIF.SKIP_FORWARD),
+        ("failed", FIF.CLOSE),
+        ("cancelled", FIF.CANCEL),
+        ("restart_success", FIF.ROTATE),
+        ("waiting", FIF.HISTORY),
+    ]:
+        item.update_status(status)
+        assert item._status_icon is icon and icon._icon == glyph
+        assert not icon.grab().isNull()
+        assert item.status_widget.width() == item.status_widget.height() == 24
+        assert item.status_widget.toolTip() == item.status_widget.accessibleName()
+        names.add(item.status_widget.toolTip())
+    assert len(names) == 6 and "" not in names
+    item.update_status("")
+    assert item.status_widget.isHidden()

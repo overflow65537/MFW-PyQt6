@@ -542,7 +542,7 @@ class TaskDragListWidget(BaseListWidget):
 
         status = self.service_coordinator.runtime.task_status(task.item_id)
         if status:
-            task_widget.update_status(status)
+            task_widget.update_status(status, animate=False)
 
     def _make_row(self, task):
         widget = TaskListItem(task, self.rows.target)

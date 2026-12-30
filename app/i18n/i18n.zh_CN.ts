@@ -1275,6 +1275,10 @@ The following configurations using this bundle will also be deleted:
     <context>
         <name>ConfigListItem</name>
         <message>
+            <source>Active configuration</source>
+            <translation>配置运行中</translation>
+        </message>
+        <message>
             <source>Running</source>
             <translation type="vanished">运行中</translation>
         </message>
@@ -7331,6 +7335,34 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     </context>
     <context>
         <name>TaskListItem</name>
+        <message>
+            <source>Running</source>
+            <translation>运行中</translation>
+        </message>
+        <message>
+            <source>Completed</source>
+            <translation>已完成</translation>
+        </message>
+        <message>
+            <source>Skipped</source>
+            <translation>已跳过</translation>
+        </message>
+        <message>
+            <source>Failed</source>
+            <translation>失败</translation>
+        </message>
+        <message>
+            <source>Cancelled</source>
+            <translation>已取消</translation>
+        </message>
+        <message>
+            <source>Restarted</source>
+            <translation>重启成功</translation>
+        </message>
+        <message>
+            <source>Waiting</source>
+            <translation>等待中</translation>
+        </message>
         <message>
             <source>New options ({count})</source>
             <translation>新增选项（{count}）</translation>

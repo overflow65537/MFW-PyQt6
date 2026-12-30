@@ -95,3 +95,44 @@ def test_pressed_thumbnail_cannot_be_reassigned_to_a_new_entry(history, action):
         assert original not in panel._log_items
         QTest.mouseRelease(button, Qt.MouseButton.LeftButton)
         show.assert_not_called()
+
+
+def test_burst_has_one_highlight_and_archive_mark_is_interruptible(history):
+    from app.widget.motion import preferences
+
+    services, panel, logs = history
+    panel.resize(540, 460)
+    panel.show()
+    QTest.qWait(10)
+    assert panel._recent.item is None
+    archive = panel.generate_log_zip_button
+    with patch.object(panel._recent, "to", wraps=panel._recent.to) as pulse:
+        for i in range(12):
+            logs.append("INFO", f"batched {i}")
+        QTest.qWait(20)
+        pulse.assert_called_once()
+        assert panel._recent.item is panel._log_items[-1]
+        assert panel._recent.item.data.message == "batched 11"
+    with patch.object(archive.mark, "to", wraps=archive.mark.to) as mark:
+        logs.append("ERROR", "failure")
+        logs.append("ERROR", "repeated")
+        mark.assert_called_once()
+        assert archive.mark.value and panel._user_event_filter_installed
+        assert not archive.grab().isNull()
+    QTest.keyClick(panel, Qt.Key.Key_A)
+    assert archive.mark.value == 0 and not panel._user_event_filter_installed
+    logs.append("ERROR", "again")
+    panel.hide()
+    assert not panel._user_event_filter_installed and not panel._recent.pending
+    panel.show()
+    try:
+        preferences().set_static(True)
+        logs.append("ERROR", "static")
+        assert archive.mark.value > 0 and not panel._recent.pending
+        assert archive.mark.state() == archive.mark.State.Stopped
+        assert services.select_config("B")
+        assert not panel._user_event_filter_installed and archive.mark.value == 0
+        assert panel._recent.item is None
+    finally:
+        preferences().set_static(False)
+        panel.hide()
