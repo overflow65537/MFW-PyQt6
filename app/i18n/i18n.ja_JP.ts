@@ -7292,6 +7292,10 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>DeviceFinderWidget</name>
         <message>
+            <source>Searching for devices</source>
+            <translation>デバイスを検索中</translation>
+        </message>
+        <message>
             <location filename="../view/task_interface/components/option_widget_mixin/device_finder_widget.py" line="71" />
             <source>Unknown Window</source>
             <translation>不明なウィンドウ</translation>

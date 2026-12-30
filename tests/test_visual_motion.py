@@ -253,3 +253,88 @@ def test_list_deadline_includes_synchronous_config_prepare(
     assert rows._loading.showing
     picker._on_item_selected_to_service("B")
     assert rows._selection is None
+
+
+def test_reversing_children_drops_old_hide_and_static_fill_settles(surface):
+    from PySide6.QtWidgets import QLabel, QVBoxLayout
+
+    from app.view.task_interface.components.option_framework.animations import (
+        HeightAnimator,
+    )
+
+    target = QWidget(surface)
+    QVBoxLayout(surface).addWidget(target)
+    QVBoxLayout(target).addWidget(QLabel("Content"))
+    target.hide()
+    animator = HeightAnimator(target)
+    hidden = []
+
+    def change(visible, animate=True):
+        animator.set_expanded(
+            visible, animate=animate, on_hidden=lambda: hidden.append(True)
+        )
+
+    change(True)
+    animator._animation.setCurrentTime(110)
+    QApplication.processEvents()
+    assert target.height() > 0
+    change(False)
+    animator._animation.setCurrentTime(50)
+    change(True)
+    preferences().set_static(True)
+    assert target.isVisible() and target.isEnabled()
+    assert target.maximumHeight() == 16777215
+    assert not hidden
+    change(False)
+    assert target.isHidden() and hidden == [True]
+    preferences().set_static(False)
+    change(True, False)
+    QApplication.processEvents()
+    assert target.height() > 0
+    change(False)
+    change(True, False)
+    QApplication.processEvents()
+    assert hidden == [True] and target.isVisible()
+    assert animator._animation.state() == animator._animation.State.Stopped
+
+
+def test_description_interruption_resize_and_late_image_respect_drag(surface):
+    from PySide6.QtWidgets import QLabel, QSplitter
+
+    from app.view.task_interface.animations.optionwidget import (
+        DescriptionTransitionAnimator,
+    )
+
+    splitter = QSplitter(Qt.Orientation.Vertical, surface)
+    splitter.resize(330, 460)
+    splitter.addWidget(QWidget())
+    section = QWidget()
+    splitter.addWidget(section)
+    label = QLabel("Details", section)
+    label.setWordWrap(True)
+    splitter.show()
+    QApplication.processEvents()
+    animator = DescriptionTransitionAnimator(splitter, section, label)
+    animator.set_visible_immediate(False)
+    animator.expand()
+    animator._size_animation.setCurrentTime(120)
+    animator.collapse()
+    animator.expand()
+    preferences().set_static(True)
+    assert section.isVisible() and 0 < splitter.sizes()[1] <= splitter.height() / 2
+    preferences().set_static(False)
+    label.setText("Many details " * 150)
+    animator.update_size()
+    splitter.moveSplitter(210, 1)
+    moved = splitter.sizes()
+    label.setText("Loaded")
+    animator.update_size()
+    assert splitter.sizes() == moved
+    animator.begin_selection()
+    animator.update_size()
+    splitter.resize(370, 430)
+    assert splitter.sizes()[1] < moved[1]
+    animator.collapse()
+    splitter.hide()
+    assert section.isHidden() and not animator.is_expanded()
+    assert animator._size_animation.state() == animator._size_animation.State.Stopped

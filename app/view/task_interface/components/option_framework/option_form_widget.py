@@ -2,22 +2,19 @@
 选项表单组件
 从 form_structure 生成选项表单，包含多个选项项组件
 """
-import warnings
+
 from copy import deepcopy
+from typing import Any
 
 from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from app.desktop.contracts import FormField
-from typing import Dict, Any, Optional, TYPE_CHECKING
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from app.utils.logger import logger
 from app.view.task_interface.components.option_framework.items import (
     OptionItemBase,
     OptionItemRegistry,
 )
-
-if TYPE_CHECKING:
-    from app.view.task_interface.components.option_framework.items import OptionItemBase
 
 
 class OptionFormWidget(QWidget):
@@ -25,220 +22,88 @@ class OptionFormWidget(QWidget):
     选项表单组件
     根据 form_structure 动态生成选项表单
     """
-    
-    def __init__(self, parent: Optional[QWidget] = None):
+
+    def __init__(self, parent: QWidget | None = None):
         """
         初始化选项表单组件
-        
+
         :param parent: 父组件
         """
         super().__init__(parent)
-        self.option_items: Dict[str, "OptionItemBase"] = {}  # 选项项组件字典
-        self.form_structure: Dict[str, Any] = {}  # 表单结构
-        
+        self.option_items: dict[str, OptionItemBase] = {}  # 选项项组件字典
+        self.form_structure: dict[str, Any] = {}  # 表单结构
+
         self._init_ui()
-    
+
     def _init_ui(self):
         """初始化UI"""
         self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(0)
-    
-    def build_from_structure(self, form_structure: Dict[str, Any], config: Optional[Dict[str, Any]] = None):
-        """
-        根据表单结构生成选项表单
-        
-        :param form_structure: 表单结构字典
-        :param config: 可选的初始配置字典
-        """
-        self.form_structure = form_structure
-        
-        # 清空现有的选项项
+
+    def build_from_structure(self, form_structure, config=None):
+        """Synchronous entry for the small dedicated panels."""
         self.clear()
-        
-        # 遍历表单结构，创建选项项
-        for key, item_config in form_structure.items():
-            # 跳过非选项字段（如 description）
-            if key == "description" or not isinstance(item_config, dict):
-                continue
+        self.form_structure = form_structure
+        for key, spec in form_structure.items():
+            if key != "description" and isinstance(spec, dict):
+                self.append_field(key, spec, config)
 
-            # 处理缺失的 type 字段（向后兼容）
-            option_config = dict(item_config)
-            if "type" not in option_config:
-                option_config["type"] = "combobox"
-                logger.debug(f"选项 {key} 缺失 type，默认作为 combobox 处理")
-
-            # 使用注册器创建选项项组件
-            option_item = OptionItemRegistry.create(key, option_config, self)
-            
-            # 预创建子选项（如果存在）
-            if "children" in option_config:
-                for option_value, child_config in option_config["children"].items():
-                    option_item.add_child_option(option_value, child_config)
-            
-            # 保存选项项引用
-            self.option_items[key] = option_item
-            
-            # 添加到布局
-            self.main_layout.addWidget(option_item)
-        
-        # 如果有初始配置，应用它
+    def append_field(self, key, spec, config, submit=None):
+        """Mount one complete subtree. Its initial values must precede binding."""
+        option = dict(spec)
+        if "type" not in option:
+            option["type"] = "combobox"
+            logger.debug(f"选项 {key} 缺失 type，默认作为 combobox 处理")
+        item = OptionItemRegistry.create(key, option, self)
+        for case, children in option.get("children", {}).items():
+            item.add_child_option(case, children)
+        self.option_items[key] = item
+        self.main_layout.addWidget(item)
         if config:
-            self.apply_config(config)
-    
+            self._fill(key, item, config)
+        if submit is not None:
+            self.bind_fields(submit, items=((key, item),))
+
     def clear(self):
-        """清空所有选项项"""
-        # 先断开所有信号连接，防止在清理过程中触发不必要的信号
-        for option_item in list(self.option_items.values()):
-            if option_item is None:
-                continue
-            signal = getattr(option_item, "option_changed", None)
-            if signal is None:
-                continue
-            try:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", RuntimeWarning)
-                    signal.disconnect()
-            except Exception:
-                pass  # 如果没有连接或接收端已失效，忽略
-        
-        # 收集所有需要删除的控件
-        widgets_to_delete = []
-        layouts_to_delete = []
-        
-        # 移除所有选项项组件
-        while self.main_layout.count() > 0:
-            item = self.main_layout.takeAt(0)
-            
-            # 处理不同类型的布局项
-            if item.widget():
-                widget = item.widget()
-                if widget:
-                    widget.hide()
-                    widget.setParent(None)
-                widgets_to_delete.append(widget)
-            elif item.layout():
-                layout = item.layout()
-                # 递归清理子布局中的控件
-                while layout.count() > 0:
-                    child_item = layout.takeAt(0)
-                    if child_item.widget():
-                        child_widget = child_item.widget()
-                        if child_widget:
-                            child_widget.hide()
-                            child_widget.setParent(None)
-                        widgets_to_delete.append(child_widget)
-                    elif child_item.layout():
-                        # 嵌套的子布局也要清理
-                        child_layout = child_item.layout()
-                        while child_layout.count() > 0:
-                            nested_item = child_layout.takeAt(0)
-                            if nested_item.widget():
-                                nested_widget = nested_item.widget()
-                                if nested_widget:
-                                    nested_widget.hide()
-                                    nested_widget.setParent(None)
-                                widgets_to_delete.append(nested_widget)
-                        layouts_to_delete.append(child_layout)
-                layouts_to_delete.append(layout)
-            # spacer 会被 takeAt 自动清理，不需要手动处理
-        
-        # 清空选项项字典
+        """Retire complete field trees before focus leaves their old controls."""
+        for item in self.findChildren(OptionItemBase):
+            item.blockSignals(True)
         self.option_items.clear()
-        
-        # 删除所有布局
-        for layout in layouts_to_delete:
-            layout.deleteLater()
-        
-        # 删除所有控件
-        for widget in widgets_to_delete:
-            widget.deleteLater()
-        
-        # 确保布局完全清空（处理可能遗漏的项）
-        remaining_count = 0
-        max_iterations = 100  # 防止无限循环
-        iteration = 0
-        while self.main_layout.count() > 0 and iteration < max_iterations:
-            item = self.main_layout.takeAt(0)
-            # 删除剩余的项
-            if item:
-                if item.widget():
-                    widget = item.widget()
-                    if widget:
-                        widget.hide()
-                        widget.setParent(None)
-                        widget.deleteLater()
-                elif item.layout():
-                    layout = item.layout()
-                    layout.deleteLater()
-            iteration += 1
-            remaining_count = self.main_layout.count()
-        
-        # 如果还有剩余项，记录警告
-        if remaining_count > 0:
-            logger.warning(f"布局未完全清空，剩余 {remaining_count} 项")
-        
-        # 重置布局属性，确保下次添加时状态正确
-        self.main_layout.setContentsMargins(0, 0, 0, 0)
-        self.main_layout.setSpacing(0)
-        
-        # 强制更新布局和几何结构，确保界面刷新
-        self.updateGeometry()
-        self.update()
-    
-    def apply_config(self, config: Dict[str, Any]):
-        """
-        应用配置到表单
-        
-        :param config: 配置字典
-        """
-        # 第一步：先隐藏所有子选项容器
-        for option_item in self.option_items.values():
-            if option_item.config_type in ["combobox", "switch", "checkbox"]:
-                for child_widget in option_item.child_options.values():
-                    child_widget.setVisible(False)
-                option_item.children_wrapper.setVisible(False)
-        
-        # 第二步：应用配置并设置值
-        for key, value in config.items():
-            if key in self.option_items:
-                option_item = self.option_items[key]
-                
-                if isinstance(value, dict):
-                    # 如果有 value 字段，提取出来
-                    if "value" in value:
-                        # 先保存 children 配置，等设置完值后再应用
-                        children_config = value.get("branches")
-                        
-                        # 设置选项值（这会触发 _update_children_visibility，只显示对应的子选项）
-                        option_item.set_value(value["value"])
-                        
-                        # 恢复所有分支保存的值，可见性由父选项的当前值决定
-                        if children_config:
-                            self._apply_children_config(option_item, children_config)
-                    else:
-                        # 直接使用字典作为值
-                        option_item.set_value(value)
-                else:
-                    # 直接使用值
-                    option_item.set_value(value)
-        
-        # 第三步：最后确保所有选项项的子选项可见性正确（只显示当前选中值对应的子选项）
-        # 注意：由于 set_value 已经调用了 _update_children_visibility，这里只需要处理那些没有通过 set_value 设置的选项
-        # 实际上，如果所有选项都通过 set_value 设置，这一步可能是多余的，但保留作为保险
-        for option_item in self.option_items.values():
-            if option_item.config_type in ["combobox", "switch"]:
-                # 只在选项值已设置但子选项可见性可能不正确时才更新（跳过动画）
-                # 由于 set_value 已经处理了可见性，这里主要是为了处理边缘情况
-                if option_item.current_value is not None:
-                    option_item._update_children_visibility(option_item.current_value, skip_animation=True)
-            elif option_item.config_type == "checkbox":
-                # checkbox 类型使用自己的子选项更新逻辑
-                if option_item.current_value is not None:
-                    option_item._update_children_for_checkbox(skip_animation=True)
-    
+        self.form_structure = {}
+        while self.main_layout.count():
+            item = self.main_layout.takeAt(0).widget()
+            if item is not None:
+                item.hide()
+                item.deleteLater()
+
+    def apply_config(self, config: dict[str, Any]):
+        for key, item in self.option_items.items():
+            self._fill(key, item, config)
+
+    def _fill(self, key, item, config):
+        if item.config_type in ("combobox", "switch", "checkbox"):
+            for child in item.child_options.values():
+                child.hide()
+            item.children_wrapper.hide()
+        if key in config:
+            value = config[key]
+            if isinstance(value, dict) and "value" in value:
+                item.set_value(value["value"])
+                if value.get("branches"):
+                    self._apply_children_config(item, value["branches"])
+            else:
+                item.set_value(value)
+        if item.current_value is not None:
+            if item.config_type in ("combobox", "switch"):
+                item._update_children_visibility(
+                    item.current_value, skip_animation=True
+                )
+            elif item.config_type == "checkbox":
+                item._update_children_for_checkbox(skip_animation=True)
+
     def _apply_children_config(
-        self, option_item: "OptionItemBase", children_config: Dict[str, Any]
+        self, option_item: "OptionItemBase", children_config: dict[str, Any]
     ):
         """按分支和子选项名恢复预加载的控件，避免隐藏项的默认值覆盖用户配置。"""
         from app.core.utils.active_options import switch_key
@@ -260,15 +125,23 @@ class OptionFormWidget(QWidget):
                     child.set_value(payload["value"])
                     if payload.get("branches"):
                         self._apply_children_config(child, payload["branches"])
-                elif not isinstance(payload, dict) or child.config_type in ("input", "inputs"):
+                elif not isinstance(payload, dict) or child.config_type in (
+                    "input",
+                    "inputs",
+                ):
                     child.set_value(payload)
 
-    def bind_fields(self, submit, *, area="task"):
+    def bind_fields(self, submit, *, area="task", items=None):
         """Bind after initial fill. Each signal reports only its own changed input."""
+
         def bind(item, path):
             previous = deepcopy(item.current_value)
             kind = item.config_type
-            secrets = {v.get("name", path[-1]) for v in item.config.get("inputs", []) if v.get("password")}
+            secrets = {
+                v.get("name", path[-1])
+                for v in item.config.get("inputs", [])
+                if v.get("password")
+            }
 
             def changed(_key, value):
                 nonlocal previous
@@ -297,5 +170,5 @@ class OptionFormWidget(QWidget):
                 case = item.get_option_value_for_child_key(key)
                 bind(child, (*path, case, child.config["name"]))
 
-        for key, item in self.option_items.items():
+        for key, item in self.option_items.items() if items is None else items:
             bind(item, (key,))

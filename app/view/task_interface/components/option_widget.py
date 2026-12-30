@@ -1,6 +1,8 @@
+from collections import deque
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QSplitter,
@@ -25,7 +27,7 @@ from app.utils.markdown_helper import remote_image_cache, render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html
 from app.view.task_interface.animations.optionwidget import (
     DescriptionTransitionAnimator,
-    OptionTransitionAnimator,
+    OptionCard,
 )
 from app.view.task_interface.components.image_preview_dialog import ImagePreviewDialog
 from app.view.task_interface.components.option_framework import (
@@ -61,6 +63,8 @@ def setup_description_content_layout(layout: QVBoxLayout, content: BodyLabel) ->
 
 
 class OptionWidget(QWidget):
+    _BATCH_SECONDS = 0.005
+
     def __init__(
         self,
         service_coordinator: ServiceCoordinator,
@@ -72,6 +76,7 @@ class OptionWidget(QWidget):
         self.forms = FormViewModel(service_coordinator.options)
         self._rendering = None
         self._opened_target = None
+        self._batch = None
         self._opened_task_id: str | None = None
         self._displayed_task_id: str | None = None
 
@@ -113,7 +118,7 @@ class OptionWidget(QWidget):
 
         # ==================== 选项区域 ==================== #
         # 创建选项卡片
-        self.option_area_card = PanelCard()
+        self.option_area_card = OptionCard()
         self.option_area_card.setClickEnabled(False)
         self.option_area_card.setBorderRadius(8)
 
@@ -168,7 +173,6 @@ class OptionWidget(QWidget):
         # 将容器widget设置到滚动区域
         self.option_area_widget.setWidget(option_container)
         # 初始化过渡动画器
-        self._option_animator = OptionTransitionAnimator(option_container)
 
         # 底部分段切换（固定在卡片底部，不随滚动）
         self.segmented_switcher = SegmentedWidget(self)
@@ -340,10 +344,6 @@ class OptionWidget(QWidget):
         # 计算新的最大比例
         new_max_ratio = 0.5 if has_options else 1.0
         # 获取旧的最大比例来判断是否有变化
-        old_max_ratio = self._description_animator.max_ratio
-        ratio_changed = abs(new_max_ratio - old_max_ratio) > 0.1
-
-        # 设置最大比例：有选项时50%，无选项时100%
         self._description_animator.set_max_ratio(new_max_ratio)
 
         html = render_markdown(description, base_path=Path.cwd())
@@ -360,11 +360,11 @@ class OptionWidget(QWidget):
         if was_expanded:
             # 如果已经展开，直接平滑过渡到新高度（不收回再展开）
             # 如果比例发生了变化，强制播放动画
-            self._description_animator.update_size(force_animation=ratio_changed)
+            self._description_animator.update_size()
         else:
             # 如果之前是隐藏的，正常展开
             # 如果没有选项（100%），强制从零开始动画，防止瞬间占满
-            self._description_animator.expand(force_from_zero=not has_options)
+            self._description_animator.expand()
 
     def _image_ready(self, url: str):
         if not self._description:
@@ -405,6 +405,7 @@ class OptionWidget(QWidget):
     def reset(self, animate: bool = False):
         """重置选项区域和描述区域"""
         self._opened_task_id = None
+        self._opened_target = None
         self._rendering = None
         self.rules.binding = None
         self._description = None
@@ -430,6 +431,8 @@ class OptionWidget(QWidget):
         self.title_widget.setText(title)
 
     def _clear_options(self):
+        self._batch = None
+        self.option_area_card.reset_feedback()
         self._displayed_task_id = None
         self.option_form_widget.clear()
         if self._panel is not None:
@@ -443,7 +446,7 @@ class OptionWidget(QWidget):
     def on_task_opened(self, task_id: str):
         # 点击释放可能发生在动画完成之前或之后，两种顺序都要处理。
         self._opened_task_id = task_id
-        self._opened_target = self.service_coordinator.tasks.target
+        self._opened_target = self.forms.options.binding
         self._acknowledge_displayed_options()
 
     def _acknowledge_displayed_options(self):
@@ -451,6 +454,7 @@ class OptionWidget(QWidget):
         if (
             task_id
             and self._rendering is not None
+            and self._opened_target == self._rendering
             and self.forms.current(self._rendering)
             and task_id == self._displayed_task_id
             and task_id == self.service_coordinator.options.current_task_id
@@ -461,20 +465,53 @@ class OptionWidget(QWidget):
                 task_id
             )
             self.service_coordinator.tasks.mark_options_read(
-                self._opened_target, task_id, visible
+                self._opened_target.editor, task_id, visible
             )
 
-    def _render_task(self, state):
-        self._clear_options()
+    def _render_task(self, state, started):
         if not state.has_fields:
             return
-        self.option_form_widget.build_from_structure(state.structure, state.values)
-        self._connect_option_signals()
-        self._displayed_task_id = state.binding.task_id
-        self._acknowledge_displayed_options()
+        form = self.option_form_widget
+        form.form_structure = state.structure
+        fields = deque(
+            (key, spec)
+            for key, spec in state.structure.items()
+            if key != "description" and isinstance(spec, dict)
+        )
+        self._batch = fields
+        submit = self._field_submitter(state.binding)
+
+        def render_batch():
+            if fields is not self._batch or not self.forms.current(state.binding):
+                return
+            deadline = monotonic() + self._BATCH_SECONDS
+            while fields:
+                key, spec = fields.popleft()
+                form.append_field(key, spec, state.values, submit)
+                if len(form.option_items) == 1:
+                    self.option_area_card.present()
+                if fields and monotonic() >= deadline:
+                    if self.option_area_card.loading.started is None:
+                        self.option_area_card.loading.begin(started)
+                    self._continue_render(render_batch)
+                    return
+            self._batch = None
+            self.option_area_card.loading.end()
+            self._displayed_task_id = state.binding.task_id
+            if self._opened_target == state.binding:
+                # The layout posts a show event when the last field is inserted.
+                self._continue_render(lambda: self._confirm_visible(state.binding))
+
+        render_batch()
+
+    def _confirm_visible(self, binding):
+        if self._rendering == binding == self._opened_target:
+            self._acknowledge_displayed_options()
+
+    def _continue_render(self, callback):
+        QTimer.singleShot(0, self, callback)
 
     def _render_panel(self, state):
-        self._clear_options()
         options = self.service_coordinator.options
         if state.kind == "resource":
             panel = ResourcePanel(options, state, self.set_description)
@@ -489,44 +526,36 @@ class OptionWidget(QWidget):
         self._panel = panel
         self.option_page_layout.addWidget(panel)
 
-    def _play(self, render):
-        binding = self._rendering
+        self.option_area_card.present()
 
-        def guarded():
-            if binding and binding == self._rendering and self.forms.current(binding):
-                render()
-
-        self._option_animator.play(guarded)
-
-    def _connect_option_signals(self, area="task"):
-        binding = self._rendering
-
+    def _field_submitter(self, binding):
         def submit(field, value):
             saved = self.forms.edit(binding, field, value)
             if saved and field.kind in ("combobox", "switch", "checkbox"):
                 self._acknowledge_displayed_options()
             return saved
 
-        self.option_form_widget.bind_fields(submit, area=area)
+        return submit
 
     def _on_options_loaded(self):
+        started = monotonic()
         state = self.forms.snapshot()
         if not state.binding.task_id:
             self.reset()
             return
         if self._opened_task_id != state.binding.task_id:
             self._opened_task_id = None
-        self._displayed_task_id = None
+        self._clear_options()
         self._rendering = state.binding
+        self._description_animator.begin_selection()
         self.option_area_card.show()
         if state.kind in ("controller", "resource", "post_action", "pretask"):
             self.rules.binding = None
             self._set_run_rule_visible(False)
             self.set_description(state.description, has_options=True)
-            self._play(lambda: self._render_panel(state))
+            self._render_panel(state)
             return
         self.set_description(state.description, has_options=state.has_fields)
-        self._play(lambda: self._render_task(state))
         self.segmented_switcher.setVisible(state.has_fields)
         self._apply_run_rule_config()
         self.option_stack.setCurrentIndex(0 if state.has_fields else 1)
@@ -534,6 +563,7 @@ class OptionWidget(QWidget):
             "options" if state.has_fields else "run_rule"
         )
         self._update_options_enabled()
+        self._render_task(state, started)
 
     def set_editable(self, editable: bool):
         self._editable = editable

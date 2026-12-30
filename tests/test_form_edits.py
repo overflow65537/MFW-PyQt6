@@ -241,37 +241,58 @@ def test_other_fields_do_not_change_falsy_siblings_or_recreate_old_branches(form
     assert values["switch"]["value"] == "No"
 
 
-def test_old_animation_cannot_mount_a_previous_form_or_clear_unread(form, monkeypatch):
+def test_stale_batches_cannot_mount_old_fields_or_clear_unread(form, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     from app.view.task_interface.components.option_widget import OptionWidget
 
     c, _, _ = form
-    widget = OptionWidget(c)
-    callbacks = []
-    monkeypatch.setattr(widget._option_animator, "play", callbacks.append)
-    widget._on_options_loaded()
-    first = callbacks.pop()
-    assert c.options.select_task(c.tasks.target, "Controller")
-    QApplication.processEvents()
-    controller = callbacks.pop()
+    c._task_service.interface["option"]["note"] = PAIR
+    c._task_service.interface["task"][0]["option"] = ["choice", "pair", "note"]
     assert c.options.select_task(c.tasks.target, "T")
     QApplication.processEvents()
-    current = callbacks.pop()
+    widget = OptionWidget(c)
+    callbacks = []
+    monkeypatch.setattr(widget, "_continue_render", callbacks.append)
+    monkeypatch.setattr(widget, "_BATCH_SECONDS", 0)
+    widget.show()
+    widget._on_options_loaded()
+    first = callbacks.pop()
+    widget.on_task_opened("T")
+    assert len(widget.option_form_widget.option_items) == 1
+    assert c.options.select_task(c.tasks.target, "Controller")
+    QApplication.processEvents()
+    controller = widget._panel
+    assert controller is not None
+    first()
+    assert widget._panel is controller
+    assert not widget.option_form_widget.option_items
+    assert c.options.select_task(c.tasks.target, "T")
+    QApplication.processEvents()
     with patch.object(
         c.tasks, "mark_options_read", wraps=c.tasks.mark_options_read
     ) as read:
         first()
-        controller()
-        assert not widget.option_form_widget.option_items
+        assert len(widget.option_form_widget.option_items) == 1
         assert widget._panel is None
+        current = callbacks.pop()
         current()
+        assert len(widget.option_form_widget.option_items) == 2
+        while callbacks:
+            callbacks.pop()()
         assert "choice" in widget.option_form_widget.option_items
         read.assert_not_called()
+        widget.on_task_opened("T")
+        read.assert_called_once()
+        widget.reset()
+        first()
+        assert not widget.option_form_widget.option_items
+        assert widget.option_area_card.loading.started is None
+    widget.close()
     widget.deleteLater()
 
 
-def test_controller_mapping_refresh_keeps_description_and_focus(editor, monkeypatch):
+def test_controller_mapping_refresh_keeps_description_and_focus(editor):
     from PySide6.QtWidgets import QApplication
 
     from app.view.task_interface.components.option_widget import OptionWidget
@@ -290,7 +311,6 @@ def test_controller_mapping_refresh_keeps_description_and_focus(editor, monkeypa
         }
     )
     widget = OptionWidget(c)
-    monkeypatch.setattr(widget._option_animator, "play", lambda cb: cb())
     widget.show()
     assert c.options.select_task(c.tasks.target, "Controller")
     QApplication.processEvents()

@@ -485,11 +485,7 @@ class OptionItemBase(QWidget):
         )
 
         # 判断是否使用动画
-        animator = self._children_animator
-        use_animation = (
-            self._animation_enabled and not skip_animation and animator is not None
-        )
-
+        visible_any = False
         if matched_key:
             if matched_key not in self._child_value_map:
                 self.add_child_option(matched_key, children.get(matched_key))
@@ -498,34 +494,20 @@ class OptionItemBase(QWidget):
             target_child_keys = set(self._child_value_map.get(matched_key, []))
 
             # 隐藏不匹配的子选项，显示匹配的子选项
-            visible_any = False
             for child_key, child_widget in self.child_options.items():
                 should_show = child_key in target_child_keys
                 child_widget.setVisible(should_show)
                 if should_show:
                     visible_any = True
 
-            if visible_any:
-                if use_animation and animator is not None:
-                    animator.expand()
-                else:
-                    self.children_wrapper.setVisible(True)
-                    self.children_wrapper.setMaximumHeight(16777215)
-            else:
-                if use_animation and animator is not None:
-                    animator.collapse(on_finished=self._hide_all_children)
-                else:
-                    self._hide_all_children()
-                    self.children_wrapper.setVisible(False)
-                    self.children_wrapper.setMaximumHeight(0)
-        else:
-            if use_animation:
-                if animator is not None:
-                    animator.collapse(on_finished=self._hide_all_children)
-            else:
-                self._hide_all_children()
-                self.children_wrapper.setVisible(False)
-                self.children_wrapper.setMaximumHeight(0)
+        self._show_children(visible_any, skip_animation)
+
+    def _show_children(self, visible, skip_animation):
+        self._children_animator.set_expanded(
+            visible,
+            animate=self._animation_enabled and not skip_animation,
+            on_hidden=self._hide_all_children,
+        )
 
     def _hide_all_children(self):
         """隐藏所有子选项（收起动画完成后调用）"""
