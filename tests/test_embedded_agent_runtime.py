@@ -74,6 +74,45 @@ def test_explicit_identifier_is_reserved_until_group_close(monkeypatch):
         b.close()
 
 
+@pytest.mark.parametrize("failure", ["job", "client"])
+def test_failed_cleanup_still_reaps_agent_and_finishes_reader(monkeypatch, failure):
+    import subprocess
+    import threading
+    from unittest.mock import Mock
+
+    group = agents.AgentGroup(Mock())
+    client = Mock(connected=False)
+    if failure == "client":
+        client.set_timeout.side_effect = RuntimeError("set_timeout failed")
+    job = Mock()
+    close_job = Mock(
+        side_effect=RuntimeError("job failed") if failure == "job" else None
+    )
+    monkeypatch.setattr(agents, "_close_job", close_job)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time;time.sleep(15)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+    )
+    reader = threading.Thread(target=proc.stdout.read, daemon=True)
+    reader.start()
+    group._children.append(agents._Child(1, client, proc, reader, job))
+    try:
+        with pytest.raises(CoreError, match="AGENT_RELEASE_FAILED"):
+            group.close()
+        client.disconnect.assert_called_once()
+        close_job.assert_called_once_with(job)
+        assert proc.poll() is not None
+        assert not reader.is_alive()
+        group.close()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=3)
+        reader.join(timeout=3)
+        proc.stdout.close()
+
+
 @pytest.mark.parametrize(
     "override,expected", [(None, 4000), (0, 4000), (-1, None), (1, 1000)]
 )

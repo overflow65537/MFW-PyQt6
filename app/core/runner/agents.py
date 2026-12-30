@@ -352,33 +352,42 @@ class AgentGroup:
 
     def _close_one(self, child: _Child):
         proc, client = child.process, child.client
-        graceful = False
+        # Run each fallback even if disconnect or Windows Job cleanup fails.
+        with ExitStack() as cleanup:
+            cleanup.callback(self._finish_reader, child)
+            cleanup.callback(self._reap_process, proc)
+            if child.job is not None:
+                cleanup.callback(_close_job, child.job)
+            try:
+                connected = client.connected
+                client.set_timeout(1_000)
+            finally:
+                # Even a failed handshake can own sinks on the bound Tasker.
+                disconnected = client.disconnect()
+            if connected and disconnected and proc.poll() is None:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+
+    @staticmethod
+    def _reap_process(proc: subprocess.Popen):
+        if proc.poll() is not None:
+            return
         try:
-            # disconnect() also unregisters native sinks. A failed handshake
-            # still owns sinks and cannot leave them for cyclic GC to detach
-            # after the bound Tasker/Resource has been destroyed.
-            connected = client.connected
-            client.set_timeout(1_000)
-            graceful = client.disconnect() and connected and proc.poll() is None
-        except Exception:
-            logger.exception("Disconnecting Agent %d", child.index)
-        if graceful:
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-        if child.job is not None:
-            _close_job(child.job)
-        if proc.poll() is None:
-            if child.job is None:
-                proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            if proc.poll() is None:
                 proc.kill()
-                proc.wait()
+            proc.wait(timeout=3)
+
+    def _finish_reader(self, child: _Child):
+        proc = child.process
         if child.reader.ident is not None:
             child.reader.join(timeout=3)
+            if child.reader.is_alive():
+                raise CoreError("AGENT_RELEASE_FAILED")
         elif proc.stdout:
             proc.stdout.close()
         self.emit(
