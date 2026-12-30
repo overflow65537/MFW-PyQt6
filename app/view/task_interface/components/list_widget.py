@@ -893,7 +893,7 @@ class ConfigListWidget(BaseListWidget):
             service_coordinator.configs,
             activate=service_coordinator.select_config,
             state=service_coordinator.get_runtime_state,
-            add=service_coordinator.add_config,
+            add=service_coordinator.create_config,
             remove=service_coordinator.delete_config,
         )
         self.item_selected.connect(self._on_item_selected_to_service)

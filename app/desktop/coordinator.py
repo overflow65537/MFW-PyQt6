@@ -12,7 +12,7 @@ from app.core.item import ConfigItem
 from app.core.service.telemetry_service import TelemetryService
 from app.desktop.bundles import BundleCatalog, repair_paths
 from app.desktop.config_service import ConfigService
-from app.desktop.contracts import StartResult
+from app.desktop.contracts import ConfigTemplate, EditorTarget, StartResult
 from app.desktop.facade import (
     ConfigFacade,
     InterfaceFacade,
@@ -150,7 +150,7 @@ class ServiceCoordinator:
 
         self._configs = ConfigFacade(
             self._config_service,
-            find_interface,
+            self._resolve_interface_path_from_bundle,
         )
         self._tasks = TaskFacade(self._task_service)
         self.updates = UpdateService(self._configs, self._tasks, refresh=self._refresh_updated_bundle)
@@ -515,6 +515,30 @@ class ServiceCoordinator:
             return []
         return presets
 
+    def create_config(
+        self,
+        target: EditorTarget,
+        template: ConfigTemplate,
+        name: str,
+        preset_name: str | None,
+        shared_tasks: list | None,
+    ) -> str:
+        """Reject a stale creation dialog, including a changed bundle or preset."""
+        name = name.strip()
+        if (
+            not name or name.lower() == "default"
+            or not self._config_service.accepts(target)
+            or not self._config_service.can_manage_configs()
+            or self.configs.template(template.bundle) != template
+        ):
+            return ""
+        item = ConfigItem(name, ConfigItem.generate_id(), [], [], template.bundle)
+        try:
+            return self.add_config(item, preset_name=preset_name, shared_tasks=shared_tasks)
+        except (OSError, KeyError, TypeError, ValueError, ConfigLoadError):
+            logger.exception("配置创建失败，保留对话框中的输入")
+            return ""
+
     def add_config(
         self,
         config_item: ConfigItem,
@@ -525,7 +549,7 @@ class ServiceCoordinator:
 
         Args:
             config_item: 配置项对象
-            preset_name: 可选的预设名称。若指定且能找到预设，则仅物化 preset.task 中的任务（含 enabled/option）；否则按全 interface 物化。
+            preset_name: 可选的预设名称。仅物化指定预设中的任务，预设失效时拒绝创建。
             shared_tasks: 可选的分享任务列表。若指定则优先于 preset 用于初始化任务。
         """
         if not self._config_service.can_manage_configs():
@@ -544,6 +568,8 @@ class ServiceCoordinator:
             p for p in interface.get("preset", [])
             if preset_name and isinstance(p, dict) and p.get("name") == preset_name
         ), None)
+        if preset_name and not preset:
+            return ""
         self._task_service.build_initial_tasks(config_item, interface, preset, shared_tasks)
         new_id = self._config_service.create_config(config_item)
         if new_id:

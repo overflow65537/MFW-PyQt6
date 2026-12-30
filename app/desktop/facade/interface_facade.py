@@ -1,7 +1,7 @@
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from app.core.service.i18n_service import I18nService
 from app.desktop.facade._snapshot import snapshot
 from app.desktop.interface_manager import InterfaceManager
 from app.utils.release_notes import latest_release_note, resolve_project_name
@@ -56,15 +56,3 @@ class InterfaceFacade:
         return snapshot(
             self._manager.preview_interface(interface_path, language=language)
         )
-
-    def translate_interface_data(
-        self,
-        interface_data: dict[str, Any],
-        base_dir: Path,
-        language: str | None = None,
-    ) -> dict[str, Any]:
-        """翻译未激活 bundle 的 interface 快照，不改变全局 InterfaceManager。"""
-        i18n_service = I18nService(language=language or self._manager.get_language())
-        data = snapshot(interface_data)
-        i18n_service.load_translations_from_interface(data, base_dir)
-        return snapshot(i18n_service.translate_any(data))

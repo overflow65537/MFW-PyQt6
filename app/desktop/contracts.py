@@ -46,6 +46,16 @@ class EditorTarget:
 
 
 @dataclass(frozen=True, slots=True)
+class ConfigTemplate:
+    """Stable bundle and preset keys, separate from localized display labels."""
+
+    bundle: str
+    path: Path
+    version: str
+    presets: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class FormTarget:
     editor: EditorTarget
     task_id: str

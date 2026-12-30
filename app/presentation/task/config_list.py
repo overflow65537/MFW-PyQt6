@@ -1,5 +1,6 @@
 """Configuration row data and selection are independent of QListWidget indices."""
 
+from collections import Counter
 from dataclasses import dataclass
 
 
@@ -36,8 +37,23 @@ class ConfigListViewModel:
             return False
         return self._activate(key)
 
-    def add(self, item, preset, shared_tasks):
-        return self._add(item, preset_name=preset, shared_tasks=shared_tasks)
+    @staticmethod
+    def choices(pairs):
+        counts = Counter(label for _, label in pairs)
+        return [
+            (key, f"{label} ({key})" if counts[label] > 1 else label)
+            for key, label in pairs
+        ]
+
+    def bundles(self):
+        pairs = []
+        for key in self.configs.list_bundles():
+            info = self.configs.get_bundle(key)
+            pairs.append((key, str(info.get("name") or key)))
+        return self.choices(pairs)
+
+    def add(self, target, template, name, preset, shared_tasks):
+        return self._add(target, template, name, preset, shared_tasks)
 
     def rename(self, key, name):
         name = name.strip()

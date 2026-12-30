@@ -160,53 +160,22 @@ class ConfigListToolBarWidget(BaseListToolBarWidget):
                 "warning", self.tr("Task is running, configurations are locked.")
             )
             return
-        # 通过对话框创建新配置
-        bundles = []
-        config_api = self.service_coordinator.configs
+        dialog = AddConfigDialog(self.task_list.configs, parent=self.window())
         try:
-            # 通过配置 Facade 获取 bundle 列表，避免依赖内部结构
-            bundle_names = config_api.list_bundles()
-            for name in bundle_names:
-                try:
-                    info = config_api.get_bundle(name)
-                except FileNotFoundError:
-                    continue
-                bundle_info = {
-                    "name": str(info.get("name", name)),
-                    "path": str(info.get("path", "")),
-                }
-                bundles.append(bundle_info)
-        except (OSError, RuntimeError, TypeError, ValueError):
-            bundles = []
-
-        dlg = AddConfigDialog(
-            resource_bundles=bundles,
-            parent=self.window(),
-            interface=self.service_coordinator.interface_api.data,
-            service_coordinator=self.service_coordinator,
-        )
-        if dlg.exec():
-            cfg = dlg.get_config_item()
-            if cfg:
-                preset_name = dlg.get_selected_preset_name()
-                shared_tasks = dlg.get_shared_tasks()
-                if not self.task_list.configs.add(cfg, preset_name, shared_tasks):
-                    signalBus.info_bar_requested.emit(
-                        "error", self.tr("Failed to create configuration")
-                    )
-                    return
-                version_mismatch = dlg.get_share_version_mismatch()
-                if version_mismatch is not None:
-                    shared_ver, target_ver = version_mismatch
-                    shared_label = shared_ver or self.tr("unknown")
-                    target_label = target_ver or self.tr("unknown")
-                    signalBus.info_bar_requested.emit(
-                        "warning",
-                        self.tr(
-                            "Shared config version ({0}) differs from current "
-                            "resource version ({1}); imported anyway."
-                        ).format(shared_label, target_label),
-                    )
+            if dialog.exec() and dialog.version_mismatch is not None:
+                shared_ver, target_ver = dialog.version_mismatch
+                signalBus.info_bar_requested.emit(
+                    "warning",
+                    self.tr(
+                        "Shared config version ({0}) differs from current "
+                        "resource version ({1}); imported anyway."
+                    ).format(
+                        shared_ver or self.tr("unknown"),
+                        target_ver or self.tr("unknown"),
+                    ),
+                )
+        finally:
+            dialog.deleteLater()
 
     def remove_config(self):
         """移除配置项"""
@@ -297,16 +266,15 @@ class TaskListToolBarWidget(BaseListToolBarWidget):
             return
         dialog = AddTaskDialog(
             task_map=available,
+            submit=lambda tasks: rows.tasks.insert(target, tasks, after=after),
             interface=rows.interface,
             interface_path=self.service_coordinator.interface_api.path,
             parent=self.window(),
         )
-        if dialog.exec():
-            tasks = dialog.get_task_items()
-            if tasks and not rows.tasks.insert(target, tasks, after=after):
-                signalBus.info_bar_requested.emit(
-                    "warning", self.tr("Failed to add tasks")
-                )
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def remove_selected_task(self):
         item = self.task_list.currentItem()
