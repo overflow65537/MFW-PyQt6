@@ -169,6 +169,16 @@ class MonitorControls(QObject):
         )
 
     @property
+    def waiting_for_frame(self):
+        """The manual debounce, subscription and first frame share one wait."""
+        return bool(
+            self.current
+            and not self.current.stopping
+            and self.frame is None
+            and (self._timer.isActive() or self.starting or self.running)
+        )
+
+    @property
     def busy(self):
         return (
             self._closed

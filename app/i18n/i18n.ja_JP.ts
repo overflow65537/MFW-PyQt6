@@ -2910,6 +2910,10 @@ Supported controllers in the current resource: {controllers}</source>
     <context>
         <name>MonitorInterface</name>
         <message>
+            <source>Waiting for the first frame</source>
+            <translation>最初のフレームを待っています</translation>
+        </message>
+        <message>
             <location filename="../view/monitor_interface/monitor_interface.py" line="323" />
             <source>Click to sync this frame to the device</source>
             <translation>このフレームをデバイスに同期するにはクリックしてください</translation>
