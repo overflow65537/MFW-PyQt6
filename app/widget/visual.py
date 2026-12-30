@@ -83,27 +83,30 @@ class PanelCard(SimpleCardWidget):
         self.update()
 
     def paintEvent(self, event):
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        radius = self.getBorderRadius()
-        with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            if preferences().high_contrast:
-                painter.setPen(self.palette().windowText().color())
-                painter.setBrush(self.palette().window())
-            else:
-                dark = isDarkTheme()
-                fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-                fill.setColorAt(
-                    0, QColor(54, 54, 54, 220) if dark else QColor(255, 255, 255, 235)
-                )
-                fill.setColorAt(
-                    1, QColor(48, 48, 48, 218) if dark else QColor(255, 255, 255, 217)
-                )
-                painter.setBrush(fill)
-                painter.setPen(
-                    QColor(255, 255, 255, 22) if dark else QColor(33, 54, 79, 30)
-                )
-            painter.drawRoundedRect(rect, radius, radius)
+        paint_panel(self, self.getBorderRadius())
+
+
+def paint_panel(widget, radius):
+    rect = QRectF(widget.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+    with QPainter(widget) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if preferences().high_contrast:
+            painter.setPen(widget.palette().windowText().color())
+            painter.setBrush(widget.palette().window())
+        else:
+            dark = isDarkTheme()
+            fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            fill.setColorAt(
+                0, QColor(54, 54, 54, 220) if dark else QColor(255, 255, 255, 235)
+            )
+            fill.setColorAt(
+                1, QColor(48, 48, 48, 218) if dark else QColor(255, 255, 255, 217)
+            )
+            painter.setBrush(fill)
+            painter.setPen(
+                QColor(255, 255, 255, 22) if dark else QColor(33, 54, 79, 30)
+            )
+        painter.drawRoundedRect(rect, radius, radius)
 
 
 class SectionIcon(IconWidget):
@@ -132,19 +135,27 @@ class SectionTitle(BodyLabel):
     """Keep the original font metrics in the layout and fall back for long titles."""
 
     def paintEvent(self, event):
-        font = self.font()
-        font.setWeight(QFont.Weight.DemiBold)
-        metrics = QFontMetrics(font)
-        rect = self.contentsRect()
-        if (
-            metrics.horizontalAdvance(self.text()) > rect.width()
-            or metrics.height() > rect.height()
-        ):
-            return super().paintEvent(event)
-        with QPainter(self) as painter:
-            painter.setFont(font)
-            painter.setPen(color(TEXT))
-            painter.drawText(rect, self.alignment(), self.text())
+        if not paint_title(self):
+            super().paintEvent(event)
+
+
+def paint_title(label, *, size=None):
+    font = label.font()
+    if size:
+        font.setPixelSize(size)
+    font.setWeight(QFont.Weight.DemiBold)
+    metrics = QFontMetrics(font)
+    rect = label.contentsRect()
+    if (
+        metrics.horizontalAdvance(label.text()) > rect.width()
+        or metrics.height() > rect.height()
+    ):
+        return False
+    with QPainter(label) as painter:
+        painter.setFont(font)
+        painter.setPen(color(TEXT))
+        painter.drawText(rect, label.alignment(), label.text())
+    return True
 
 
 class ButtonFeedback(Transition):

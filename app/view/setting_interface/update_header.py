@@ -1,24 +1,20 @@
 import re
-from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 
 from PySide6.QtCore import (
     QCoreApplication,
-    QEasingCurve,
-    QPropertyAnimation,
+    QRectF,
     QSize,
     Qt,
     QUrl,
 )
-from PySide6.QtGui import QDesktopServices, QFontMetrics, QPixmap
+from PySide6.QtGui import QDesktopServices, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFrame,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
-    QProgressBar,
     QSizePolicy,
     QStackedLayout,
     QVBoxLayout,
@@ -38,8 +34,19 @@ from app.utils.maafw_version import framework_version_text
 from app.utils.markdown_helper import render_markdown
 from app.utils.release_notes import load_release_notes, resolve_project_name
 from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
+from app.widget.download_progress import DownloadProgress
 from app.widget.marquee_label import OptionLabel
 from app.widget.notice_message import NoticeMessageBox
+from app.widget.visual import (
+    SECONDARY,
+    TEXT,
+    ButtonFeedback,
+    accent,
+    alpha,
+    color,
+    paint_panel,
+    paint_title,
+)
 
 _CONTACT_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s，,]+")
 # 检测已经是 Markdown 链接格式的文本： [text](url)
@@ -49,20 +56,32 @@ _HTML_ANCHOR_PATTERN = re.compile(r"<a\s+[^>]*href\s*=", re.IGNORECASE)
 UI_VERSION = getattr(version_meta, "__version__", "v0.0.1")
 
 
+class _HeaderTitle(OptionLabel):
+    def paintEvent(self, event):
+        if not paint_title(self, size=22):
+            super().paintEvent(event)
+
+
+class _DetailButton(TransparentPushButton):
+    def _postInit(self):
+        self.feedback = ButtonFeedback(self)
+
+    def paintEvent(self, event):
+        emphasis = self.feedback.value if self.isEnabled() else 0.0
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            painter.setPen(
+                QPen(accent(), 1.5) if self.hasFocus() else alpha(color(TEXT), 0.11)
+            )
+            painter.setBrush(alpha(accent(), 0.03 + 0.04 * emphasis))
+            painter.drawRoundedRect(rect, 6, 6)
+        super().paintEvent(event)
+
+
 class UpdateHeader(QFrame):
-    _DETAIL_BUTTON_STYLE = """
-        TransparentPushButton {
-            color: rgba(255, 255, 255, 0.85);
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            border-radius: 12px;
-            padding: 6px 14px;
-            background-color: rgba(255, 255, 255, 0.04);
-            text-align: left;
-        }
-        TransparentPushButton:hover {
-            background-color: rgba(255, 255, 255, 0.08);
-        }
-    """
+    def paintEvent(self, event):
+        paint_panel(self, 12)
 
     def __init__(self, service_coordinator, parent=None):
         super().__init__(parent)
@@ -73,7 +92,7 @@ class UpdateHeader(QFrame):
         self._shown_operation = None
         self._last_progress_time: float | None = None
         self._last_downloaded_bytes = 0
-        self._progress_content_animation: QPropertyAnimation | None = None
+        self._speed = 0.0
         self._build_update_header()
         self._refresh_update_header()
         service_coordinator.view_signals.config_changed.connect(
@@ -141,7 +160,7 @@ class UpdateHeader(QFrame):
         title_text = QCoreApplication.translate(
             "SettingInterface", "ChainFlow Assistant"
         )
-        self.resource_name_label = OptionLabel(title_text, self)
+        self.resource_name_label = _HeaderTitle(title_text, self)
         self.resource_name_label.setStyleSheet("font-size: 24px; font-weight: 600;")
         self.resource_name_label.ensurePolished()
         _title_fm = QFontMetrics(self.resource_name_label.font())
@@ -157,7 +176,7 @@ class UpdateHeader(QFrame):
         )
         self.resource_name_label.setToolTip(title_text)
         self.contact_label = BodyLabel("", self)
-        self.contact_label.setStyleSheet("color: rgba(255, 255, 255, 0.7);")
+        self.contact_label.setTextColor(*SECONDARY)
         self.contact_label.setWordWrap(True)
         info_column.addWidget(self.resource_name_label)
         info_column.addWidget(self.contact_label)
@@ -166,7 +185,7 @@ class UpdateHeader(QFrame):
 
         # 版本信息统一放到一行里展示：当前版本 / 最新版本 / UI版本 / MaaFW版本
         self.version_label = BodyLabel("", self)
-        self.version_label.setStyleSheet("color: rgba(255, 255, 255, 0.7);")
+        self.version_label.setTextColor(*SECONDARY)
 
         version_layout = QHBoxLayout()
         version_layout.setSpacing(12)
@@ -198,7 +217,7 @@ class UpdateHeader(QFrame):
             FIF.QUICK_NOTE,
         )
 
-        self.progress_bar = QProgressBar(self)
+        self.progress_bar = DownloadProgress(self)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
@@ -208,7 +227,7 @@ class UpdateHeader(QFrame):
         )
         self.progress_bar.setVisible(True)
         self.progress_info_label = BodyLabel("", self)
-        self.progress_info_label.setStyleSheet("color: rgba(255, 255, 255, 0.7);")
+        self.progress_info_label.setTextColor(*SECONDARY)
         self.progress_info_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -228,11 +247,6 @@ class UpdateHeader(QFrame):
         self.progress_content_layout.setSpacing(8)
         self.progress_content_layout.addWidget(self.progress_bar, 1)
         self.progress_content_layout.addWidget(self.progress_info_label)
-        self.progress_content_effect = QGraphicsOpacityEffect(
-            self.progress_content_widget
-        )
-        self.progress_content_widget.setGraphicsEffect(self.progress_content_effect)
-        self.progress_content_effect.setOpacity(0.0)
         self.progress_placeholder = QWidget()
         self.progress_placeholder.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
@@ -255,15 +269,20 @@ class UpdateHeader(QFrame):
         header_layout.addLayout(detail_row)
 
         self.description_label = BodyLabel("", self)
-        self.description_label.setStyleSheet("color: rgba(255, 255, 255, 0.7);")
+        self.description_label.setTextColor(*SECONDARY)
         self.description_label.setWordWrap(True)
         header_layout.addWidget(self.description_label)
 
     def _create_detail_button(self, text: str, icon) -> TransparentPushButton:
-        button = TransparentPushButton(text, self, icon)
+        button = _DetailButton(text, self, icon)
         button.setIconSize(QSize(18, 18))
         button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setStyleSheet(self._DETAIL_BUTTON_STYLE)
+        # Preserve the original pre-theme padding. Fluent reapplies its own
+        # metrics on a theme change, as it does for the other detail actions.
+        button.setStyleSheet(
+            "TransparentPushButton {border: 1px solid transparent; border-radius: 12px;"
+            " padding: 6px 14px; background-color: transparent; text-align: left}"
+        )
         button.setFixedHeight(42)
         button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         return button
@@ -358,65 +377,15 @@ class UpdateHeader(QFrame):
         dialog.finished.connect(dialog.deleteLater)
         dialog.open()
 
-    def _show_progress_bar(self):
-        """显示下载进度条"""
-        self.progress_bar.setValue(0)
-        self.progress_bar.setRange(0, 100)
-        self.progress_info_label.setText("0.00/0.00 MB   0.00 MB/s")
-        self._last_progress_time = perf_counter()
-        self._last_downloaded_bytes = 0
-        self._fade_progress_content(show=True)
-
-    def _hide_progress_indicators(self) -> None:
-        self._fade_progress_content(show=False)
+    def _reset_progress(self, *, visible):
+        # Replace the whole operation synchronously. A late frame never clears a successor.
         self._last_progress_time = None
         self._last_downloaded_bytes = 0
-
-    def _create_opacity_animation(
-        self,
-        effect: QGraphicsOpacityEffect,
-        start: float,
-        end: float,
-        on_finished: Callable[[], None] | None = None,
-        duration: int = 220,
-    ) -> QPropertyAnimation:
-        animation = QPropertyAnimation(effect, b"opacity", self)
-        animation.setDuration(duration)
-        animation.setStartValue(start)
-        animation.setEndValue(end)
-        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        if on_finished:
-            animation.finished.connect(on_finished)
-        animation.start()
-        return animation
-
-    def _fade_progress_content(self, show: bool) -> None:
-        target = 1.0 if show else 0.0
-        effect = self.progress_content_effect
-        start = effect.opacity()
-        if start == target:
-            if not show:
-                self.progress_stack.setCurrentWidget(self.progress_placeholder)
-            return
-        if self._progress_content_animation is not None:
-            self._progress_content_animation.stop()
-            self._progress_content_animation.deleteLater()
-        if show:
-            if self.progress_stack.currentWidget() != self.progress_content_widget:
-                self.progress_stack.setCurrentWidget(self.progress_content_widget)
-            start = 0.0
-            effect.setOpacity(0.0)
-
-        def on_finished():
-            if not show:
-                self.progress_stack.setCurrentWidget(self.progress_placeholder)
-                self.progress_bar.setValue(0)
-                self.progress_bar.setRange(0, 100)
-                self.progress_info_label.setText("")
-                effect.setOpacity(0.0)
-
-        self._progress_content_animation = self._create_opacity_animation(
-            effect, start, target, on_finished=on_finished
+        self._speed = 0.0
+        self.progress_bar.report(0, 100, reset=True)
+        self.progress_info_label.clear()
+        self.progress_stack.setCurrentWidget(
+            self.progress_content_widget if visible else self.progress_placeholder
         )
 
     def _refresh_header_from_interface(self) -> None:
@@ -571,7 +540,7 @@ class UpdateHeader(QFrame):
         if not row:
             if self._shown_operation:
                 self._shown_operation = None
-                self._hide_progress_indicators()
+                self._reset_progress(visible=False)
                 self._refresh_update_header()
             self.update_button.setText(
                 QCoreApplication.translate("SettingInterface", "Update Now")
@@ -583,12 +552,14 @@ class UpdateHeader(QFrame):
         state = row.progress
         if state.target != self._shown_operation:
             self._shown_operation = state.target
-            self._show_progress_bar()
+            self._reset_progress(visible=True)
         self.update_button.setText(row.action)
         self.update_button.setEnabled(row.enabled)
-        self._on_download_progress(state.received, state.total)
         if not state.active or state.cancelling:
+            self.progress_bar.report(state.received, state.total, reset=True)
             self.progress_info_label.setText(row.text)
+        else:
+            self._on_download_progress(state.received, state.total)
 
     def _update_completed(self, result):
         if self.updates.closing or result.target.kind == UpdateKind.BUNDLE:
@@ -650,38 +621,21 @@ class UpdateHeader(QFrame):
             )
 
     def _on_download_progress(self, downloaded: int, total: int):
-        """下载进度回调"""
-        if total <= 0:
-            self.progress_bar.setRange(0, 0)  # 不确定进度模式
-            self._update_progress_info_label(downloaded, total)
-            return
-        self.progress_bar.setRange(0, 100)
-        value = min(100, int(downloaded / total * 100))
-        self.progress_bar.setValue(value)
-        # 确保进度条可见（取消透明）
-        self.progress_bar.setStyleSheet("")
-        self._update_progress_info_label(downloaded, total)
-
-    def _update_progress_info_label(self, downloaded: int, total: int) -> None:
-        """更新进度信息标签（显示当前大小、总大小和速度）。"""
+        self.progress_bar.report(downloaded, total)
+        # Sample transfer speed separately. Byte counts always belong to this event.
         now = perf_counter()
-        elapsed = (
-            None if self._last_progress_time is None else now - self._last_progress_time
-        )
-        # 节流刷新，减少速度抖动
-        if elapsed is not None and elapsed < 0.5 and downloaded < total:
-            return
-
-        delta_bytes = max(downloaded - self._last_downloaded_bytes, 0)
-        self._last_progress_time = now
-        self._last_downloaded_bytes = downloaded
-
-        speed_bytes_per_sec = 0.0
-        if elapsed and elapsed > 0:
-            speed_bytes_per_sec = delta_bytes / elapsed
+        if self._last_progress_time is None or downloaded < self._last_downloaded_bytes:
+            self._last_progress_time = now
+            self._last_downloaded_bytes = downloaded
+            self._speed = 0.0
+        elapsed = now - self._last_progress_time
+        if elapsed >= 0.5:
+            self._speed = (downloaded - self._last_downloaded_bytes) / elapsed
+            self._last_progress_time = now
+            self._last_downloaded_bytes = downloaded
         downloaded_mb = downloaded / (1024 * 1024)
         total_text = f"{total / (1024 * 1024):.2f}" if total > 0 else "--"
-        speed_mb_per_sec = speed_bytes_per_sec / (1024 * 1024)
+        speed_mb_per_sec = self._speed / (1024 * 1024)
         self.progress_info_label.setText(
             f"{downloaded_mb:.2f}/{total_text} MB   {speed_mb_per_sec:.2f} MB/s"
         )
