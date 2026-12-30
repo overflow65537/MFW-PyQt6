@@ -8,6 +8,15 @@ import pytest
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
 
 
+def test_committed_edit_does_not_depend_on_a_second_unlocked_read(editor):
+    services, disk, _ = editor
+    config = services.configs.get_current_config()
+    config.name = "edited"
+    with patch.object(services._config_repo, "get", side_effect=OSError("later read")):
+        assert services._config_service.update_config("A", config)
+    assert disk.get("A").name == config._original["name"] == "edited"
+
+
 @pytest.mark.parametrize("error", [False, OSError("disk unavailable")])
 @pytest.mark.parametrize(
     "task_id,command,args",

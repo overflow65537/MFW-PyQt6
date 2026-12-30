@@ -275,7 +275,13 @@ class ConfigService(ConfigDefaults):
             return False
         data = config_data.to_dict()
         try:
-            if not self.repo.save_config(config_id, data, original=getattr(config_data, "_original", None)):
+            saved = self.repo.save_config(
+                config_id,
+                data,
+                original=getattr(config_data, "_original", None),
+                return_snapshot=True,
+            )
+            if not isinstance(saved, ConfigItem):
                 return False
             if creating:
                 candidate = deepcopy(self._main_config)
@@ -283,12 +289,10 @@ class ConfigService(ConfigDefaults):
                 if not self._replace_index(candidate):
                     self._remove_unindexed_file(config_id)
                     return False
-            # The repository merges edits against the latest file under its lock.
-            # Adopt that result, including device fields and run counters.
-            saved = self.repo.get(config_id)
         except Exception:
             logger.exception("Could not save configuration %s", config_id)
             return False
+        # Adopt device fields and run counters merged during this write.
         if saved._original != data:
             config_data.name = saved.name
             config_data.tasks = saved.tasks
