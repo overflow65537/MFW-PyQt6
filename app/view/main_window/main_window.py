@@ -33,7 +33,6 @@ MFW-ChainFlow Assistant 主界面
 import asyncio
 import hashlib
 import json
-import shutil
 import sys
 import threading
 import zipfile
@@ -54,17 +53,12 @@ from PySide6.QtCore import (
     QRect,
     QRectF,
     Signal,
-    QObject,
 )
 from PySide6.QtGui import (
-    QAction,
-    QIcon,
     QDesktopServices,
-    QPixmap,
     QPainter,
     QColor,
     QPen,
-    QFont,
     QPainterPath,
     QDragEnterEvent,
     QDragMoveEvent,
@@ -73,21 +67,14 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QMenu,
     QWidget,
-    QGraphicsOpacityEffect,
-    QSizePolicy,
-    QHBoxLayout,
     QVBoxLayout,
-    QSystemTrayIcon,
 )
 
 from qfluentwidgets import (
     BodyLabel,
     NavigationItemPosition,
     SplashScreen,
-    SystemThemeListener,
-    isDarkTheme,
     InfoBar,
     InfoBarPosition,
     MSFluentWindow,
@@ -96,6 +83,10 @@ from qfluentwidgets import (
 from qfluentwidgets import FluentIcon as FIF
 
 
+from app.view.main_window.appearance import WindowBackground, WindowTheme
+from app.view.main_window.geometry import adjust_macos_title_bar, restore_geometry, remember_geometry
+from app.view.main_window.navigation import WindowNavigation
+from app.view.main_window.tray import WindowTray
 from app.view.task_interface.task_interface_logic import TaskInterface
 from app.view.monitor_interface import MonitorInterface
 from app.view.schedule_interface.schedule_interface import ScheduleInterface
@@ -260,14 +251,6 @@ class TutorialStep:
     interface_getter: Callable[[], QWidget | None] | None = None
 
 
-class CustomSystemThemeListener(SystemThemeListener):
-    def run(self):
-        try:
-            super().run()
-        except NotImplementedError:
-            logger.error("当前环境不支持主题监听，已忽略")
-
-
 ENABLE_TEST_INTERFACE_PAGE = cfg.get(cfg.enable_test_interface_page)
 
 
@@ -283,9 +266,6 @@ class MainWindow(MSFluentWindow):
     }
     _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
     _OTHER_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
-    _THEME_LISTENER_TIMEOUT_MS = (
-        2000  # 2 seconds timeout for theme listener thread termination
-    )
 
     def __init__(
         self,
@@ -296,9 +276,9 @@ class MainWindow(MSFluentWindow):
         startup_command_submitter: Callable[[str | None], Any] | None = None,
     ):
         # 在 super().__init__() 之前初始化可能被 resizeEvent 访问的属性，避免属性不存在错误
-        self._background_label = None
-        self._background_pixmap_original = None
-        self._background_opacity_effect = None
+        self.background = None
+        self.tray = None
+        self.appearance = None
         self._tutorial_overlay = None
         self._controller_hint_overlay = None
         self._shutdown_overlay = None
@@ -325,9 +305,6 @@ class MainWindow(MSFluentWindow):
         self._auto_update_pending_restart = False
         self._pending_auto_run = False
         self._auto_run_scheduled = False  # 标记是否已调度过启动后自动运行，避免重复触发
-        self._bundle_interface_added_to_nav = (
-            False  # 标记 BundleInterface 是否已添加到导航栏
-        )
         self._setting_update_completed = False  # 设置更新是否完成
         self._bundle_update_in_progress = False  # bundle 更新是否正在进行
         self._tutorial_steps: list[TutorialStep] = []
@@ -335,7 +312,6 @@ class MainWindow(MSFluentWindow):
         self._tutorial_any_step_shown = False
         self._tutorial_pending = False
         # _tutorial_overlay 已在 super().__init__() 之前初始化
-        self._tray_icon: QSystemTrayIcon | None = None
         self._startup_cleanup_scheduled = (
             False  # 启动完成后清理旧图片/旧文件，仅执行一次
         )
@@ -343,8 +319,10 @@ class MainWindow(MSFluentWindow):
         cfg.set(cfg.save_screenshot, False)
         # 高级启动选项（截图/输入方式等）由用户配置持久化，重启后保持生效
 
-        # 使用自定义的主题监听器
-        self.themeListener = CustomSystemThemeListener(self)
+        self.appearance = WindowTheme(self)
+        self.tray = WindowTray(self)
+        self.routes = WindowNavigation(self, super().switchTo)
+        self.routes.visited.connect(self._on_user_navigation)
 
         # 初始化配置管理器
         multi_config_path = Path.cwd() / "config" / "multi_config.json"
@@ -358,14 +336,6 @@ class MainWindow(MSFluentWindow):
         self._log_zip_cancel_event: threading.Event | None = None
         self._log_zip_dialog: LogZipDialog | None = None
 
-        # 监听“最小化到托盘”开关变化：关闭时立刻清理托盘图标，避免残留
-        try:
-            cfg.minimize_to_tray_on_minimize_windows.valueChanged.connect(
-                self._on_minimize_to_tray_setting_changed
-            )
-        except Exception as exc:
-            logger.debug("绑定最小化到托盘开关变更信号失败（已忽略）: %s", exc)
-
         self._init_announcement()
 
         # 初始化窗口
@@ -374,15 +344,13 @@ class MainWindow(MSFluentWindow):
 
         self.DashboardInterface = DashboardInterface(
             self.service_coordinator,
-            open_task=lambda: self._switch_to_interface(
-                self.TaskInterface, user_navigation=True
-            ),
+            open_task=lambda: self.routes.open("task", user_navigation=True),
             start_task=self._start_tasks_from_dashboard,
-            open_monitor=lambda: self._switch_to_interface(self.MonitorInterface),
-            open_schedule=lambda: self._switch_to_interface(self.ScheduleInterface),
-            open_setting=lambda: self._switch_to_interface(self.SettingInterface),
+            open_monitor=self.routes.open_monitor,
+            open_schedule=lambda: self.routes.open("schedule"),
+            open_setting=lambda: self.routes.open("setting"),
         )
-        self.addSubInterface(self.DashboardInterface, FIF.HOME, self.tr("Home"))
+        self.routes.add("home", self.DashboardInterface, FIF.HOME, self.tr("Home"))
 
         self.MonitorInterface = MonitorInterface(self.service_coordinator)
 
@@ -391,24 +359,24 @@ class MainWindow(MSFluentWindow):
             preview_feed=self.MonitorInterface.feed,
         )
         self.run_controls = self.TaskInterface.run_controls
-        self.addSubInterface(self.TaskInterface, FIF.CHECKBOX, self.tr("Task"))
+        self.routes.add("task", self.TaskInterface, FIF.CHECKBOX, self.tr("Task"))
 
-        self.addSubInterface(
-            self.MonitorInterface,
+        self.routes.add(
+            "monitor", self.MonitorInterface,
             FIF.PROJECTOR,
             self.tr("Monitor"),
         )
         self.ScheduleInterface = ScheduleInterface(self.service_coordinator)
-        self.addSubInterface(
-            self.ScheduleInterface,
+        self.routes.add(
+            "schedule", self.ScheduleInterface,
             FIF.CALENDAR,
             self.tr("Schedule"),
         )
         enable_test_page = self._cli_force_enable_test or ENABLE_TEST_INTERFACE_PAGE
         if enable_test_page:
             self.TestInterface = TestInterface(self.service_coordinator)
-            self.addSubInterface(
-                self.TestInterface,
+            self.routes.add(
+                "test", self.TestInterface,
                 FIF.MEGAPHONE,
                 self.tr("test_interface"),
             )
@@ -425,56 +393,19 @@ class MainWindow(MSFluentWindow):
             self.service_coordinator, propagate_direct_run_arg=self._cli_auto_run
         )
 
-        # 根据多资源适配状态控制 Bundle 和 Announcement 的显示
-        # 如果多资源适配已开启：显示 Bundle，不显示 Announcement
-        # 如果多资源适配未开启：显示 Announcement，不显示 Bundle
-        multi_res_enabled = cfg.get(cfg.multi_resource_adaptation)
-        logger.info(f"检查多资源适配状态（启动时）: {multi_res_enabled}")
-        if multi_res_enabled:
-            logger.info(
-                "多资源适配已开启，添加 BundleInterface 到导航栏，隐藏 Announcement"
-            )
-            # 添加 Bundle，确保它在 Setting 之前
-            if hasattr(self, "BundleInterface") and self.BundleInterface is not None:
-                self.addSubInterface(
-                    self.BundleInterface,
-                    FIF.FOLDER,
-                    self.tr("Bundle"),
-                    position=NavigationItemPosition.BOTTOM,
-                )
-                self._bundle_interface_added_to_nav = True
-                logger.info("✓ BundleInterface 已添加到导航栏")
+        if cfg.get(cfg.multi_resource_adaptation):
+            self.routes.show_bundles(self.BundleInterface, self.tr("Bundle"))
         else:
-            logger.info(
-                "多资源适配未开启，显示 Announcement，BundleInterface 不会显示在导航栏"
-            )
-
-        # 添加 SettingInterface
-        self.addSubInterface(
-            self.SettingInterface,
-            FIF.SETTING,
-            self.tr("Setting"),
+            self.routes.add_announcement(self.tr("Announcement"), self._on_announcement_button_clicked)
+        self.routes.add(
+            "setting", self.SettingInterface, FIF.SETTING, self.tr("Setting"),
             position=NavigationItemPosition.BOTTOM,
         )
-
-        # 根据多资源适配状态决定是否插入 Announcement
-        if not multi_res_enabled:
-            # 多资源适配未开启时，插入 Announcement（使用 insertItem(0) 确保它在最前面）
-            self._insert_announcement_nav_item()
-            logger.info("✓ Announcement 已添加到导航栏")
-        else:
-            logger.info("多资源适配已开启，Announcement 不会显示在导航栏")
-
-        self._switch_to_interface(
-            self._resolve_startup_interface() or self.DashboardInterface
-        )
+        self.routes.open_initial()
 
         # 添加导航项
         self.splashScreen.finish()
         self._maybe_show_pending_announcement()
-
-        # 启动主题监听器
-        self.themeListener.start()
 
         # 连接公共信号
         self.connectSignalToSlot()
@@ -516,9 +447,6 @@ class MainWindow(MSFluentWindow):
         logger.info(" 主界面初始化完成。")
         self._schedule_startup_cleanup_old_debug_files()
 
-    def _is_windows_platform(self) -> bool:
-        return sys.platform.startswith("win32")
-
     def _schedule_startup_cleanup_old_debug_files(self) -> None:
         """把 debug 目录旧图片/旧文件清理从“打包日志前”转移到“启动完成后”执行。
 
@@ -545,226 +473,10 @@ class MainWindow(MSFluentWindow):
         # 等主界面初始化完成并进入事件循环后再执行
         QTimer.singleShot(0, self, _kickoff)
 
-    def _is_minimize_to_tray_enabled(self) -> bool:
-        if not self._is_windows_platform():
-            return False
-        try:
-            return bool(cfg.get(cfg.minimize_to_tray_on_minimize_windows))
-        except Exception:
-            return False
-
-    def _ensure_tray_icon(self) -> bool:
-        """确保托盘图标已初始化并可用。返回是否可用。"""
-        if not self._is_windows_platform():
-            return False
-        if not QSystemTrayIcon.isSystemTrayAvailable():
-            return False
-
-        if self._tray_icon is not None:
-            return True
-
-        icon = self.windowIcon()
-        if icon.isNull():
-            icon = app_logo_icon()
-
-        tray = QSystemTrayIcon(icon, self)
-        tray.setToolTip(self.windowTitle() or "MFW")
-
-        menu = QMenu()
-        action_show = QAction(self.tr("Show"), self)
-        action_hide = QAction(self.tr("Hide"), self)
-        action_quit = QAction(self.tr("Quit"), self)
-
-        action_show.triggered.connect(self._restore_from_tray)
-        action_hide.triggered.connect(self._hide_to_tray)
-        action_quit.triggered.connect(self.close)
-
-        menu.addAction(action_show)
-        menu.addAction(action_hide)
-        menu.addSeparator()
-        menu.addAction(action_quit)
-
-        tray.setContextMenu(menu)
-        tray.activated.connect(self._on_tray_activated)
-
-        self._tray_icon = tray
-        self._tray_icon.show()
-        return True
-
-    def _dispose_tray_icon(self) -> None:
-        """隐藏并销毁托盘图标（用于关闭开关/退出程序时清理）。"""
-        tray = self._tray_icon
-        if tray is None:
-            return
-        try:
-            tray.hide()
-        except Exception:
-            pass
-        try:
-            tray.deleteLater()
-        except Exception:
-            pass
-        self._tray_icon = None
-
-    def _on_minimize_to_tray_setting_changed(self, value) -> None:
-        # 关闭开关：立刻清理托盘图标
-        try:
-            if not bool(value):
-                self._dispose_tray_icon()
-        except Exception as exc:
-            logger.debug("处理最小化到托盘开关变化失败（已忽略）: %s", exc)
-
-    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            self._restore_from_tray()
-
-    def _hide_to_tray(self) -> None:
-        if not self._ensure_tray_icon():
-            return
-        # 隐藏主窗口（托盘仍保持显示）
-        self.hide()
-
-    def _restore_from_tray(self) -> None:
-        # 还原窗口
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
-
     def changeEvent(self, event):
-        """最小化事件：Windows + 开关开启时，最小化改为隐藏到托盘。"""
-        try:
-            if (
-                event.type() == QEvent.Type.WindowStateChange
-                and self._is_minimize_to_tray_enabled()
-                and (self.windowState() & Qt.WindowState.WindowMinimized)
-            ):
-                # 延迟执行，避免和 Qt 自己的状态变更冲突
-                QTimer.singleShot(0, self._hide_to_tray)
-        except Exception as exc:
-            logger.debug("处理最小化到托盘失败（已忽略）: %s", exc)
-
+        if event.type() == QEvent.Type.WindowStateChange and self.tray is not None:
+            self.tray.on_window_state_change()
         super().changeEvent(event)
-
-    def _add_bundle_interface_to_navigation(self) -> None:
-        """将 BundleInterface 添加到导航栏，并隐藏 Announcement。
-
-        如果已经添加过，则不会重复添加。
-        当用户动态启用多资源适配时，会调用此方法添加 Bundle。
-        注意：在初始化时，如果多资源适配已开启，Bundle 会在 Setting 之前自动添加。
-        """
-        try:
-            logger.info("_add_bundle_interface_to_navigation 被调用")
-
-            if not hasattr(self, "BundleInterface") or self.BundleInterface is None:
-                logger.warning("BundleInterface 未初始化，无法添加到导航栏")
-                return
-
-            # 检查是否已经添加到导航栏
-            if self._bundle_interface_added_to_nav:
-                logger.info("BundleInterface 已存在于导航栏，跳过重复添加")
-                return
-
-            logger.info("开始添加 BundleInterface 到导航栏（动态启用多资源适配）...")
-            logger.info(f"BundleInterface 对象: {self.BundleInterface}")
-
-            # 隐藏 Announcement（如果存在）并禁用其功能
-            try:
-                # 禁用公告功能
-                self._announcement_enabled = False
-                # 清理公告运行时状态，确保“彻底关闭”
-                self._announcement_pending_show = False
-                self._announcement_content = {}
-                self._pending_announcement_sections = []
-                self._announcement_signature = ""
-                self._current_welcome_text = ""
-                logger.info("✓ Announcement 功能已禁用")
-
-                # 尝试通过查找导航项并隐藏它
-                # 由于 qfluentwidgets 的 NavigationBar 可能没有直接的隐藏方法，
-                # 我们通过查找对应的导航项并设置其可见性
-                nav_items = getattr(self.navigationInterface, "items", [])
-                for item in nav_items:
-                    if (
-                        hasattr(item, "routeKey")
-                        and item.routeKey == "announcement_button"
-                    ):
-                        if hasattr(item, "setVisible"):
-                            item.setVisible(False)
-                            logger.info("✓ Announcement 已隐藏")
-                            break
-                        elif hasattr(item, "hide"):
-                            item.hide()
-                            logger.info("✓ Announcement 已隐藏")
-                            break
-            except Exception as hide_exc:
-                logger.debug(
-                    f"隐藏 Announcement 时出错（可能不存在或已隐藏）: {hide_exc}"
-                )
-
-            # 首先确保 BundleInterface 被添加到 stackedWidget
-            if self.stackedWidget.indexOf(self.BundleInterface) == -1:
-                self.stackedWidget.addWidget(self.BundleInterface)
-                logger.info("BundleInterface 已添加到 stackedWidget")
-
-            # 添加 Bundle 到导航栏（在 Setting 之前）
-            # 注意：由于多资源适配开启时公告不会显示，所以直接添加 Bundle 即可
-            try:
-                # 尝试在索引 0 位置插入 Bundle（原本公告的位置）
-                self.navigationInterface.insertItem(
-                    0,
-                    "bundle_interface",
-                    FIF.FOLDER,
-                    self.tr("Bundle"),
-                    onClick=lambda: self._switch_to_interface(self.BundleInterface),
-                    selectable=True,
-                    position=NavigationItemPosition.BOTTOM,
-                )
-                logger.info("使用 insertItem 在索引 0 位置插入 Bundle")
-            except Exception as insert_exc:
-                # 如果 insertItem 失败，使用 addSubInterface
-                logger.warning(f"insertItem 失败，使用 addSubInterface: {insert_exc}")
-                self.addSubInterface(
-                    self.BundleInterface,
-                    FIF.FOLDER,
-                    self.tr("Bundle"),
-                    position=NavigationItemPosition.BOTTOM,
-                )
-
-            self._bundle_interface_added_to_nav = True
-            logger.info("✓ BundleInterface 已成功添加到导航栏！")
-        except Exception as exc:
-            logger.error(f"添加 BundleInterface 到导航栏失败: {exc}", exc_info=True)
-            import traceback
-
-            logger.error(f"详细错误信息: {traceback.format_exc()}")
-
-    def _safe_set_mica_effect_enabled(self, enabled: bool) -> None:
-        """安全设置 Mica，避免窗口未就绪或 DWM COM 异常导致启动闪退。"""
-        try:
-            self.setMicaEffectEnabled(bool(enabled))
-        except Exception as exc:
-            logger.warning("设置 Mica 效果失败，已自动关闭: %s", exc)
-            try:
-                cfg.set(cfg.micaEnabled, False)
-            except Exception:
-                pass
-            try:
-                self.setMicaEffectEnabled(False)
-            except Exception:
-                pass
-
-    def _schedule_mica_effect(self) -> None:
-        """窗口 show 后再应用 Mica，确保 winId 已创建且 DWM 可响应。"""
-        if not cfg.get(cfg.micaEnabled):
-            return
-        QTimer.singleShot(0, lambda: self._safe_set_mica_effect_enabled(True))
-
-    def _reapply_mica_after_theme_change(self) -> None:
-        try:
-            self.windowEffect.setMicaEffect(self.winId(), isDarkTheme())
-        except Exception as exc:
-            logger.warning("主题切换后重设 Mica 失败，已自动关闭: %s", exc)
-            self._safe_set_mica_effect_enabled(False)
 
     def initWindow(self):
         """初始化窗口设置。"""
@@ -772,7 +484,7 @@ class MainWindow(MSFluentWindow):
         self.setMinimumWidth(1170)
         self.setMinimumHeight(760)
         self.set_title()
-        self._adjust_title_bar_for_macos()
+        adjust_macos_title_bar(self)
 
         # 设置图标
         icon_path = self.service_coordinator.tasks.interface.get(
@@ -785,12 +497,12 @@ class MainWindow(MSFluentWindow):
         self.splashScreen.setIconSize(QSize(106, 106))
         self.splashScreen.raise_()
 
-        self._set_initial_geometry()
+        restore_geometry(self)
         self.setAcceptDrops(True)
         self.show()
-        self._init_background_layer()
+        self.background = WindowBackground(self)
         QApplication.processEvents()
-        self._schedule_mica_effect()
+        self.appearance.after_show()
 
     def _dropped_update_archive_path(self, event) -> Path | None:
         """从拖放事件中取出第一个可读的本地更新压缩包路径。"""
@@ -833,387 +545,16 @@ class MainWindow(MSFluentWindow):
         logger.info("收到拖入的更新包: %s", package)
         setting_interface.apply_dropped_update_package(package)
 
-    def _startup_page_interface_map(self) -> dict[str, QWidget | None]:
-        """启动页 key 到对应界面的映射（不含 Bundle/Announcement）。"""
-        return {
-            "home": getattr(self, "DashboardInterface", None),
-            "task": getattr(self, "TaskInterface", None),
-            "monitor": getattr(self, "MonitorInterface", None),
-            "schedule": getattr(self, "ScheduleInterface", None),
-            "setting": getattr(self, "SettingInterface", None),
-        }
-
-    def _resolve_startup_interface(self) -> QWidget | None:
-        """根据 cfg.startup_page 选择启动后默认展示的页面。"""
-        page_key = str(cfg.get(cfg.startup_page) or "home")
-        if page_key == "last":
-            page_key = str(cfg.get(cfg.last_active_page) or "home")
-
-        mapping = self._startup_page_interface_map()
-        interface = mapping.get(page_key)
-        if interface is None:
-            return mapping.get("home")
-        return interface
-
-    def _save_last_active_page(self) -> None:
-        """记录当前所在页面，供下次以 startup_page=last 启动时恢复。"""
-        try:
-            current = self.stackedWidget.currentWidget()
-            if current is None:
-                return
-            for key, widget in self._startup_page_interface_map().items():
-                if widget is not None and widget is current:
-                    cfg.set(cfg.last_active_page, key)
-                    return
-        except Exception as exc:
-            logger.debug("保存上次页面失败（已忽略）: %s", exc)
-
     def switchTo(self, interface: QWidget) -> None:
-        """侧栏导航等用户主动切换页面时触发。"""
-        self._set_current_interface(interface)
+        """FluentWindow's sidebar entry point."""
+        self.routes.open(interface, user_navigation=True)
+
+    def _on_user_navigation(self):
         self._maybe_start_pending_tutorial_on_user_navigation(user_initiated=True)
-
-    def _set_current_interface(self, interface: QWidget | None) -> None:
-        if interface is None:
-            return
-        if self.stackedWidget.indexOf(interface) < 0:
-            return
-        try:
-            super().switchTo(interface)
-        except (AttributeError, TypeError) as exc:
-            logger.warning(
-                "switchTo(%r) failed, fallback to stackedWidget.setCurrentWidget: %s",
-                interface,
-                exc,
-            )
-            try:
-                self.stackedWidget.setCurrentWidget(interface, popOut=False)
-            except TypeError as fallback_exc:
-                logger.debug(
-                    "stackedWidget.setCurrentWidget(%r, popOut=False) failed, "
-                    "retry without popOut: %s",
-                    interface,
-                    fallback_exc,
-                )
-                self.stackedWidget.setCurrentWidget(interface)
-
-    def _switch_to_interface(
-        self, interface: QWidget | None, *, user_navigation: bool = False
-    ) -> None:
-        self._set_current_interface(interface)
-        if user_navigation:
-            self._maybe_start_pending_tutorial_on_user_navigation(user_initiated=True)
-
-    def _on_monitor_page_requested(self) -> None:
-        self._switch_to_interface(getattr(self, "MonitorInterface", None))
 
     def _start_tasks_from_dashboard(self) -> None:
         if self.run_controls.start() is not None:
-            self._maybe_switch_home_to_task()
-
-    def _set_initial_geometry(self):
-        """在首次展示前恢复之前的窗口几何，或居中显示。"""
-        if not self._restore_window_geometry():
-            self._center_window()
-
-    def _adjust_title_bar_for_macos(self):
-        """在 macOS 上将窗口按钮移动到左侧并居中标题。"""
-        if sys.platform != "darwin":
-            return
-
-        title_bar = getattr(self, "titleBar", None)
-        if title_bar is None:
-            return
-
-        # qfluentwidgets 的 TitleBar 在不同版本/不同实现里，布局属性命名可能不同；
-        # 这里做“尽量适配、缺失则降级”的处理，避免直接访问不存在的字段。
-        h_layout = getattr(title_bar, "hBoxLayout", None)
-        if not isinstance(h_layout, QHBoxLayout):
-            maybe_layout = title_bar.layout() if hasattr(title_bar, "layout") else None
-            h_layout = maybe_layout if isinstance(maybe_layout, QHBoxLayout) else None
-        if not isinstance(h_layout, QHBoxLayout):
-            return
-
-        btn_layout = getattr(title_bar, "buttonLayout", None)
-        v_layout = getattr(title_bar, "vBoxLayout", None)
-
-        def _clear_layout(layout):
-            """移除 layout 内所有项（不销毁控件实例本身）。"""
-            while layout.count():
-                item = layout.takeAt(0)
-                if item is None:
-                    continue
-                child_layout = item.layout()
-                child_widget = item.widget()
-                if child_layout:
-                    _clear_layout(child_layout)
-                elif child_widget:
-                    # 从布局中摘出来，后续会重新 addWidget
-                    child_widget.setParent(title_bar)
-
-        # 获取系统按钮（不同版本可能缺少其中某个）
-        buttons = []
-        for name in ("closeBtn", "minBtn", "maxBtn"):
-            btn = getattr(title_bar, name, None)
-            if btn is not None:
-                buttons.append(btn)
-        if not buttons:
-            return
-
-        # 调整按钮布局为 macOS 顺序：关闭、最小化、最大化
-        if not isinstance(btn_layout, QHBoxLayout):
-            btn_layout = QHBoxLayout()
-        _clear_layout(btn_layout)
-        # macOS 风格：按钮组距离左侧与顶部/底部会留出一定空隙，不要贴边
-        btn_layout.setContentsMargins(6, 6, 6, 6)
-        btn_layout.setSpacing(6)
-        btn_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-        # macOS 左侧红黄绿：关闭、最小化、最大化
-        # 如果 objectName 不可靠，就按 close/min/max 的属性名顺序兜底
-        ordered = []
-        for attr in ("closeBtn", "minBtn", "maxBtn"):
-            b = getattr(title_bar, attr, None)
-            if b is not None and b in buttons:
-                ordered.append(b)
-        if not ordered:
-            ordered = buttons
-        for btn in ordered:
-            btn_layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        # 把关键对象挂到 title_bar 上，后续 resize/style/font 变化时可重新计算占位宽度
-        setattr(title_bar, "_macos_btn_layout", btn_layout)
-        setattr(title_bar, "_macos_ordered_buttons", ordered)
-
-        mirror_placeholder = getattr(title_bar, "_macos_mirror_placeholder", None)
-        if mirror_placeholder is None:
-            mirror_placeholder = QWidget(title_bar)
-            setattr(title_bar, "_macos_mirror_placeholder", mirror_placeholder)
-        mirror_placeholder.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred
-        )
-
-        def _update_mirror_placeholder_width():
-            """让右侧占位宽度≈左侧按钮区宽度，从而保证 icon+标题真实居中。"""
-            bl = getattr(title_bar, "_macos_btn_layout", None)
-            ph = getattr(title_bar, "_macos_mirror_placeholder", None)
-            ordered_buttons = getattr(title_bar, "_macos_ordered_buttons", None) or []
-            if not isinstance(bl, QHBoxLayout) or ph is None:
-                return
-
-            mirror_width = bl.sizeHint().width()
-            try:
-                mirror_width = max(
-                    mirror_width,
-                    sum(b.sizeHint().width() for b in ordered_buttons)
-                    + bl.spacing() * max(0, len(ordered_buttons) - 1)
-                    + bl.contentsMargins().left()
-                    + bl.contentsMargins().right(),
-                )
-            except Exception:
-                pass
-
-            ph.setFixedWidth(max(0, int(mirror_width)))
-
-        # 先更新一次（并延迟到下一轮事件循环再更新一次，确保 sizeHint/layout 已稳定）
-        _update_mirror_placeholder_width()
-        QTimer.singleShot(0, _update_mirror_placeholder_width)
-
-        # 安装一次事件过滤器：窗口大小/DPI/样式/字体变化时保持居中
-        if getattr(title_bar, "_macos_mirror_updater", None) is None:
-            class _MacOSMirrorUpdater(QObject):
-                def eventFilter(self, obj, event):  # noqa: N802
-                    et = event.type()
-                    if et in (
-                        QEvent.Type.Resize,
-                        QEvent.Type.LayoutRequest,
-                        QEvent.Type.StyleChange,
-                        QEvent.Type.FontChange,
-                        QEvent.Type.ScreenChangeInternal,
-                    ):
-                        QTimer.singleShot(0, _update_mirror_placeholder_width)
-                    return False
-
-            updater = _MacOSMirrorUpdater(title_bar)
-            title_bar.installEventFilter(updater)
-            setattr(title_bar, "_macos_mirror_updater", updater)
-
-        # 中间标题区域：尽量使用 titleBar 自带的 iconLabel/titleLabel，缺失则降级
-        icon_label = getattr(title_bar, "iconLabel", None)
-        title_label = getattr(title_bar, "titleLabel", None)
-
-        center_widget = getattr(title_bar, "_macos_center_widget", None)
-        center_layout = getattr(title_bar, "_macos_center_layout", None)
-        if center_widget is None or center_layout is None:
-            center_layout = QHBoxLayout()
-            center_layout.setContentsMargins(0, 0, 0, 0)
-            center_layout.setSpacing(6)
-            center_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-            center_widget = QWidget(title_bar)
-            center_widget.setLayout(center_layout)
-            center_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            setattr(title_bar, "_macos_center_widget", center_widget)
-            setattr(title_bar, "_macos_center_layout", center_layout)
-        else:
-            _clear_layout(center_layout)
-
-        if icon_label is not None:
-            center_layout.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        if title_label is not None:
-            title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            title_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            center_layout.addWidget(title_label, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        _clear_layout(h_layout)
-        # macOS 风格：标题栏内容整体左右留白更明显一些
-        h_layout.setContentsMargins(12, 0, 12, 0)
-        h_layout.setSpacing(8)
-        h_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-
-        if isinstance(v_layout, QVBoxLayout):
-            _clear_layout(v_layout)
-            v_layout.setContentsMargins(0, 0, 0, 0)
-            v_layout.setSpacing(0)
-            v_layout.addLayout(btn_layout)
-            v_layout.addStretch(1)
-            h_layout.addLayout(v_layout, 0)
-        else:
-            # 老版本/自定义 TitleBar 可能没有 vBoxLayout：直接把按钮布局放到左侧
-            h_layout.addLayout(btn_layout, 0)
-
-        h_layout.addStretch(1)
-        h_layout.addWidget(center_widget, 0, Qt.AlignmentFlag.AlignCenter)
-        h_layout.addStretch(1)
-        h_layout.addWidget(mirror_placeholder, 0, Qt.AlignmentFlag.AlignVCenter)
-
-    def _restore_window_geometry(self) -> bool:
-        """尝试从配置中恢复上次记录的位置与大小。"""
-        if not cfg.get(cfg.remember_window_geometry):
-            return False
-        geometry_value = cfg.get(cfg.last_window_geometry)
-        if not geometry_value:
-            return False
-        try:
-            x, y, width, height = map(int, geometry_value.split(","))
-        except ValueError:
-            logger.warning("无法解析保存的窗口几何尺寸: %s", geometry_value)
-            return False
-        if width <= 0 or height <= 0:
-            return False
-        self.setGeometry(x, y, width, height)
-        return True
-
-    def _center_window(self):
-        """默认居中显示主窗口。"""
-        screens = QApplication.screens()
-        if not screens:
-            return
-        desktop = screens[0].availableGeometry()
-        w, h = desktop.width(), desktop.height()
-        self.move(w // 2 - self.width() // 2, h // 2 - self.height() // 2)
-
-    def _init_background_layer(self):
-        """创建并应用自定义背景层。"""
-        if self._background_label is not None:
-            return
-
-        self._background_label = BodyLabel(self)
-        self._background_label.setObjectName("appBackgroundLabel")
-        self._background_label.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
-        )
-        self._background_label.setScaledContents(True)
-        self._background_opacity_effect = QGraphicsOpacityEffect(self._background_label)
-        self._background_label.setGraphicsEffect(self._background_opacity_effect)
-        self._apply_background_from_config()
-        self._update_background_geometry()
-        self._background_label.lower()
-
-    def _apply_background_from_config(self):
-        """根据配置加载背景图与透明度。"""
-        if not hasattr(self, "_background_label") or self._background_label is None:
-            return
-        opacity_value = cfg.get(cfg.background_image_opacity)
-        self._apply_background_opacity(opacity_value)
-        self._load_background_pixmap(cfg.get(cfg.background_image_path))
-
-    def _apply_background_opacity(self, value: int | float | None):
-        """更新背景透明度，传入百分比。"""
-        if not hasattr(self, "_background_opacity_effect") or self._background_opacity_effect is None:
-            return
-        if value is None:
-            opacity = 100.0
-        else:
-            try:
-                opacity = float(value)
-            except (TypeError, ValueError):
-                opacity = 100.0
-        opacity = max(0.0, min(100.0, opacity))
-        self._background_opacity_effect.setOpacity(opacity / 100.0)
-
-    def _load_background_pixmap(self, path: str | None):
-        """加载并应用背景图，若路径为空或无效则隐藏背景。"""
-        if not hasattr(self, "_background_label") or self._background_label is None:
-            return
-
-        path = str(path or "").strip()
-        if not path:
-            self._background_pixmap_original = None
-            self._background_label.hide()
-            return
-
-        candidate = Path(path)
-        if not candidate.is_file():
-            logger.warning(" 背景图不存在：%s", path)
-            self._background_pixmap_original = None
-            self._background_label.hide()
-            return
-
-        pixmap = QPixmap(str(candidate))
-        if pixmap.isNull():
-            logger.warning(" 无法加载背景图：%s", path)
-            self._background_pixmap_original = None
-            self._background_label.hide()
-            return
-
-        self._background_pixmap_original = pixmap
-        self._background_label.show()
-        self._update_background_pixmap()
-        self._background_label.lower()
-
-    def _update_background_pixmap(self):
-        """缩放并填充背景图。"""
-        if not hasattr(self, "_background_label") or self._background_label is None:
-            return
-
-        self._background_label.setGeometry(self.rect())
-        if not hasattr(self, "_background_pixmap_original") or not self._background_pixmap_original:
-            self._background_label.clear()
-            return
-
-        scaled = self._background_pixmap_original.scaled(
-            self.size(),
-            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self._background_label.setPixmap(scaled)
-        self._background_label.lower()
-
-    def _update_background_geometry(self):
-        """在窗口尺寸变化时同步背景尺寸。"""
-        if not hasattr(self, "_background_label") or self._background_label is None:
-            return
-        self._background_label.setGeometry(self.rect())
-        if hasattr(self, "_background_pixmap_original") and self._background_pixmap_original:
-            self._update_background_pixmap()
-
-    def _on_background_image_changed(self, path: str):
-        """响应设置界面的背景图变更。"""
-        self._load_background_pixmap(path)
-
-    def _on_background_opacity_changed(self, value: int):
-        """响应设置界面的背景透明度变更。"""
-        self._apply_background_opacity(value)
+            self.routes.on_task_start()
 
     def _translate_config_error(self, message: str) -> str:
         """翻译配置错误消息
@@ -1281,15 +622,10 @@ class MainWindow(MSFluentWindow):
 
     def connectSignalToSlot(self):
         """连接信号到槽函数。"""
-        signalBus.micaEnableChanged.connect(self._safe_set_mica_effect_enabled)
         signalBus.title_changed.connect(self.set_title)
         signalBus.set_window_title.connect(self.setWindowTitle)
         signalBus.info_bar_requested.connect(self.show_info_bar)
         signalBus.request_log_zip.connect(self._on_request_log_zip)
-        signalBus.background_image_changed.connect(self._on_background_image_changed)
-        signalBus.background_opacity_changed.connect(
-            self._on_background_opacity_changed
-        )
         signalBus.update_stopped.connect(self._on_update_stopped_main)
         signalBus.check_auto_run_after_update_cancel.connect(
             self._on_check_auto_run_after_update_cancel
@@ -1300,7 +636,7 @@ class MainWindow(MSFluentWindow):
         signalBus.focus_notification.connect(self._on_focus_notification)
         signalBus.focus_dialog.connect(self._on_focus_dialog)
         signalBus.focus_modal.connect(self._on_focus_modal)
-        self.MonitorInterface.feed.open_requested.connect(self._on_monitor_page_requested)
+        self.MonitorInterface.feed.open_requested.connect(self.routes.open_monitor)
         signalBus.controller_setup_hint_requested.connect(
             self._on_controller_setup_hint_requested
         )
@@ -1313,11 +649,6 @@ class MainWindow(MSFluentWindow):
         signalBus.multi_resource_adaptation_enabled.connect(
             self._on_multi_resource_adaptation_enabled
         )
-
-    def _maybe_switch_home_to_task(self) -> None:
-        if self.stackedWidget.currentWidget() is not self.DashboardInterface:
-            return
-        self._switch_to_interface(self.TaskInterface)
 
     def _resolve_controller_task_row_widget(self) -> QWidget | None:
         """任务列表中「控制器」所在行，用于遮罩框选。"""
@@ -1382,7 +713,7 @@ class MainWindow(MSFluentWindow):
 
     def _on_controller_setup_hint_requested(self, payload: dict) -> None:
         """控制器配置未就绪时，复用首次引导同款遮罩指向控制器。"""
-        self._switch_to_interface(self.TaskInterface)
+        self.routes.open("task")
 
         def _present_overlay() -> None:
             task_interface = getattr(self, "TaskInterface", None)
@@ -1410,7 +741,13 @@ class MainWindow(MSFluentWindow):
 
     def _on_multi_resource_adaptation_enabled(self) -> None:
         """响应设置页开启多资源适配的信号，将 BundleInterface 添加到导航栏。"""
-        self._add_bundle_interface_to_navigation()
+        self._announcement_enabled = False
+        self._announcement_pending_show = False
+        self._announcement_content = {}
+        self._pending_announcement_sections = []
+        self._announcement_signature = ""
+        self._current_welcome_text = ""
+        self.routes.show_bundles(self.BundleInterface, self.tr("Bundle"))
 
     def _check_hotkey_permission(self):
         """检测全局快捷键权限，如果不可用则禁用设置。"""
@@ -2251,18 +1588,6 @@ class MainWindow(MSFluentWindow):
                     return title
         return None
 
-    def _insert_announcement_nav_item(self):
-        """在设置入口上方插入公告按钮，并挂载点击行为。"""
-        self.navigationInterface.insertItem(
-            0,
-            "announcement_button",
-            FIF.MEGAPHONE,
-            self.tr("Announcement"),
-            onClick=self._on_announcement_button_clicked,
-            selectable=False,
-            position=NavigationItemPosition.BOTTOM,
-        )
-
     def _is_welcome_announcement_auto_show_permitted(self) -> bool:
         from app.utils.version_policy import is_welcome_announcement_auto_show_permitted
 
@@ -2304,7 +1629,7 @@ class MainWindow(MSFluentWindow):
             return
         task_interface = getattr(self, "TaskInterface", None)
         if task_interface is not None:
-            self._set_current_interface(task_interface)
+            self.routes.open(task_interface)
         self._tutorial_pending = False
         QTimer.singleShot(
             self._TUTORIAL_PAGE_SWITCH_DELAY_MS, self._start_tutorial_sequence
@@ -2420,7 +1745,7 @@ class MainWindow(MSFluentWindow):
                 task_interface is not None
                 and self.stackedWidget.currentWidget() is not task_interface
             ):
-                self._set_current_interface(task_interface)
+                self.routes.open(task_interface)
                 start_delay_ms = self._TUTORIAL_PAGE_SWITCH_DELAY_MS
         self._tutorial_pending = False
         self._tutorial_steps = self._build_tutorial_steps()
@@ -2455,7 +1780,7 @@ class MainWindow(MSFluentWindow):
             interface = step.interface_getter()
             if interface is not None:
                 if self.stackedWidget.currentWidget() is not interface:
-                    self._set_current_interface(interface)
+                    self.routes.open(interface)
                     delay_ms = self._TUTORIAL_PAGE_SWITCH_DELAY_MS
 
         QTimer.singleShot(delay_ms, self._present_current_tutorial_step)
@@ -2498,7 +1823,7 @@ class MainWindow(MSFluentWindow):
             return
         task_interface = getattr(self, "TaskInterface", None)
         if task_interface is not None:
-            self._set_current_interface(task_interface)
+            self.routes.open(task_interface)
         cfg.set(cfg.special_task_tutorial_shown, True)
         logger.info("所有教程步骤已完成，配置已记录")
 
@@ -2574,7 +1899,7 @@ class MainWindow(MSFluentWindow):
         if not should_run:
             return
         self._auto_run_scheduled = True
-        self._maybe_switch_home_to_task()
+        self.routes.on_task_start()
 
         submitter = self._startup_command_submitter
         if submitter is not None:
@@ -2910,15 +2235,7 @@ class MainWindow(MSFluentWindow):
 
     def _on_focus_notification(self, message: str):
         """处理 focus notification 渠道：推送到 OS 通知中心"""
-        if self._ensure_tray_icon() and self._tray_icon is not None:
-            self._tray_icon.showMessage(
-                self.windowTitle() or "MFW",
-                message,
-                QSystemTrayIcon.MessageIcon.Information,
-                5000,
-            )
-        else:
-            # 降级为 toast
+        if not self.tray.notify(message):
             self._on_focus_toast(message)
 
     def _on_focus_dialog(self, message: str):
@@ -3013,7 +2330,8 @@ class MainWindow(MSFluentWindow):
         super().resizeEvent(e)
         if hasattr(self, "splashScreen"):
             self.splashScreen.resize(self.size())
-        self._update_background_geometry()
+        if self.background:
+            self.background.resize()
         if hasattr(self, "_tutorial_overlay") and self._tutorial_overlay:
             self._tutorial_overlay.resize(self.size())
         if self._shutdown_overlay:
@@ -3082,9 +2400,8 @@ class MainWindow(MSFluentWindow):
         self._shutdown_ui_cleanup_completed = True
 
         cleanup_steps: list[tuple[str, Callable[[], None]]] = [
-            ("托盘图标", self._dispose_tray_icon),
-            ("主题监听器", self.themeListener.terminate),
-            ("主题监听器对象", self.themeListener.deleteLater),
+            ("托盘图标", self.tray.close),
+            ("主题监听", self.appearance.close),
         ]
         hotkey_manager = getattr(self, "_hotkey_manager", None)
         if hotkey_manager is not None:
@@ -3095,22 +2412,12 @@ class MainWindow(MSFluentWindow):
             except Exception:
                 logger.exception("关闭阶段清理%s失败", step_name)
 
-    def _save_window_geometry_if_needed(self):
-        """在关闭时保存当前窗口的位置与大小，用于下次恢复。"""
-        if not cfg.get(cfg.remember_window_geometry):
-            return
-        geo = self.geometry()
-        cfg.set(
-            cfg.last_window_geometry,
-            f"{geo.x()},{geo.y()},{geo.width()},{geo.height()}",
-        )
-
     def closeEvent(self, e):
         """关闭事件。资源清理完成前保持窗口存活，避免事件循环提前退出。"""
         if not (self._allow_window_close and self._shutdown_cleanup_completed):
             e.ignore()
-            self._save_window_geometry_if_needed()
-            self._save_last_active_page()
+            remember_geometry(self)
+            self.routes.remember()
             self._prepare_ui_shutdown()
             self._show_shutdown_overlay()
             QTimer.singleShot(0, self.clear_thread_async)
@@ -3124,9 +2431,8 @@ class MainWindow(MSFluentWindow):
         """主题更改完成时的处理。"""
         super()._onThemeChangedFinished()
 
-        # 重试
-        if self.isMicaEffectEnabled():
-            QTimer.singleShot(100, self._reapply_mica_after_theme_change)
+        if self.appearance:
+            self.appearance.on_theme_changed()
 
     def clear_thread_async(self) -> None:
         """异步等待运行和监控退出，再清理桌面服务。"""

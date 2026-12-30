@@ -103,7 +103,7 @@ def sample(args):
     async def snapshot(page, theme, width):
         setTheme(theme)
         window.resize(width, 760)
-        window._switch_to_interface(page)
+        window.routes.open(page)
         await asyncio.sleep(0.55)
         name = f"{type(page).__name__}-{theme.name}-{width}.png"
         assert window.grab().save(str(args.output / name))
@@ -126,7 +126,7 @@ def sample(args):
             results["initial_writes"] = dict(counts)
             if args.images:
                 await snapshot(window.DashboardInterface, Theme.LIGHT, 1280)
-            window._switch_to_interface(window.TaskInterface)
+            window.routes.open(window.TaskInterface)
             await asyncio.sleep(0.35)
             counts.clear()
             before = repo.load_config("A")
@@ -149,7 +149,7 @@ def sample(args):
                 for theme, width in [(Theme.LIGHT, 1280), (Theme.DARK, 960)]:
                     await snapshot(window.TaskInterface, theme, width)
                 await snapshot(window.SettingInterface, Theme.DARK, 960)
-                window._switch_to_interface(window.TaskInterface)
+                window.routes.open(window.TaskInterface)
                 await asyncio.sleep(0.5)
 
             def changed(*_):
@@ -183,9 +183,9 @@ def sample(args):
                     stamp("switch", start)
                 if args.cycles > 1:
                     rows.select_item("T0")
-                    window._switch_to_interface(window.MonitorInterface)
+                    window.routes.open(window.MonitorInterface)
                     await asyncio.sleep(0)
-                    window._switch_to_interface(window.TaskInterface)
+                    window.routes.open(window.TaskInterface)
                     await asyncio.sleep(0.3)
                     cycles.append(
                         {
