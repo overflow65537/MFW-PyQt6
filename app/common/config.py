@@ -364,11 +364,6 @@ class Config(QConfig):
     latest_update_version = ConfigItem("Update", "LatestUpdateVersion", "")
     cdk_expired_time = ConfigItem("Update", "CdkExpiredTime", -1)
 
-    # dev
-    enable_test_interface_page = ConfigItem(
-        "Dev", "enable_test_interface_page", False, BoolValidator()
-    )
-
 
 cfg = Config()
 cfg.themeMode.value = Theme.AUTO

@@ -20,8 +20,11 @@ class Preview:
 
 class RuntimeFacade:
     def __init__(
-        self, context_provider: Callable[[], RuntimeContext], manager: InstanceManager,
-        *, manual_check: Callable | None = None,
+        self,
+        context_provider: Callable[[], RuntimeContext],
+        manager: InstanceManager,
+        *,
+        manual_check: Callable | None = None,
     ):
         self._context_provider = context_provider
         self._manager = manager
@@ -78,13 +81,20 @@ class RuntimeFacade:
         return self._manager.set_multi_instance(enabled)
 
     def request_start(
-        self, config_id: str, task_id: str | None = None, *,
-        start_task_id: str | None = None, clear_logs: bool = False, target=None,
+        self,
+        config_id: str,
+        task_id: str | None = None,
+        *,
+        start_task_id: str | None = None,
+        clear_logs: bool = False,
+        target=None,
     ):
         rejection = self._check_manual(config_id, task_id or start_task_id, target)
         if rejection is not None:
+
             async def rejected():
                 return rejection
+
             return rejected()
         return self._manager.start_result(
             config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
@@ -97,39 +107,27 @@ class RuntimeFacade:
             return self._manual_check(key, task_id, target)
         return None
 
-    def run(
-        self,
-        task_id: str | None = None,
-        *,
-        start_task_id: str | None = None,
-        clear_logs: bool = False,
-    ):
-        key = self.config_id
-        rejection = self._check_manual(key, task_id or start_task_id)
-        if rejection is not None:
-            async def rejected():
-                return False
-            return rejected()
-        return self._manager.start(
-            key, task_id, start_task_id=start_task_id, clear_logs=clear_logs
-        )
-
-    def restart(self):
+    def restart(self, target):
         """Restart only the run selected at click time, after its cleanup finishes."""
         context = self.context
         run = context.run_task
-
-        rejection = self._check_manual(context.config_id)
+        rejection = self._check_manual(target.config_id, target=target)
 
         async def restart_selected():
             if rejection is not None:
-                return False
+                return rejection
+            if context.retired or self._manager.closing:
+                return StartResult(
+                    context.config_id,
+                    False,
+                    "missing" if context.retired else "closing",
+                )
             if run is not None and context.run_task is run:
                 await context.stop(manual=True)
                 await asyncio.shield(run)
-            if context.retired or context.is_running:
-                return False
-            return await self._manager.start(context.config_id)
+            if context.retired:
+                return StartResult(context.config_id, False, "missing")
+            return await self._manager.start_result(context.config_id)
 
         return restart_selected()
 
@@ -153,7 +151,9 @@ class RuntimeFacade:
     @staticmethod
     def stop_notification_thread(timeout_ms: int = 5000):
         if send_thread.isRunning():
-            while send_thread.isRunning() and not send_thread.wait_until_idle(timeout_ms / 1000):
+            while send_thread.isRunning() and not send_thread.wait_until_idle(
+                timeout_ms / 1000
+            ):
                 continue
             while not send_thread.stop(timeout_ms):
                 continue

@@ -75,11 +75,11 @@ def test_invalid_draft_blocks_all_manual_starts_before_cleanup(form):
     c, _, binding = form
     assert not c.options.edit(binding, field("account"), "bad")
     with (
-        patch.object(c._instances, "start", AsyncMock()) as start,
+        patch.object(c._instances, "start_result", AsyncMock()) as start,
         patch.object(c.runtime.context, "stop", AsyncMock()) as stop,
     ):
-        assert not asyncio.run(c.runtime.run())
-        assert not asyncio.run(c.runtime.restart())
+        assert not asyncio.run(c.runtime.request_start("A"))
+        assert not asyncio.run(c.runtime.restart(c.tasks.target))
         assert not asyncio.run(c.runtime.request_start("A", "T", target=c.tasks.target))
         assert not asyncio.run(
             c.runtime.request_start("A", start_task_id="T", target=c.tasks.target)

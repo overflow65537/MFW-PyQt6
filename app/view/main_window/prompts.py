@@ -20,7 +20,6 @@ class WindowPrompts(QObject):
         self._trust = None
         signals.runtime_message.connect(self.display)
         signalBus.info_bar_requested.connect(self.show_info_bar)
-        signalBus.focus_modal.connect(self.modal)
         runtime.set_confirmation_handler(self.confirm)
 
     def show_pending(self, pending):
@@ -45,11 +44,6 @@ class WindowPrompts(QObject):
             self._dialog(text, modal=channel == "modal")
         else:
             self.show_info_bar(channel, text)
-
-    @Slot(str)
-    def modal(self, text):
-        if not self._closed:
-            self._dialog(text, modal=True)
 
     def _dialog(self, text, *, modal):
         key = (text, modal)

@@ -12,6 +12,7 @@ from app.desktop.runtime_context import (
 from app.desktop.signals import ViewSignalBus
 from app.presentation.monitor.controls import MonitorControls
 from app.presentation.task.logs import RuntimeLogBinding
+from app.presentation.task.run_controls import RunControlsViewModel
 from app.view.monitor import MonitorSession
 from app.view.monitor_interface.monitor_interface import MonitorInterface
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
@@ -276,26 +277,29 @@ def test_debug_and_task_logs_follow_the_same_bounded_history(editor, monkeypatch
     logs.append("INFO", "middle")
     logs.append("INFO", "**new**")
     task = LogoutputWidget(coordinator)
-    debug = TestInterface(coordinator)
+    controls = RunControlsViewModel(coordinator.runtime, coordinator.view_signals)
+    controls.bind()
+    debug = TestInterface(coordinator, controls=controls, replay=Mock())
     try:
         assert len(task._log_items) == 2
         assert task._log_items[-1]._data.has_rich_content
-        assert debug._log_view.blockCount() == 3
+        assert debug.log_view.blockCount() == 3
         kept = task._log_items[-1]
         logs.append("INFO", "live")
         assert task._log_items[0] is kept
         assert coordinator.select_config("B")
         assert not task._log_items
-        assert not debug._log_view.toPlainText()
+        assert not debug.log_view.toPlainText()
         logs.append("INFO", "background")
         assert not task._log_items
         assert coordinator.select_config("A")
         assert len(task._log_items) == 2
-        assert debug._log_view.toPlainText().count("background") == 1
+        assert debug.log_view.toPlainText().count("background") == 1
         task.clear_log()
         assert not logs.entries
         assert not task._log_items
-        assert not debug._log_view.toPlainText()
+        assert not debug.log_view.toPlainText()
     finally:
         task.deleteLater()
         debug.deleteLater()
+        controls.unbind()

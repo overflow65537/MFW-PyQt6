@@ -11,7 +11,6 @@ from app.view.monitor_interface import MonitorInterface
 from app.view.schedule_interface.schedule_interface import ScheduleInterface
 from app.view.setting_interface.setting_interface import SettingInterface
 from app.view.task_interface.task_interface_logic import TaskInterface
-from app.view.test_interface.test_interface import TestInterface
 
 
 class DesktopPages(QObject):
@@ -35,8 +34,12 @@ class DesktopPages(QObject):
         routes.add("monitor", self.monitor, FIF.PROJECTOR, self.tr("Monitor"))
         self.schedule = ScheduleInterface(services)
         routes.add("schedule", self.schedule, FIF.CALENDAR, self.tr("Schedule"))
-        if developer or cfg.get(cfg.enable_test_interface_page):
-            self.test = TestInterface(services)
+        if developer:
+            from app.view.test_interface.test_interface import TestInterface
+
+            self.test = TestInterface(
+                services, controls=self.tasks.run_controls, replay=window.tutorial.replay
+            )
             routes.add("test", self.test, FIF.MEGAPHONE, self.tr("test_interface"))
         self.bundles = None
         self.settings = SettingInterface(services, hotkeys=hotkeys)

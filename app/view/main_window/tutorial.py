@@ -16,7 +16,6 @@ from PySide6.QtWidgets import QWidget
 from qfluentwidgets import BodyLabel
 
 from app.common.config import cfg
-from app.common.signal_bus import signalBus
 from app.utils.logger import logger
 
 
@@ -179,7 +178,6 @@ class Tutorial(QObject):
         self.hints = None
         signals.active_runtime_changed.connect(self.bind)
         routes.visited.connect(self._visit)
-        signalBus.tutorial_replay_requested.connect(self.replay)
         self.bind()
 
     @Slot()

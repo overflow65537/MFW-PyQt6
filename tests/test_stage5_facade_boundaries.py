@@ -152,18 +152,18 @@ class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
                                        is_running=True, stop=AsyncMock(return_value=True),
                                        monitor=Mock(), logs=Mock(), subscribe=AsyncMock(),
                                        unsubscribe=AsyncMock(), core=Mock(), statuses={"a":"running"})
-        self.manager = Mock(start=AsyncMock(return_value=True))
+        self.manager = Mock(start_result=AsyncMock(return_value=True))
         self.facade = RuntimeFacade(lambda: self.context, self.manager)
 
     async def test_runtime_operations_capture_origin_before_await(self):
-        run = self.facade.run("a")
+        run = self.facade.request_start("A", "a")
         stop = self.facade.stop()
         origin = self.context
         self.context = SimpleNamespace(config_id="B")
         self.assertTrue(await run)
         self.assertTrue(await stop)
         origin.stop.assert_awaited_once_with(manual=True)
-        self.manager.start.assert_awaited_once_with("A", "a", start_task_id=None, clear_logs=False)
+        self.manager.start_result.assert_awaited_once_with("A", "a", start_task_id=None, clear_logs=False)
 
     async def test_stale_stop_cannot_cancel_next_run(self):
         stop = self.facade.stop()

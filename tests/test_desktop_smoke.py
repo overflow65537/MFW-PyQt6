@@ -37,6 +37,10 @@ def test_direct_run_switches_and_dispatches_once(tmp_path):
     assert "STARTUP A ONCE" in _run_desktop(tmp_path, "startup")
 
 
+def test_developer_entry_reuses_commands_and_replays_tutorial(tmp_path):
+    assert "DEVELOPER OK" in _run_desktop(tmp_path, "developer")
+
+
 def _exercise_window():
     import asyncio
     import faulthandler
@@ -58,6 +62,7 @@ def _exercise_window():
     from qfluentwidgets import Theme, setTheme
 
     from app.core.runner.maafw import TaskRunResult
+    from mfw_cli import parse_startup_cli
 
     for k in "AB":
         repo = write_case(root, k, trusted=(k == "A"))
@@ -69,6 +74,8 @@ def _exercise_window():
     settings.update(
         {
             "Update": {"auto_update": False},
+            # Old preferences must not expose developer controls at normal startup.
+            "Dev": {"enable_test_interface_page": True},
             "Compatibility": {"multi_instance_enabled": True},
             "Privacy": {"telemetry_enabled": False},
             "General": {"special_task_tutorial_shown": True},
@@ -149,6 +156,42 @@ def _exercise_window():
                 flush=True,
             )
             assert c.runtime.config_id == "A"
+            assert hasattr(w.pages, "test") == (mode == "developer")
+            if mode == "developer":
+                w.routes.open("test")
+                debug = w.pages.test
+                await wait_for(lambda: debug.isVisible(), "developer page")
+                debug.switch_button.click()
+                await wait_for(lambda: debug.target.config_id == "B", "debug B")
+                debug.switch_button.click()
+                await wait_for(lambda: debug.target.config_id == "A", "debug A")
+                debug.run_button.click()
+                debug.run_button.click()
+                await wait_for(a[1].is_set, "started via developer page")
+                assert not debug.run_button.isEnabled()
+                a[0].run_task.assert_called_once()
+                await wait_for(debug.restart_button.isEnabled, "ready to restart")
+                debug.restart_button.click()
+                debug.restart_button.click()
+                await wait_for(
+                    lambda: a[0].run_task.call_count == 2 and not c.runtime.is_running,
+                    "one restart after stop",
+                )
+                assert debug.log_view.toPlainText()
+                assert debug.run_button.isEnabled()
+                b[0].run_task.assert_not_called()
+                debug.replay_button.click()
+                await wait_for(lambda: w.tutorial.overlay is not None, "tutorial")
+                first = w.tutorial.overlay
+                debug.replay_button.click()
+                await wait_for(
+                    lambda: w.tutorial.overlay is not None and w.tutorial.overlay is not first,
+                    "replay from beginning",
+                )
+                print("DEVELOPER OK", flush=True)
+                success = True
+                w.close()
+                return
             if mode == "startup":
                 await wait_for(a[1].is_set, "CLI startup")
                 await dispatcher.wait_idle()
@@ -409,7 +452,11 @@ def _exercise_window():
     ):
         from app.desktop.app_command_dispatcher import AppCommandDispatcher
         dispatcher = AppCommandDispatcher(loop)
-        w = create_window(loop, dispatcher, SimpleNamespace(direct_run=mode == "startup", config_id="A" if mode == "startup" else None, enable_dev=False))
+        options, _, _ = parse_startup_cli({
+            "startup": ["--config-id=A", "--direct-run"],
+            "developer": ["--dev"],
+        }.get(mode, []))
+        w = create_window(loop, dispatcher, options)
         w.show()
         app.aboutToQuit.connect(loop.stop)
         with loop:
@@ -432,6 +479,8 @@ def _exercise_window():
 
         completed = w.exit_flow.completed
         pages = [w.pages.tasks, w.pages.schedule, w.pages.monitor, w.pages.home, w.pages.settings]
+        if mode == "developer":
+            pages.append(w.pages.test)
         if w.pages.bundles is not None:
             pages.append(w.pages.bundles)
         dispose_window(w)

@@ -22,7 +22,8 @@ MFW-ChainFlow Assistant
 MFW-ChainFlow Assistant 信号总线
 作者:overflow65537
 """
-from PySide6.QtCore import Signal, QObject
+
+from PySide6.QtCore import QObject, Signal
 
 
 class SignalBus(QObject):
@@ -30,10 +31,6 @@ class SignalBus(QObject):
 
     micaEnableChanged = Signal(bool)  # Mica效果开关信号
 
-    # 主布局中的配置切换和选项切换
-    change_task_flow = Signal(dict)  # 切换任务列表
-    show_option = Signal(dict)  # 显示选项
-    agent_info = Signal(dict)  # 智能体信息
     title_changed = Signal()  # 窗口标题改变
     background_image_changed = Signal(str)
     home_cover_image_changed = Signal(str)
@@ -42,12 +39,8 @@ class SignalBus(QObject):
     # 显示 InfoBar 的请求
     info_bar_requested = Signal(str, str)  # (level, message)
 
-    # Immediate update prompt from the legacy updater until Desktop takes over.
-    focus_modal = Signal(str)
     log_zip_started = Signal()  # 日志打包开始
     log_zip_finished = Signal()  # 日志打包结束
-
-    config_changed = Signal(str)  # (config_id)
 
     # 由信息输出组件发射，外部模块处理
     request_log_zip = Signal()  # 请求生成日志压缩包
@@ -56,9 +49,6 @@ class SignalBus(QObject):
 
     # 请求将任务页三栏布局恢复为默认 1:1:1
     task_interface_layout_reset_requested = Signal()
-
-    # 开发调试：重新播放首次引导教程
-    tutorial_replay_requested = Signal()
 
 
 signalBus = SignalBus()

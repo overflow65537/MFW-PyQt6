@@ -186,16 +186,16 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.native.release.assert_called_once()
 
     async def test_restart_waits_for_cleanup_and_stays_on_selected_configuration(self):
-        from app.desktop.facade.runtime_facade import RuntimeFacade
+        from app.desktop.contracts import EditorTarget
 
         self.trust_both()
         entered, _ = self.block(self.native)
         current = self.a
         runtime = RuntimeFacade(lambda: current, self.manager)
-        self.assertTrue(await runtime.run())
+        self.assertTrue(await runtime.request_start("A"))
         await self.wait_for(entered)
         original = self.a.run_task
-        restart = runtime.restart()
+        restart = runtime.restart(EditorTarget("A", 1))
         current = self.b
         self.assertTrue(await asyncio.wait_for(restart, 4))
         self.assertTrue(original.done())

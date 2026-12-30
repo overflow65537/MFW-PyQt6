@@ -37,7 +37,7 @@ def derive_run_controls(
         reason = "missing"
     elif active != occupied or phase in (RuntimeState.STOPPING, RuntimeState.FINISHING):
         reason = "finishing"
-    elif (key, action) in pending:
+    elif (key, action) in pending or (key, "restart") in pending:
         reason = "pending"
     elif active:
         reason = ""
@@ -119,6 +119,14 @@ class RunControlsViewModel(QObject):
                 start_task_id=task_id if from_here else None,
                 target=target,
             ),
+        )
+
+    def restart(self, target):
+        self.refresh()
+        if self.state.config_id != target.config_id or not self.state.enabled:
+            return None
+        return self._submit(
+            (target.config_id, "restart"), lambda: self._runtime.restart(target)
         )
 
     def stop(self):
