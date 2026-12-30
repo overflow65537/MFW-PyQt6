@@ -85,9 +85,13 @@ def repair_paths(repo: JsonConfigRepository):
         if len(matches) == 1:
             item["path"] = "./" + matches[0].relative_to(root).as_posix()
     if candidate != original and not repo.save_main_config(
-        candidate, original=original
+        candidate, original=original, require_unchanged=True
     ):
-        raise OSError(repo.main_config_path)
+        # If another writer corrected the paths, startup will read its fresh
+        # index next. Never replace that correction with an earlier scan.
+        if repo.load_main_config() == original:
+            raise OSError(repo.main_config_path)
+        logger.warning("Skipped path repair because the configuration index changed")
 
 
 class BundleCatalog(QObject):

@@ -151,6 +151,24 @@ def test_repair_matches_unique_identity_and_keeps_ambiguous_entries(editor, tmp_
     assert repo.load_main_config()["bundle"]["A"]["path"] == "bundle A"
 
 
+def test_path_repair_cannot_overwrite_a_concurrent_correction(editor, tmp_path):
+    _, repo, _ = editor
+    (tmp_path / "bundle B/interface.json").unlink()
+    incoming(tmp_path, "B", "bundle/auto")
+    incoming(tmp_path, "B", "manual")
+    save = repo.save_main_config
+    index = repo.load_main_config()
+    index["bundle"]["B"]["path"] = "./manual"
+
+    def commit(candidate, **kw):
+        assert save(index)
+        return save(candidate, **kw)
+
+    with patch.object(repo, "save_main_config", side_effect=commit):
+        repair_paths(repo)
+    assert repo.load_main_config() == index
+
+
 def test_shutdown_cancels_pending_copy_and_waits_before_return(
     catalog, tmp_path, editor
 ):

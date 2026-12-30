@@ -90,7 +90,6 @@ class ConfigService(ConfigDefaults):
         self.repo = config_repo
         self.signal_bus = signal_bus
         self._main_config: Optional[Dict[str, Any]] = None
-        self._config_changed_callback: Optional[Callable[[str], None]] = None
         # 首次无主配置：仅「Default Config」一条时，供协调器再按 preset 追加子配置
         self._bootstrap_without_curr_config: bool = False
         # 首次无主配置：interface 有可物化 preset 时，已创建 N 条子配置，供协调器逐条 init + apply_preset
@@ -162,10 +161,6 @@ class ConfigService(ConfigDefaults):
             return True
         return False
 
-    def register_on_change(self, callback: Callable[[str], None]) -> None:
-        """注册配置变更回调，供服务协调器触发内部同步。"""
-        self._config_changed_callback = callback
-
     def load_main_config(self) -> bool:
         """加载主配置。"""
         self._main_config = self.repo.load_main_config()
@@ -175,38 +170,27 @@ class ConfigService(ConfigDefaults):
     def index_is_current(self):
         return self.repo.load_main_config() == self._original_index
 
-    def save_main_config(self) -> bool:
-        """保存主配置"""
-        if self._main_config is None:
-            print("没有主配置可保存")
-            return False
-
-        if not self.repo.save_main_config(self._main_config, original=self._original_index):
-            return False
-        self._original_index = deepcopy(self._main_config)
-        return True
-
     @property
     def current_config_id(self) -> str:
         """获取当前配置ID"""
         return self._main_config.get("curr_config_id", "") if self._main_config else ""
 
-    @current_config_id.setter
-    def current_config_id(self, value: str) -> None:
-        self.select(value)
-
     def _replace_index(self, candidate: dict) -> bool:
+        """Publish the candidate only after its exact on-disk predecessor was replaced."""
         if self.editing_blocked:
             return False
-        previous = self._main_config
-        self._main_config = candidate
         try:
-            if self.save_main_config():
-                return True
-        except Exception:
+            if not self.repo.save_main_config(
+                candidate, original=self._original_index, require_unchanged=True
+            ):
+                logger.warning("Configuration index changed or could not be saved")
+                return False
+        except (OSError, RuntimeError, TypeError, ValueError):
             logger.exception("Could not save configuration index")
-        self._main_config = previous
-        return False
+            return False
+        self._main_config = candidate
+        self._original_index = deepcopy(candidate)
+        return True
 
     def select(self, value: str, *, remove: str | None = None) -> bool:
         """Stage the editor, persist the index, then hand over the prepared objects."""
@@ -226,7 +210,7 @@ class ConfigService(ConfigDefaults):
             return candidate == previous or self._replace_index(candidate)
         try:
             activate = self.prepare_activation(value) if self.prepare_activation else None
-        except Exception:
+        except Exception:  # noqa: BLE001 - any resource loader failure must keep the prior editor
             logger.exception("Failed to prepare configuration %s", value)
             return False
 
@@ -237,8 +221,6 @@ class ConfigService(ConfigDefaults):
         try:
             if activate:
                 activate()
-            elif self._config_changed_callback:
-                self._config_changed_callback(value)
         except Exception:
             self.revision -= 1
             logger.exception("Failed to activate configuration %s", value)
@@ -289,7 +271,7 @@ class ConfigService(ConfigDefaults):
                 if not self._replace_index(candidate):
                     self._remove_unindexed_file(config_id)
                     return False
-        except Exception:
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError, AttributeError):
             logger.exception("Could not save configuration %s", config_id)
             return False
         # Adopt device fields and run counters merged during this write.

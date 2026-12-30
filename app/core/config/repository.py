@@ -159,10 +159,18 @@ class JsonConfigRepository:
                 temporary.unlink(missing_ok=True)
 
     def save_main_config(
-        self, config_data: Json, *, original: Json | None = None
+        self,
+        config_data: Json,
+        *,
+        original: Json | None = None,
+        require_unchanged: bool = False,
     ) -> bool:
+        """A prepared editor can only commit against the exact index it read."""
         with write_lock(self.main_config_path):
-            if original is not None:
+            if require_unchanged:
+                if original is None or original != self.load_main_config():
+                    return False
+            elif original is not None:
                 config_data = merge_edits(
                     original, config_data, self.load_main_config()
                 )

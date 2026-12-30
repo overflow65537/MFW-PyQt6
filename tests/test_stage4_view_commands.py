@@ -1,9 +1,10 @@
 import unittest
+from unittest.mock import Mock
 
 from app.core.item import ConfigItem, TaskItem
+from app.desktop.config_service import ConfigService
 from app.desktop.contracts import EditorTarget
 from app.desktop.signals import EditorSignals
-from app.desktop.config_service import ConfigService
 from app.desktop.task_service import TaskService
 from app.view.task_interface.components.list_widget import TaskDragListWidget
 
@@ -65,18 +66,18 @@ class Stage4ServiceCommandTests(unittest.TestCase):
         self.assertEqual(1, service.update_calls)
 
     def test_config_selection_save_failure_restores_previous_id(self):
-        service = ConfigService.__new__(ConfigService)
-        service._main_config = {
+        repo = Mock()
+        repo.load_main_config.return_value = {
             "curr_config_id": "config-a",
             "config_list": ["config-a", "config-b"],
         }
-        service.save_main_config = lambda: False
-        service._config_changed_callback = None
-        service.signal_bus = EditorSignals()
+        repo.save_main_config.return_value = False
+        service = ConfigService(repo, EditorSignals())
         received: list[str] = []
         service.signal_bus.config_changed.connect(received.append)
 
-        service.current_config_id = "config-b"
+        self.assertFalse(service.select("config-b"))
+        repo.save_main_config.assert_called_once()
 
         self.assertEqual("config-a", service.current_config_id)
         self.assertEqual([], received)

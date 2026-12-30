@@ -46,6 +46,52 @@ def test_switch_failure_keeps_previous_editor(editor, failure, tmp_path):
     assert not next(t for t in repo.get("A").tasks if t.item_id == "T").is_checked
 
 
+def test_switch_does_not_publish_candidate_while_saving(editor):
+    c, repo, signals = editor
+    seen = []
+
+    def refuse(candidate, **_):
+        seen.append(
+            (
+                c.configs.current_config_id,
+                c.runtime.config_id,
+                candidate["curr_config_id"],
+            )
+        )
+        return False
+
+    with patch.object(c._config_repo, "save_main_config", side_effect=refuse):
+        assert not c.select_config("B")
+    assert seen == [("A", "A", "B")]
+    assert repo.load_main_config()["curr_config_id"] == "A"
+    assert not signals
+
+
+@pytest.mark.parametrize("change", ["removed", "moved"])
+def test_switch_rejects_index_changed_after_preparing_the_target(editor, change):
+    c, repo, signals = editor
+    save = c._config_repo.save_main_config
+    concurrent = repo.load_main_config()
+    if change == "removed":
+        # A leftover file is possible if another application couldn't unlink it.
+        concurrent["config_list"].remove("B")
+    else:
+        concurrent["bundle"]["B"]["path"] = "replaced"
+
+    def commit(candidate, **kw):
+        assert repo.save_main_config(concurrent)
+        return save(candidate, **kw)
+
+    with patch.object(c._config_repo, "save_main_config", side_effect=commit):
+        assert not c.select_config("B")
+    QApplication.processEvents()
+    assert not signals
+    assert repo.load_main_config() == concurrent
+    assert c.configs.current_config_id == c.runtime.config_id == "A"
+    assert c.interface_api.data["name"] == "project A"
+    assert c.options.current_task_id == "T"
+
+
 def test_success_rebinds_existing_facades_exactly_once(editor):
     c, repo, signals = editor
     tasks, options, interface = c.tasks, c.options, c.interface_api

@@ -347,7 +347,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             interface_task_list_materialized=True,
         )
         self.configs.save_config("other", other)
-        self.configs.current_config_id = "other"
+        self.assertTrue(self.configs.select("other"))
         interface = _interface()
         interface["task"][0]["option"] = ["different"]
         interface["option"]["different"] = {"cases": [{"name": "v"}]}
