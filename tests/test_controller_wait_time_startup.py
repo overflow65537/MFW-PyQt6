@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import time
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,40 +12,16 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
-from app.desktop.signals import EditorSignals
+from controller_case import controller_coordinator
 from pathlib import Path
 from app.core.device.connection import Connector
 from app.core.plan import DeviceSpec
-from app.desktop.option_service import OptionService
 from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
     ControllerSettingWidget,
 )
 
 WIN32 = "Win32-Window"
 ANDROID = "Android"
-
-
-class _FakeTaskService:
-    def __init__(self, task: TaskItem, interface: dict):
-        self.task = task
-        self.interface = interface
-        self.updates = 0
-
-    def get_task(self, task_id: str):
-        return self.task if task_id == _CONTROLLER_ else None
-
-    def update_task(self, task: TaskItem) -> bool:
-        self.updates += 1
-        return True
-
-    def refresh_hidden_flags(self) -> None:
-        pass
-
-    def get_current_speedrun_config(self):
-        return {}
-
-    def build_speedrun_config(self, name, existing):
-        return existing or {}
 
 
 class ControllerWaitTimePersistenceTests(unittest.TestCase):
@@ -82,16 +57,8 @@ class ControllerWaitTimePersistenceTests(unittest.TestCase):
             is_checked=True,
             task_option=task_option,
         )
-        task_service = _FakeTaskService(task, interface)
-        service = OptionService(task_service, EditorSignals())
-        service.select_task(_CONTROLLER_)
-        coordinator = SimpleNamespace(
-            interface_api=SimpleNamespace(data=interface),
-            options=service,
-        )
+        coordinator = controller_coordinator(task, interface)
         widget = ControllerSettingWidget(coordinator, QVBoxLayout())
-        widget._toggle_description = lambda visible: None
-        widget._set_description = lambda text, has_options=False: None
         widget.create_settings()
         self.app.processEvents()
         return widget, task

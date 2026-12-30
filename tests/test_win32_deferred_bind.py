@@ -13,13 +13,12 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
-from app.desktop.signals import EditorSignals
+from controller_case import controller_coordinator
 import asyncio
 from pathlib import Path
 from app.core.device.connection import Connector
 from app.core.model import CoreError
 from app.core.plan import DeviceSpec
-from app.desktop.option_service import OptionService
 from app.core.utils.win32_methods import (
     resolve_win32_input_method,
     resolve_win32_screencap_method,
@@ -159,27 +158,6 @@ class Win32DeferredBindConnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("win32_program_path_empty", self.hints[-1]["reason"])
 
 
-class _UiTaskService:
-    def __init__(self, task: TaskItem, interface: dict):
-        self.task = task
-        self.interface = interface
-
-    def get_task(self, task_id: str):
-        return self.task if task_id == _CONTROLLER_ else None
-
-    def update_task(self, task: TaskItem) -> bool:
-        return True
-
-    def refresh_hidden_flags(self) -> None:
-        pass
-
-    def get_current_speedrun_config(self):
-        return {}
-
-    def build_speedrun_config(self, name, existing):
-        return existing or {}
-
-
 class Win32DeferredBindUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -193,15 +171,8 @@ class Win32DeferredBindUiTests(unittest.TestCase):
             is_checked=True,
             task_option={"controller_type": ANDROID},
         )
-        service = OptionService(_UiTaskService(task, interface), EditorSignals())
-        service.select_task(_CONTROLLER_)
-        coordinator = SimpleNamespace(
-            interface_api=SimpleNamespace(data=interface),
-            options=service,
-        )
+        coordinator = controller_coordinator(task, interface)
         widget = ControllerSettingWidget(coordinator, QVBoxLayout())
-        widget._toggle_description = lambda visible: None
-        widget._set_description = lambda text, has_options=False: None
         widget.create_settings()
         self.app.processEvents()
         return widget, task

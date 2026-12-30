@@ -1,7 +1,7 @@
 from typing import Dict, Any, Type, TYPE_CHECKING
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout
 from PySide6.QtGui import QIntValidator
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Signal
 from qfluentwidgets import (
     BodyLabel,
     CheckBox,
@@ -553,16 +553,20 @@ class ControllerSettingWidget(QWidget):
             mapping_data.get("window_regex"),
         )
 
+    description_changed = Signal(str)
+
     def __init__(
         self,
         service_coordinator: "ServiceCoordinator",
-        parent_layout: QVBoxLayout,
+        parent_layout: QVBoxLayout | None = None,
         parent=None,
     ):
         """初始化控制器设置组件"""
         super().__init__(parent)
         self.service_coordinator = service_coordinator
-        self.parent_layout = parent_layout
+        self.parent_layout = parent_layout if parent_layout is not None else QVBoxLayout(self)
+        if parent_layout is None:
+            self.parent_layout.setContentsMargins(0, 0, 0, 0)
         self.current_config: Dict[str, Any] = {}
         self._syncing = False
         self.show_hide_option = bool(cfg.get(cfg.show_advanced_startup_options))
@@ -705,7 +709,6 @@ class ControllerSettingWidget(QWidget):
         self._syncing = True
         try:
             self._clear_options()
-            self._toggle_description(False)
             self.show_hide_option = bool(cfg.get(cfg.show_advanced_startup_options))
 
             # 创建控制器选择下拉框
@@ -779,18 +782,6 @@ class ControllerSettingWidget(QWidget):
             ctrl_combo.blockSignals(True)
             ctrl_combo.setCurrentIndex(matched_idx)
             ctrl_combo.blockSignals(False)
-
-            # 设置控制器描述到公告页面
-            if hasattr(self, "_set_description") and self._set_description:
-                description = self.current_controller_info.get("description", "")
-                self._set_description(description, has_options=True)
-                # 如果有描述，显示描述区域
-                if (
-                    description
-                    and hasattr(self, "_toggle_description")
-                    and self._toggle_description
-                ):
-                    self._toggle_description(True)
 
             # 强制调用刷新函数，确保界面更新（即使索引没有变化）
             self._on_controller_type_changed(matched_label)
@@ -2403,25 +2394,7 @@ class ControllerSettingWidget(QWidget):
         ctrl_combox: ComboBox = self.resource_setting_widgets["ctrl_combo"]
         apply_fluent_tooltip(ctrl_combox, ctrl_info["description"])
 
-        # 设置控制器描述到公告页面
-        if hasattr(self, "_set_description") and self._set_description:
-            description = ctrl_info.get("description", "")
-            self._set_description(description, has_options=True)
-
-        # 刷新资源下拉框（通过回调或直接调用）
-        callback = getattr(self, "_on_controller_changed_callback", None)
-        if callback:
-            # 检查是否在初始化阶段（_syncing 为 True 表示正在初始化）
-            is_initializing = self._syncing
-            # 如果回调支持 is_initializing 参数，传递它；否则只传递 label
-            import inspect
-
-            if len(inspect.signature(callback).parameters) > 1:
-                callback(label, is_initializing)
-            else:
-                callback(label)
-        elif hasattr(self, "_fill_resource_option"):
-            getattr(self, "_fill_resource_option")()
+        self.description_changed.emit(ctrl_info.get("description", "") or "")
 
         # 显示/隐藏对应的子选项
         if new_type == "adb":

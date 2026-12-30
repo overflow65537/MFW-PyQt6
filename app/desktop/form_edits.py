@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QCoreApplication
 
-from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_
+from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
 from app.desktop.contracts import EditorTarget, FormField, FormTarget
 from app.desktop.option_fields import InvalidField, InvalidInput, patch_value
 from app.desktop.option_service import OptionService
@@ -97,6 +97,9 @@ class FormEdits:
         for key, text in self._drafts.items():
             if key.field.area != area or key != _Address.for_form(target, key.field):
                 continue
+            if area in ("action", "rule"):
+                values[key.field.path[0]] = text
+                continue
             try:
                 schema, _ = self._tree(key)
                 values.update(
@@ -108,6 +111,14 @@ class FormEdits:
 
     def _write(self, key, value):
         service = self.service
+        if (
+            key.field.area == "action"
+            and key.task_id == POST_ACTION
+            and len(key.field.path) == 1
+        ):
+            return service.change_post_action(key.field.path[0], value)
+        if key.field.area == "rule" and key.field.path == ("expression",):
+            return service.save_expression(key.task_id, value)
         schema, saved = self._tree(key)
         patch = patch_value(schema, saved, key.field, value)
         area = key.field.area
@@ -137,6 +148,23 @@ class FormEdits:
             "FormEdits", "Could not save {0}. Check this field before starting."
         )
         self.service.signal_bus.editor_error.emit(message.format(key.field.label))
+
+    def command(self, target: FormTarget, field: str, command, *args):
+        """Apply a non-text command only to the mounted form."""
+        configs = self.service.task_service.config_service
+        if (
+            self.binding != target
+            or not target.task_id
+            or not configs.accepts(target.editor)
+        ):
+            return False
+        try:
+            if command(*args):
+                return True
+        except Exception as exc:  # noqa: BLE001 - the form restores its last committed choice
+            logger.warning("Option command failed (%s)", type(exc).__name__)
+        self._notify(_Address.for_form(target, FormField((field,))))
+        return False
 
     def edit(self, target: FormTarget, field: FormField, value):
         key = _Address.for_form(target, field)

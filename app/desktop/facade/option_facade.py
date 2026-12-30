@@ -1,10 +1,11 @@
 from typing import Any
 
-from app.desktop.facade._snapshot import snapshot
+from app.common.constants import _RESOURCE_
 from app.core.item import TaskItem
-from app.desktop.option_service import OptionService
-from app.desktop.form_edits import FormEdits
 from app.desktop.contracts import FormField, FormTarget
+from app.desktop.facade._snapshot import snapshot
+from app.desktop.form_edits import FormEdits
+from app.desktop.option_service import OptionService
 
 
 class OptionFacade:
@@ -138,33 +139,45 @@ class OptionFacade:
     ) -> dict[str, Any]:
         return snapshot(self._service.normalize_post_action(snapshot(action)))
 
-    def update_post_action(self, action: dict[str, Any]) -> bool:
-        return self._service.update_post_action(snapshot(action))
-
     def get_current_speedrun_config(self) -> dict[str, Any]:
         return snapshot(self._service.get_current_speedrun_config())
 
     def get_current_run_rule_state(self) -> dict[str, Any]:
         return snapshot(self._service.get_current_run_rule_state())
 
-    def update_speedrun_config(self, config: dict[str, Any]) -> bool:
-        return self._service.update_speedrun_config(snapshot(config))
-
-    def update_setting_options(self, options: dict[str, Any]) -> bool:
-        return self._service.update_setting_options(snapshot(options))
-
-    def update_resource_selection(self, resource_name: str) -> bool:
-        return self._service.update_resource_selection(resource_name)
-
-    def update_resource_options(
-        self,
-        resource_options: dict[str, Any],
-        active_option_names: list[str],
-    ) -> bool:
-        return self._service.update_resource_options(
-            snapshot(resource_options),
-            list(active_option_names),
+    def update_speedrun_config(self, target: FormTarget, config: dict) -> bool:
+        if target != self.binding:
+            return False
+        candidate = snapshot(config)
+        saved = self.get_current_speedrun_config()
+        if not saved:
+            return False
+        # The expression is independently validated and may have a failed draft.
+        candidate["rule"]["expression"] = saved["rule"]["expression"]
+        return self._edits.command(
+            target, "Run rule", self._service.update_speedrun_config, candidate
         )
+
+    def resources(self):
+        return snapshot(self._service.compatible_resources())
+
+    def update_resource_selection(self, target: FormTarget, resource_name: str) -> bool:
+        if target.task_id != _RESOURCE_ or not any(
+            item["name"] == resource_name for item in self.resources()
+        ):
+            return False
+        return self._edits.command(
+            target, "Resource", self._service.update_resource_selection, resource_name
+        )
+
+    def scoped_form(self, area: str) -> dict:
+        return snapshot(self._service.scoped_form(area))
+
+    def pretask_form(self):
+        return snapshot(self._service.pretask_form())
+
+    def pretask_values(self):
+        return self._service.pretask_values(self.get_options())
 
     def get_task(self, task_id: str) -> TaskItem | None:
         return snapshot(self._service.task_service.get_task(task_id))

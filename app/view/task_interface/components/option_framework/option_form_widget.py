@@ -54,7 +54,7 @@ class OptionFormWidget(QWidget):
         self.form_structure = form_structure
         
         # 清空现有的选项项
-        self._clear_options()
+        self.clear()
         
         # 遍历表单结构，创建选项项
         for key, item_config in form_structure.items():
@@ -86,7 +86,7 @@ class OptionFormWidget(QWidget):
         if config:
             self.apply_config(config)
     
-    def _clear_options(self):
+    def clear(self):
         """清空所有选项项"""
         # 先断开所有信号连接，防止在清理过程中触发不必要的信号
         for option_item in list(self.option_items.values()):

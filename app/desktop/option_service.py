@@ -493,6 +493,30 @@ class OptionService:
             normalized["target_config"] = ""
         return normalized
 
+    def change_post_action(self, field: str, value: object) -> bool:
+        task = self.task_service.get_task(POST_ACTION)
+        if not task or field not in _POST_ACTION_KEYS:
+            return False
+        action = self.normalize_post_action(task.task_option.get("post_action"))
+        if field in ("program_path", "program_args"):
+            if not isinstance(value, str):
+                return False
+        elif field == "target_config":
+            if not action["run_other"] or not self.task_service.config_service.get_config(value):
+                return False
+        elif not isinstance(value, bool):
+            return False
+        elif field not in ("none", "always_run") and value:
+            action["none"] = False
+            if field in _POST_ACTION_EXCLUSIVE_EXIT_GROUP:
+                for other in _POST_ACTION_EXCLUSIVE_EXIT_GROUP:
+                    action[other] = other == field
+                if field == "run_other" and not action["target_config"]:
+                    choices = self.task_service.config_service.list_configs()
+                    action["target_config"] = next((v["item_id"] for v in choices), "")
+        action[field] = value
+        return self.update_post_action(action)
+
     def update_post_action(self, action: Dict[str, Any]) -> bool:
         """规范化并保存 Post-Action，一次写入对应一次域事件。"""
         task = deepcopy(self.task_service.get_task(POST_ACTION))
@@ -539,16 +563,22 @@ class OptionService:
             return default_state()
         return normalize_state(saved.task_option.get(STATE_KEY))
 
-    def update_speedrun_config(self, config: Dict[str, Any]) -> bool:
-        """标准化并保存当前任务的条件执行配置。"""
-        if not self.current_task_id:
+    def update_speedrun_config(self, config: dict, *, task_id: str | None = None) -> bool:
+        task = self.task_service.get_task(task_id or self.current_task_id)
+        if not task or task.is_base_task() or task.is_builtin_task() or task.is_hidden:
             return False
-        task = self.task_service.get_task(self.current_task_id)
-        if not task or task.is_base_task() or task.is_builtin_task():
-            return False
-        # TaskService migrates the state from the saved rule before replacing it.
         normalized = self.task_service.build_speedrun_config(task.name, config)
-        return self.update_option("_speedrun_config", normalized)
+        return self.save_task_options(task.item_id, {"_speedrun_config": normalized})
+
+    def save_expression(self, task_id, expression):
+        from app.core.run_rule import cron_problem
+
+        task = self.task_service.get_task(task_id)
+        if not task or not isinstance(expression, str) or cron_problem(expression) == "invalid_cron":
+            return False
+        cfg = self.task_service.build_speedrun_config(task.name, task.task_option.get("_speedrun_config"))
+        cfg["rule"]["expression"] = expression
+        return self.update_speedrun_config(cfg, task_id=task_id)
 
     def update_setting_options(self, options: Dict[str, Any]) -> bool:
         """保存 Setting 表单值，存储位置由 ConfigService 统一管理。"""
@@ -630,6 +660,13 @@ class OptionService:
         if stored_options:
             normalized["resource_options"] = stored_options
         return normalized
+
+    def compatible_resources(self):
+        name = self.get_current_controller_name()
+        return [
+            entry for entry in self.task_service.interface.get("resource", [])
+            if isinstance(entry, dict) and entry.get("name") and is_applicable(entry, name, "")
+        ]
 
     def update_resource_selection(self, resource_name: str) -> bool:
         """更新 Resource 基础任务，并在持久化成功后通知资源上下文变化。"""
