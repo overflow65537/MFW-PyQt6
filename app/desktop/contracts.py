@@ -20,6 +20,7 @@ class RuntimeSnapshot:
     running: frozenset[str] = frozenset()
     multi: bool = False
     unavailable: str = ""
+    editing_blocked: bool = False
 
 
 @dataclass(frozen=True, slots=True)

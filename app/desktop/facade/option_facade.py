@@ -11,6 +11,9 @@ class OptionFacade:
     def __init__(self, service: OptionService) -> None:
         self._service = service
 
+    def _bind(self, service: OptionService) -> None:
+        self._service = service
+
     @property
     def current_task_id(self) -> str | None:
         return self._service.current_task_id

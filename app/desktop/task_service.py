@@ -37,7 +37,11 @@ class TaskService:
         config_service: ConfigService,
         signal_bus: EditorSignals,
         interface: Dict[str, Any],
+        *,
+        config_id: str | None = None,
+        document=None,
     ):
+        self.document = document
         self.config_service = config_service
         self.signal_bus = signal_bus
         self.current_tasks = []
@@ -53,21 +57,22 @@ class TaskService:
             self.resource_interface, self.builtin_task_loader
         )
         self.default_option = self.gen_default_option()
-        self.on_config_changed(self.config_service.current_config_id)
-        # UI 的任务勾选切换事件现在通过 ServiceCoordinator.modify_task 路径处理
+        target = config_id if config_id is not None else self.config_service.current_config_id
+        if target and not self.on_config_changed(target):
+            raise OSError("Could not prepare task configuration")
 
     build_effective_interface = staticmethod(build_effective_interface)
 
     def _resolve_interface_dir(self):
         from app.desktop.interface_manager import InterfaceManager
 
-        manager = InterfaceManager()
+        manager = self.document or InterfaceManager()
         return getattr(manager, "_interface_dir", None)
 
     def _detect_interface_language(self) -> str:
         from app.desktop.interface_manager import InterfaceManager
 
-        manager = InterfaceManager()
+        manager = self.document or InterfaceManager()
         return getattr(manager, "_current_language", "zh_cn")
 
     def _refresh_builtin_i18n(self) -> None:
@@ -115,7 +120,9 @@ class TaskService:
             changed = True
         if changed and not self.config_service.update_config(config_id, config):
             logger.warning("保存任务配置失败: %s", config_id)
+            return False
         self._publish_config(config)
+        return True
 
     def _publish_config(self, config: ConfigItem) -> None:
         self._set_current_tasks(config.tasks)

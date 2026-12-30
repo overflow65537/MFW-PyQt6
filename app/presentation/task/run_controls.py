@@ -47,8 +47,8 @@ def derive_run_controls(
         action,
         not reason,
         reason,
-        bool(key) and not (active or occupied),
-        snapshot.multi or (free and not active),
+        bool(key) and not (active or occupied or snapshot.editing_blocked),
+        not snapshot.editing_blocked and (snapshot.multi or (free and not active)),
         snapshot.running,
     )
 

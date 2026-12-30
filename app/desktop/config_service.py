@@ -27,14 +27,18 @@ def initialize_index(repo: JsonConfigRepository) -> None:
             ).format(path_jsonc=root / "interface.jsonc", path_json=root / "interface.json")
         )
     name = repo.interface.get("name", "Default Bundle")
-    repo.save_main_config({
+    if not repo.save_main_config({
         "curr_config_id": "", "config_list": [],
         "bundle": {name: {"name": name, "path": "./"}},
-    })
+    }):
+        raise OSError("Could not initialize configuration index")
 
 
 class ConfigService(ConfigDefaults):
     """配置服务实现"""
+
+    editing_blocked = False
+    prepare_activation: Callable[[str], Callable[[], None]] | None = None
 
     @staticmethod
     def _usable_presets_from_interface(interface: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -105,15 +109,13 @@ class ConfigService(ConfigDefaults):
                         # 预设由协调器初始化，不先填入整份默认任务。
                         interface_task_list_materialized=True,
                     )
-                    self._main_config["config_list"].append(cfg.item_id)
                     cid = self.create_config(cfg)
                     if cid:
                         self._bootstrap_preset_pairs.append((cid, preset_key))
                         if first_id is None:
                             first_id = cid
-                if first_id:
-                    self._main_config["curr_config_id"] = first_id
-                    self.save_main_config()
+                if not first_id or not self.select(first_id):
+                    raise OSError("Could not activate the initial preset")
             else:
                 default_config_item = ConfigItem(
                     name="Default Config",
@@ -124,9 +126,8 @@ class ConfigService(ConfigDefaults):
                     interface_task_list_materialized=False,
                 )
 
-                self._main_config["config_list"].append(default_config_item.item_id)
-                self._main_config["curr_config_id"] = default_config_item.item_id
-                self.current_config_id = self.create_config(default_config_item)
+                if not self.select(self.create_config(default_config_item)):
+                    raise OSError("Could not activate the default configuration")
                 self._bootstrap_without_curr_config = True
 
     def consume_bootstrap_preset_pairs(self) -> List[Tuple[str, str]]:
@@ -169,35 +170,58 @@ class ConfigService(ConfigDefaults):
         return self._main_config.get("curr_config_id", "") if self._main_config else ""
 
     @current_config_id.setter
-    def current_config_id(self, value: str) -> bool:
-        """设置当前配置ID"""
-        if self._main_config is None:
+    def current_config_id(self, value: str) -> None:
+        self.select(value)
+
+    def _replace_index(self, candidate: dict) -> bool:
+        if self.editing_blocked:
             return False
-
-        # 验证配置ID是否存在
-        if value and value not in self._main_config.get("config_list", []):
-            print(f"配置ID {value} 不存在")
-            return False
-
-        previous_value = self._main_config.get("curr_config_id", "")
-        self._main_config["curr_config_id"] = value
-
-        # 只有持久化成功后才对外发布配置切换。保存失败时恢复内存状态，
-        # 避免调用方误以为目标配置已经激活。
+        previous = self._main_config
+        self._main_config = candidate
         try:
-            success = self.save_main_config()
+            if self.save_main_config():
+                return True
         except Exception:
-            self._main_config["curr_config_id"] = previous_value
-            raise
-        if not success:
-            self._main_config["curr_config_id"] = previous_value
+            logger.exception("Could not save configuration index")
+        self._main_config = previous
+        return False
+
+    def select(self, value: str, *, remove: str | None = None) -> bool:
+        """Stage the editor, persist the index, then hand over the prepared objects."""
+        if self.editing_blocked or not value or not self._main_config:
+            return False
+        previous = self._main_config
+        candidate = deepcopy(previous)
+        if remove is not None:
+            candidate["config_list"].remove(remove)
+        if value not in candidate["config_list"]:
+            return False
+        if value == self.current_config_id:
+            return remove is None or self._replace_index(candidate)
+        try:
+            activate = self.prepare_activation(value) if self.prepare_activation else None
+        except Exception:
+            logger.exception("Failed to prepare configuration %s", value)
             return False
 
-        if self._config_changed_callback:
-            try:
+        candidate["curr_config_id"] = value
+        if not self._replace_index(candidate):
+            return False
+        try:
+            if activate:
+                activate()
+            elif self._config_changed_callback:
                 self._config_changed_callback(value)
-            except Exception as exc:
-                logger.error(f"配置变更回调执行失败: {exc}")
+        except Exception:
+            logger.exception("Failed to activate configuration %s", value)
+            if not self._replace_index(previous):
+                self.editing_blocked = True
+                self._main_config = previous
+                self.signal_bus.editor_error.emit(
+                    QCoreApplication.translate("ConfigService",
+                        "Could not restore the configuration index. Editing has been disabled. Restart the application.")
+                )
+            return False
         self.signal_bus.config_changed.emit(value)
         return True
 
@@ -216,16 +240,47 @@ class ConfigService(ConfigDefaults):
         return self.repo.get(config_id)
 
     def save_config(self, config_id: str, config_data: ConfigItem) -> bool:
-        if self._main_config is None or config_data.item_id != config_id:
+        if self.editing_blocked or self._main_config is None or config_data.item_id != config_id:
+            return False
+        creating = config_id not in self._main_config["config_list"]
+        if creating and self.repo.config_path(config_id).exists():
             return False
         data = config_data.to_dict()
-        if not self.repo.save_config(config_id, data, original=getattr(config_data, "_original", None)):
+        try:
+            if not self.repo.save_config(config_id, data, original=getattr(config_data, "_original", None)):
+                return False
+            if creating:
+                candidate = deepcopy(self._main_config)
+                candidate["config_list"].append(config_id)
+                if not self._replace_index(candidate):
+                    self._remove_unindexed_file(config_id)
+                    return False
+            # The repository merges edits against the latest file under its lock.
+            # Adopt that result, including device fields and run counters.
+            saved = self.repo.get(config_id)
+        except Exception:
+            logger.exception("Could not save configuration %s", config_id)
             return False
-        config_data._original = deepcopy(data)
-        if config_id not in self._main_config["config_list"]:
-            self._main_config["config_list"].append(config_id)
-            return self.save_main_config()
+        if saved._original != data:
+            config_data.name = saved.name
+            config_data.tasks = saved.tasks
+            config_data.know_task = saved.know_task
+            config_data.bundle = saved.bundle
+            config_data.global_options = saved.global_options
+            config_data.interface_task_list_materialized = saved.interface_task_list_materialized
+        config_data._original = saved._original
         return True
+
+    def _remove_unindexed_file(self, config_id: str) -> None:
+        try:
+            if self.repo.delete_config(config_id):
+                return
+        except OSError:
+            logger.exception("Could not remove unindexed configuration %s", config_id)
+        self.signal_bus.editor_error.emit(
+            QCoreApplication.translate("ConfigService", "An unused configuration file remains at {0}")
+            .format(self.repo.config_path(config_id))
+        )
 
     def rename_config(self, config_id: str, new_name: str) -> bool:
         """重命名配置，由 Service 修改 ConfigItem 并持久化。"""
@@ -247,6 +302,8 @@ class ConfigService(ConfigDefaults):
         if not config.item_id:
             config.item_id = ConfigItem.generate_id()
 
+        if config.item_id in self._main_config["config_list"]:
+            return ""
         if not config.tasks:
             self.prepare_config(config, self.repo.interface)
 
@@ -312,19 +369,21 @@ class ConfigService(ConfigDefaults):
         return success
 
     def delete_config(self, config_id: str) -> bool:
-        if self._main_config is None:
+        if self.editing_blocked or self._main_config is None:
             return False
         with self.repo.execution(config_id):
-            self.load_main_config()
             ids = self._main_config["config_list"]
             if config_id not in ids or len(ids) <= 1:
                 return False
-            ids.remove(config_id)
-            if self.current_config_id == config_id:
-                self.current_config_id = ids[0]
-            elif not self.save_main_config():
+            target = self.current_config_id
+            if target == config_id:
+                target = next(key for key in ids if key != config_id)
+            if not self.select(target, remove=config_id):
                 return False
-            return self.repo.delete_config(config_id)
+            # The index is authoritative. A leftover file is recoverable and must
+            # not make the UI keep a nonexistent row or delete the replacement.
+            self._remove_unindexed_file(config_id)
+            return True
 
     def list_configs(self) -> List[Dict[str, Any]]:
         """列出所有配置的概要信息"""
@@ -364,17 +423,18 @@ class ConfigService(ConfigDefaults):
         """新增或更新主配置中的 bundle 索引。"""
         if self._main_config is None or not bundle_name:
             return False
-        bundles = self._main_config.setdefault("bundle", {})
+        candidate = deepcopy(self._main_config)
+        bundles = candidate.setdefault("bundle", {})
         if not isinstance(bundles, dict):
             bundles = {}
-            self._main_config["bundle"] = bundles
+            candidate["bundle"] = bundles
         current = bundles.get(bundle_name, {})
         if not isinstance(current, dict):
             current = {}
         current["path"] = path
         current["name"] = display_name or str(current.get("name") or bundle_name)
         bundles[bundle_name] = current
-        return self.save_main_config()
+        return self._replace_index(candidate)
 
     def delete_bundle(self, bundle_name: str) -> bool:
         """从主配置移除 bundle 索引，不删除资源目录。"""
@@ -383,9 +443,9 @@ class ConfigService(ConfigDefaults):
         bundles = self._main_config.get("bundle", {})
         if not isinstance(bundles, dict) or bundle_name not in bundles:
             return True
-        bundles.pop(bundle_name, None)
-        self._main_config["bundle"] = bundles
-        return self.save_main_config()
+        candidate = deepcopy(self._main_config)
+        candidate["bundle"].pop(bundle_name)
+        return self._replace_index(candidate)
 
     def get_current_bundle(self) -> dict:
         """获取当前bundle"""

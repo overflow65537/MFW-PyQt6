@@ -46,6 +46,27 @@ class InterfaceManager(InterfaceDocument):
     def create_isolated(cls, interface_path: Path | str, language: str | None = None) -> InterfaceDocument:
         return InterfaceDocument(interface_path, language or cls()._current_language)
 
+    def current_document(self) -> InterfaceDocument:
+        """Keep references to the current document for a synchronous rollback."""
+        document = InterfaceDocument.__new__(InterfaceDocument)
+        document._interface_path = self._interface_path
+        document._interface_dir = self._interface_dir
+        document._current_language = self._current_language
+        document._i18n_service = self._i18n_service
+        document._original_interface = self._original_interface
+        document._translated_interface = self._translated_interface
+        return document
+
+    def install(self, document: InterfaceDocument) -> None:
+        """Adopt a fully parsed document without a second read of mutable files."""
+        self._original_interface = document.get_original_interface()
+        self._translated_interface = document.get_interface()
+        self._interface_path = document._interface_path
+        self._interface_dir = document._interface_dir
+        self._current_language = document._current_language
+        self._i18n_service = document.i18n_service
+        self._initialized = True
+
     def _reset_state(self):
         self._initialized = False
         self._original_interface = {}

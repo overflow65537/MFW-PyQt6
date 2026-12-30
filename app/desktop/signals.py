@@ -8,6 +8,7 @@ class EditorSignals(QObject):
 
     # 配置相关信号 (多数使用 object 以传递 dataclass 对象)
     config_changed = Signal(str)  # 配置ID
+    editor_error = Signal(str)
 
     # 任务相关信号
     tasks_loaded = Signal(object)  # List[TaskItem]

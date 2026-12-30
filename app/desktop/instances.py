@@ -39,6 +39,7 @@ class InstanceManager:
         self._shutdown: asyncio.Task | None = None
         self._exiting = False
         self.migrating = False
+        self.editing_blocked = False
 
     @property
     def closing(self):
@@ -105,7 +106,7 @@ class InstanceManager:
             unavailable = "restart_required"
         return RuntimeSnapshot(
             config_id, self.state(config_id), frozenset(self.running()),
-            bool(cfg.get(cfg.multi_instance_enabled)), unavailable,
+            bool(cfg.get(cfg.multi_instance_enabled)), unavailable, self.editing_blocked,
         )
 
     def can_change_modes(self) -> bool:
@@ -149,7 +150,7 @@ class InstanceManager:
         snapshot = self.snapshot(config_id)
         reason = snapshot.unavailable
         if not reason:
-            if not config_id or config_id not in self.repo.list_configs():
+            if not config_id or config_id not in self.repo.list_configs() or not self.repo.config_path(config_id).is_file():
                 reason = "missing"
             elif config_id in snapshot.running:
                 reason = "running"

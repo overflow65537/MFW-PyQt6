@@ -11,6 +11,9 @@ class TaskFacade:
     def __init__(self, service: TaskService) -> None:
         self._service = service
 
+    def _bind(self, service: TaskService) -> None:
+        self._service = service
+
     @property
     def interface(self) -> dict[str, Any]:
         return snapshot(self._service.interface)

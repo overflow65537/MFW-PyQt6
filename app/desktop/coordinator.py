@@ -186,7 +186,7 @@ class ServiceCoordinator:
             refresh=self._refresh_after_run,
         )
         self._active_runtime_context = self._instances.get(self._config_service.current_config_id)
-        self._config_service.register_on_change(self._on_config_changed)
+        self._config_service.prepare_activation = self._prepare_editor
         self._schedule_service = ScheduleService()
 
         self._configs = ConfigFacade(
@@ -819,11 +819,15 @@ class ServiceCoordinator:
         previous = getattr(self, "_active_runtime_context", None)
         if previous is context:
             return context
-        if previous is not None and hasattr(self, "_runner_ui_bridge"):
-            self._disconnect_runtime_context(previous)
-        self._active_runtime_context = context
         if hasattr(self, "_runner_ui_bridge"):
-            self._connect_runtime_context(context)
+            try:
+                self._connect_runtime_context(context)
+            except Exception:
+                self._disconnect_runtime_context(context)
+                raise
+            if previous is not None:
+                self._disconnect_runtime_context(previous)
+        self._active_runtime_context = context
         self._view_signals.active_runtime_changed.emit(config_id)
         return context
 
@@ -833,6 +837,7 @@ class ServiceCoordinator:
 
         cfg.multi_instance_enabled.valueChanged.connect(self._view_signals.notify_mode_changed)
         signalBus.coordinator_reinit_requested.connect(self.reinit)
+        self._core_signals.editor_error.connect(self._show_editor_error)
         self._core_signals.config_changed.connect(
             self._core_ui_bridge.forward_config_changed,
             Qt.ConnectionType.QueuedConnection,
@@ -859,16 +864,50 @@ class ServiceCoordinator:
         )
         self._connect_runtime_context(self._active_runtime_context)
 
-    def _on_config_changed(self, config_id: str):
-        """Activate the config runtime, then refresh shared single-instance services."""
-        if not config_id:
-            return
+    def _show_editor_error(self, message: str) -> None:
+        if self._config_service.editing_blocked:
+            self._instances.editing_blocked = True
+            self._view_signals.mode_changed.emit()
+        signalBus.info_bar_requested.emit("error", message)
 
-        self._activate_runtime_context(config_id)
-        # 换资源包时 reload_interface 已按目标配置加载并补全了任务。
-        if not self._update_interface_path_for_config(config_id):
-            self._task_service.on_config_changed(config_id)
-        self._option_service.clear_selection()
+    def _prepare_editor(self, config_id: str):
+        """Do every fallible read and migration before changing the index."""
+        config = self._config_service.get_config(config_id)
+        if not config:
+            raise ValueError("Missing configuration")
+        path = self._resolve_interface_path_from_bundle(config.bundle)
+        if not path:
+            raise FileNotFoundError("Missing Interface")
+        document = InterfaceManager.create_isolated(path)
+        data = document.get_interface()
+        staging = EditorSignals()
+        tasks = TaskService(
+            self._config_service, staging, data, config_id=config_id, document=document
+        )
+        options = OptionService(tasks, staging)
+
+        def bind(doc, interface_path, task_service, option_service):
+            self._interface_manager.install(doc)
+            self._interface_path = interface_path
+            self._config_repo.interface = self._interface = doc.get_interface()
+            task_service.signal_bus = option_service.signal_bus = self._core_signals
+            self._task_service, self._option_service = task_service, option_service
+            self._tasks._bind(task_service)
+            self._options._bind(option_service)
+
+        def activate():
+            previous = (
+                self._interface_manager.current_document(), self._interface_path,
+                self._task_service, self._option_service,
+            )
+            try:
+                bind(document, path, tasks, options)
+                self._activate_runtime_context(config_id)
+            except Exception:
+                bind(*previous)
+                raise
+
+        return activate
 
     # region configuration methods
     def get_presets(self) -> List[Dict[str, Any]]:
@@ -913,7 +952,10 @@ class ServiceCoordinator:
         self._task_service.build_initial_tasks(config_item, interface, preset, shared_tasks)
         new_id = self._config_service.create_config(config_item)
         if new_id:
-            self._config_service.current_config_id = new_id
+            if not self._config_service.select(new_id):
+                if not self._config_service.delete_config(new_id):
+                    self._show_editor_error(self._core_ui_bridge.tr("Could not activate the new configuration."))
+                return ""
             self._view_signals.config_added.emit(self._config_service.get_config(new_id))
         return new_id
 
@@ -1051,15 +1093,7 @@ class ServiceCoordinator:
         User clicks are gated by the View lock when multi-instance is off.
         Programmatic callers such as post-action Switch Config stay allowed.
         """
-        if not self._config_service.get_config(config_id):
-            return False
-
-        current_config_id = self._config_service.current_config_id
-        if config_id == current_config_id:
-            return True
-
-        self._config_service.current_config_id = config_id
-        return self._config_service.current_config_id == config_id
+        return self._config_service.select(config_id)
 
     # endregion
 
