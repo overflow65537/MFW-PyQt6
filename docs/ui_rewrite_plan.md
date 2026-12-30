@@ -2,9 +2,9 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 状态 | 按阶段实施，实测结果见[验收记录](ui_rewrite_validation.md)。文中区分现有行为与目标行为，类型和目录名可在实施时调整 |
+| 状态 | P0 至 P8 已实施。第 1.1 节记录改动前的风险。各阶段验证、已知问题及未实测的平台见[验收记录](ui_rewrite_validation.md) |
 | 设计基线 | `origin/main` 合并 Core 重写后的 `353baf3` |
-| 范围 | `app/view/`、`app/widget/`、按需新增的 `app/presentation/`、Desktop 的公开接口、编辑服务与更新编排、更新器的事件接线、`main.py` 中的窗口装配，以及对应测试 |
+| 范围 | `app/view/`、`app/widget/`、按需新增的 `app/presentation/`、Desktop 的公开接口、编辑服务与更新编排、更新器的事件接线、`main.py` 中的窗口装配、配置仓库可选的保存结果与相关测试 |
 | 技术栈 | 沿用 PySide6、QFluentWidgets、Qt Widgets、qasync 和现有翻译与打包流程 |
 | 相关契约 | [Core 与 CLI](core.md) · [运行规则](run_rules.md) · [Interface](interface.md) · [启动和打包](development.md) |
 
@@ -24,7 +24,7 @@
 | 保持兼容 | 配置和任务 ID、配置文件格式、默认值与写回时机、命令行和 IPC 协议、快捷键、托盘、翻译、资源包布局及旧版配置读取 |
 | 本轮不做 | 改视觉风格、换 QML 或 Web、重写 Core、统一改造所有控件为 Qt Model/View、引入全局状态库、添加新业务功能 |
 
-### 1.1 从现有代码确定拆分点
+### 1.1 从基线代码确定拆分点
 
 基线的 `app/view/` 含 68 个 Python 文件，共 28,664 行，含空行与注释。下表按容易同时影响多个功能的代码选取拆分点，行数仅供定位。
 
@@ -56,31 +56,34 @@
 
 ### 2.1 目录与职责
 
-保留现有页面入口，按迁移进度添加下列文件。示例名称可以随实现调整，优先让同一功能的状态、命令和测试容易找到。
+保留各页面入口。下面列出实际拆分位置。窗口交互由 `view/main_window` 内的 Qt 组件负责，启动与退出由 Desktop 统一协调。普通设置继续在各组控件中绑定。
 
 ```text
 app/
-  view/                         # 现有页面、组合布局、Qt 事件和绘制
-    task_interface/
-    main_window/                # 窗口、托盘、导航、遮罩、弹窗
-    ...                         # 保持其他页面入口可用
-  widget/                       # 无业务依赖的复用控件
-  presentation/                 # 新增，按功能组织展示逻辑
-    task/
-      run_controls.py           # 运行控制状态、推导函数、命令
-      config_list.py            # 配置行与选择
-      task_list.py              # 任务行、排序与勾选
-    options/                    # 表单、控制器、资源及运行规则展示
-    monitor/                    # 订阅协调，复用现有会话
-    shell/                      # 导航意图、公告和引导顺序
-    settings/  bundles/  schedule/  dashboard/
+  view/
+    task_interface/             # 三栏布局、行控件、选项控件和日志渲染
+    main_window/                # assembly、pages、navigation、tray、appearance、geometry
+                                # exit_flow、archive、announcements、prompts、restart、tutorial 等
+    setting_interface/          # 按功能区组织设置卡
+    bundle_interface/  dashboard_interface/  schedule_interface/
+    monitor/  monitor_interface/  test_interface/
+  widget/                       # 无页面业务依赖的复用控件
+  presentation/
+    task/                       # run_controls、config_list、task_list、logs
+    options/                    # form、panels、controller、controller_help
+    monitor/controls.py         # 订阅协调，复用 MonitorSession
+    dashboard.py  schedule.py  bundles.py  updates.py
   desktop/
-    facade/                     # 优先复用已有六个 Facade，补齐目标校验、查询和命令结果
-    coordinator.py              # 保留现有公共命令和装配职责
-    ...                         # 应用级更新、设备发现、日志归档等按需抽出
-  core/                         # 继续独立于 Qt 与桌面 UI
-tests/                          # 沿用现有测试目录和 pytest 发现规则
+    contracts.py  facade/       # 不可变目标与结果、六个公开接口
+    coordinator.py              # 组合桌面服务，切换编辑上下文
+    form_edits.py  option_fields.py  controller_fields.py  device_discovery.py
+    lifetime.py  startup.py  archive_service.py  log_archive.py
+    updates.py  installer.py  bundles.py  resource_migration.py
+  core/                         # 保持独立于 Qt 与桌面 UI
+tests/                          # 按用户行为和服务边界验证
 ```
+
+[配置仓库](../app/core/config/repository.py) 的 `save_config` 默认仍返回布尔值。桌面编辑可传 `return_snapshot=True` 获取写锁内合并的独立快照，避免成功后再读一次配置。保存失败时保留上一次快照。配置切换和资源路径修复向 `save_main_config` 传入 `require_unchanged=True`，在写锁内校验准备时的索引。其他调用方沿用默认合并行为。执行流程、配置格式和 CLI 不依赖这些选项。
 
 | 层 | 拥有什么 | 约束 |
 | --- | --- | --- |
@@ -106,19 +109,19 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 
 ## 3. 任务页运行控制
 
-只打通启停、编辑权限、按配置切换和配置行指示器。先不动任务拖拽、表单生成、日志渲染和更新流程。用这一小段完整功能验证依赖注入、状态推导、Qt 渲染与异步命令能否协作。
+P1 先打通启停、编辑权限、按配置切换和配置行指示器。任务拖拽、表单生成、日志渲染和更新流程分别在 P2、P3、P4 和 P6 接入。
 
 ### 3.1 输入、输出与动作
 
-| 拟新增的接口 | 约定 |
+| 实际接口 | 约定 |
 | --- | --- |
-| `RunControlsInput` | 从同一轮同步读取中取得当前 `config_id`、`RuntimeState`、实例是否可复用及原因、本桌面正在运行的配置 ID 集合和多开开关。按目标和动作记录本页正在提交的命令，读取时不创建后台实例 |
-| `derive_run_controls(inputs)` | 纯函数，返回不可变的 `RunControlsState`。仅组合展示条件，不提交命令，不检查设备或申请锁 |
+| [`RuntimeSnapshot`](../app/desktop/contracts.py) | `runtime.snapshot()` 同步读取配置 ID、阶段、运行集合、多开开关、不可用原因与编辑限制，不创建后台实例。正在提交的动作由 ViewModel 按目标记录 |
+| [`derive_run_controls(snapshot, pending)`](../app/presentation/task/run_controls.py) | 纯函数，返回不可变的 `RunControlsState`。仅组合展示条件，不提交命令，不检查设备或申请锁 |
 | `RunControlsState` | 包括目标配置、主按钮动作与可用性、禁用原因、任务与选项编辑权限、配置增删权限、可切换的目标范围及运行指示。View 将动作和原因翻译为文案与图标 |
 | `RunControlsViewModel` | 订阅配置、运行和多开偏好变化，绑定时立即读取快照，变化时重新计算，相同结果不重复发出。用户触发动作时重新核对目标与权限 |
-| `render(state)` | 在同一次渲染中更新按钮、工具栏、任务列表和选项区。渲染不发命令、不保存、不模拟用户点击 |
+| [`_render_run_controls(state)`](../app/view/task_interface/task_interface_logic.py) | 在同一次渲染中更新按钮、工具栏、任务列表和选项区。渲染不发命令、不保存、不模拟用户点击 |
 
-沿用 `configs.current_config_id`、`get_runtime_state(id)`、`get_running_config_ids()`、`view_signals.config_changed`、`view_signals.runtime_state_changed` 和多开设置变更。用轻量适配器组合现有公开方法即可。设备就绪继续从 `runtime.monitor.ready_changed` 获取，不能依赖按钮状态变化。
+绑定 `view_signals` 的 `active_runtime_changed`、`config_changed`、`runtime_state_changed` 和 `mode_changed`。设备就绪继续从 `runtime.monitor.ready_changed` 获取，独立于按钮状态。
 
 ### 3.2 运行阶段与编辑权限
 
@@ -162,7 +165,7 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 4. 以配置 ID 区分提交结果。启动 A 后切到 B，A 的回执可更新 A 的指示器，不得变更 B 的主按钮。旧停止请求不能停止同配置的新一轮运行。
 5. 退出路径包括接受、拒绝、异常和取消，每条路径都释放本次提交标记。已有桌面提示的失败不再重复弹窗。收到 `task_flow_finished` 时仍可能执行完成后操作，等待实际占用释放再解锁。
 
-**启动拒绝的反馈由 Desktop 负责。** 目前 [InstanceManager.start()](../app/desktop/instances.py) 的多个拒绝分支都返回 `False`，而 [RuntimeContext](../app/desktop/runtime_context.py) 在执行锁冲突时已会提示。为桌面命令补充带目标、是否接受、拒绝原因和是否已提示的结果，区分目标不存在、同配置运行中、多开已关闭、外部占用与正在退出。页面只对尚未提示的结果显示一次反馈，不根据按钮或事后的运行列表猜原因。迁移时保留既有布尔调用方的语义，CLI 和 IPC 协议不变。
+**Desktop 返回启动结果。** [InstanceManager.start_result()](../app/desktop/instances.py) 返回 `StartResult`，记录目标、是否接受、拒绝原因和是否已提示。[RuntimeContext](../app/desktop/runtime_context.py) 已提示的执行锁冲突不再弹窗。页面只处理未提示的拒绝，区分目标不存在、同配置运行中、多开已关闭、外部占用与正在退出。[命令分发器](../app/desktop/app_command_dispatcher.py) 使用原有布尔接口，CLI 和 IPC 协议不变。
 
 ### 3.4 交付拆分
 
@@ -197,17 +200,17 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 
 ### 4.2 编辑与写入
 
-**命令发出时确定操作对象。** [配置切换](../app/desktop/config_service.py)会先改变服务状态，[协调器](../app/desktop/coordinator.py)再通过排队信号通知页面。在这段间隔里，旧控件仍可能发出编辑事件。页面过滤过期回调，Desktop 在写入前独立校验目标，两者都要覆盖。
+**命令发出时确定操作对象。** [配置切换](../app/desktop/config_service.py)保存并完成激活后，[协调器](../app/desktop/coordinator.py)通过排队信号通知页面。在这段间隔里，旧控件仍可能发出编辑事件。页面过滤过期回调，Desktop 在写入前独立校验目标，两者都要覆盖。
 
 | 操作 | 命令携带的目标 | Desktop 的校验 |
 | --- | --- | --- |
-| 勾选、删除、标记已读 | 配置 ID、任务 ID，必要时带选项分支路径 | 任务仍属于原配置，操作仍被允许。编辑已删除任务时拒绝，不能当作新增 |
-| 拖拽、批量操作 | 配置 ID 和目标任务 ID 列表 | 校验任务归属和受保护位置，列表已失效时要求刷新 |
-| 表单保存 | 如 `update_option(config_id, task_id, option_path, value)`，路径包含父项、分支与字段名 | 原配置、任务和字段仍有效，当前表单结构允许该修改。控制器、资源等特殊项也绑定原配置 |
+| 勾选、删除、标记已读 | `EditorTarget`（配置 ID、编辑修订号）、任务 ID，必要时带选项分支路径 | 任务仍属于原配置，操作仍被允许。编辑已删除任务时拒绝，不能当作新增 |
+| 拖拽、批量操作 | `EditorTarget` 与目标任务 ID 列表，排序还需提供原顺序 | 校验任务归属和受保护位置，列表已失效时要求刷新 |
+| 表单保存 | `options.edit(target, field, value)`，`FormTarget` 固定表单，`FormField` 指定父项、分支与字段名 | 原配置、任务和字段仍有效，当前表单结构允许该修改。控制器、资源等特殊项也绑定原配置 |
 
-以上是拟议的命令语义。仍依赖当前编辑上下文的接口，如果目标与活动上下文不符，立即拒绝并保留草稿。不得切换全局选择来代写，也不得在异步回调中重新取“当前任务”替换目标。显示名、翻译、列表位置和行号只用于呈现。
+以上约束由桌面服务在提交时检查。仍依赖当前编辑上下文的接口，如果目标与活动上下文不符，立即拒绝并保留草稿。不得切换全局选择来代写，也不得在异步回调中重新取“当前任务”替换目标。显示名、翻译、列表位置和行号只用于呈现。
 
-**先保存，后发布。** 当前 [OptionService](../app/desktop/option_service.py) 的部分路径会先改动 [TaskService](../app/desktop/task_service.py) 返回的缓存对象，再尝试持久化。保存失败时，重新读取同一缓存仍可能得到未保存值。P2、P3 按命令逐条改造以下流程。
+**先保存，后发布。** [OptionService](../app/desktop/option_service.py) 和 [TaskService](../app/desktop/task_service.py) 不再提前修改共享的已保存对象。P2、P3 对各类编辑采用以下流程。
 
 1. 读取原目标的已保存快照，在副本上应用实际变动。沿用已有合并规则，保留未选中分支、同组其他输入、运行计数和新发现的设备字段。切换控制器及其兼容资源作为一次修改提交。
 2. 保存成功后，以实际合并后的结果更新任务列表、当前选项等相关缓存，再发布变更事件。只在原目标仍为当前选择时刷新当前面板。
@@ -261,12 +264,12 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 
 ### P2　配置列表、任务列表与运行入口
 
-- [x] **配置切换**先在独立上下文中加载目标配置和 Interface，完成任务及选项初始化，确认目标可用后再保存当前配置 ID。切换运行实例与编辑上下文全部成功后，只发布一次切换通知。准备或保存失败时保留原配置，提交后激活失败时恢复原索引和上下文，恢复失败时停止编辑并提示。
+- [x] **配置切换**先在独立上下文中加载目标配置和 Interface，完成任务及选项初始化，确认目标可用且写锁内的索引未被改动后，再保存当前配置 ID。切换运行实例与编辑上下文全部成功后，只发布一次切换通知。准备或保存失败时保留原配置，提交后激活失败时恢复原索引和上下文，恢复失败时停止编辑并提示。
 - [x] **创建与删除**分别验证配置文件和主索引的写入结果。删除当前配置前先准备替代配置。索引保存失败时保留原文件，文件清理失败时报告残留并保证索引仍指向有效配置。
 - [x] **目标绑定**先按第 4.2 节补齐 Desktop 编辑命令。配置和任务操作从发起时就携带目标，服务校验后在副本上修改。用 IPC、完成后操作和用户切换交错的用例验证旧操作不会落到新配置。
 - [x] **配置列表**提取配置行数据、选择、创建、重命名、删除、复制 ID、分享与运行指示。复用现有预设与资源包选择。选择失败回到实际配置，禁止通过 `setCurrentRow` 再触发一次选择。
 - [x] **任务列表**提取任务行、摘要、未读标记、勾选、全选、增删、插入和排序。将当前行、已勾选和正在运行区分开。按 ID 局部更新状态，保护滚动位置、焦点和已展开内容。
-- [x] **拖拽**保留基础任务的受保护位置、隐藏任务和可选预任务的相对顺序。将可见行变化转换为完整任务 ID 顺序，通过 `reorder_tasks` 提交一次，失败按最新快照恢复。
+- [x] **拖拽**保留基础任务的受保护位置、隐藏任务和可选预任务的相对顺序。将可见行变化转换为完整任务 ID 顺序，通过 `tasks.reorder` 提交一次，失败按最新快照恢复。
 - [x] **运行入口**共用第 3 节的目标绑定。核对列表项、首页延迟切页、快捷键和调试页重启。保留 [AppCommandDispatcher](../app/desktop/app_command_dispatcher.py) 对启动参数和 IPC 的排队与去重，保留完成后操作的后台调度。
 - [x] **布局**保留三栏宽度、折叠、重置与切页动画。选中任务通过公开动作打开选项，禁止从行控件直接修改选项页内部字段。
 
@@ -316,7 +319,7 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 #### P6a 更新器生命周期
 
 - [x] Desktop 负责创建和持有 [Update 与 MultiResourceUpdate](../app/utils/update.py)。创建时固定操作 ID、触发方式、目标类型、资源包名称和实际目录。进度、结果、取消和线程结束均关联同一操作，切换配置不改变目标。
-- [x] 分开记录下表中的四项事实。现有 `Update.stop()` 会立即发出 `0`，此时工作线程可能仍持有文件。收到取消请求后保留更新器引用，按实际结果收尾。
+- [x] 分开记录下表中的四项事实。基线的 `Update.stop()` 会立即发出 `0`，此时工作线程可能仍持有文件。现在 `stop()` 只标记取消请求，Desktop 保留更新器引用，按实际结果收尾。
 - [x] 保留当前队列与启动顺序，向原调用方提供按操作归属的完成通知。主窗口退出改为等待 Desktop 收尾，不再通过 `SettingInterface._updater` 查找线程。
 
 | 需要分别确认的事实 | 处理规则 |
@@ -342,7 +345,7 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 - [x] 仅当前操作完成 P6a 收尾、P6b 文件处理及必要刷新后才能推进。旧操作的迟到结果不得结束当前操作。单项结果与整批结果分开发布，退出时停止取下一项。
 - [x] 本阶段保留原有重载与启动入口，由统一队列提供唯一的批次完成通知。移除页面自行推进队列及根据全局整数猜测来源的逻辑，P6d 再替换重载和自动运行入口。
 
-迁移期间按操作来源解释旧信号，确保仍在使用的更新器和立即更新提示能分别接入。
+下表记录迁移前的信号语义。当前使用 [UpdateTarget、UpdateResult、UpdateBatch](../app/desktop/contracts.py) 分别标识操作、单项结果和批次完成。旧信号及其全局转发已删除。
 
 | 旧输入 | 需要保留的区别 | 关键验收 |
 | --- | --- | --- |
@@ -372,7 +375,7 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 
 ### P7　逐页迁移其余界面
 
-逐项按第 2 节判断复杂度。简单设置、静态帮助和外观绑定保留原实现，验收通过即可。需要组合状态或协调异步操作的部分单独引入 ViewModel，不以页面或文件数量衡量完成度。
+以下五组页面和通用控件已分别迁移。简单设置、静态帮助和外观绑定沿用已有组件。需要组合状态或协调异步操作的部分单独引入 ViewModel。
 
 | 页面 | 拆分方式 | 单页验收 |
 | --- | --- | --- |
@@ -384,16 +387,16 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 
 ### P8　集成验收与文档
 
-- [ ] 按第 4 节核对各批已删除的旧入口与仍有消费者的兼容路径，复查动态连接、调试入口和解绑行为。
-- [ ] 复核 P0、P1 建立的依赖检查覆盖全部新增模块。确认各批已将依赖旧私有方法或信号名称的断言替换为等价的行为测试。
-- [ ] 联合验证跨页面操作、Core、CLI、IPC 和发行包，汇总各阶段的基线差异和平台实测结果。
-- [ ] 更新 [开发说明](development.md)，提供一条从新增字段、局部渲染、保存失败到测试的完整示例。标记本计划实际实施情况、保留的兼容项和未覆盖的平台。
+- [x] 按第 4 节核对各批已删除的旧入口与仍有消费者的兼容路径，复查动态连接、调试入口和解绑行为。
+- [x] 复核 P0、P1 建立的依赖检查覆盖全部新增模块。确认各批已将依赖旧私有方法或信号名称的断言替换为等价的行为测试。
+- [x] 联合验证跨页面操作、Core、CLI、IPC 和发行包，汇总各阶段的基线差异和平台实测结果。
+- [x] 更新 [开发说明](development.md)，提供一条从新增字段、局部渲染、保存失败到测试的完整示例。标记本计划实际实施情况、保留的兼容项和未覆盖的平台。
 
 ## 6. 测试与验收
 
 ### 6.1 回归矩阵
 
-表中路径均相对 `tests/`。现有测试是各阶段的起点，右列需要在实施时逐项确认覆盖或补齐。
+表中路径均相对 `tests/`。左列列出迁移起点，右列列出重点场景。实际新增测试、环境和结果见[验收记录](ui_rewrite_validation.md)。
 
 | 阶段 | 现有回归入口 | 重点补充或确认 |
 | --- | --- | --- |
@@ -418,11 +421,11 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 $env:QT_QPA_PLATFORM = "offscreen"
 $env:PYTHONUTF8 = "1"
 
-# P0 和 P1 的现有基线，新增测试落地后将其一起加入
-python -m pytest -q tests/test_runtime_context.py tests/test_multi_instance_setting.py tests/test_config_runtime_indicator.py tests/test_runtime_ui_replay.py tests/test_desktop_smoke.py
+# 运行权限、切换和控件联动
+python -m pytest -q tests/test_runtime_context.py tests/test_multi_instance_setting.py tests/test_config_runtime_indicator.py tests/test_runtime_ui_replay.py tests/test_run_controls.py tests/test_run_controls_binding.py tests/test_editor_switch.py tests/test_desktop_smoke.py
 
-# P0 建立接口与依赖边界基线，P1 起每批检查新增模块
-python -m pytest -q tests/test_view_core_signal_guard.py tests/test_stage5_facade_boundaries.py tests/test_stage4_view_commands.py
+# 递归检查依赖边界和信号
+python -m pytest -q tests/test_presentation_boundaries.py tests/test_view_core_signal_guard.py tests/test_stage5_facade_boundaries.py tests/test_stage4_view_commands.py
 
 # 每个可交付阶段完成后
 python -m pytest tests -q
@@ -452,15 +455,17 @@ python -m pytest tests -q
 | 更新线程提前销毁、待安装包受损、队列重复推进、错误重载或迁移中断 | 暂停后续调度，等待线程、文件和锁安全释放。按第 5 节定位 P6a 至 P6e 中受影响的子阶段，先核对磁盘、索引和备份，再按依赖逆序回退必要的改动。禁止自动重复安装、迁移或启动任务 |
 | 仅布局或绘制回归 | 在对应 View 内修复或恢复旧控件，保留已验证的展示接口 |
 
-**整轮完成需要同时满足以下条件。**
+**完成清单**
 
-- [ ] 所有用户入口都有明确的命令接收者，任务页、首页和后台运行共享一致的目标绑定与权限规则。普通失败可手动重试，原生清理失败的实例不可复用。
-- [ ] 任一前台或后台任务运行期间都不能开启或关闭多开，也不能启用多资源模式。最后一份配置释放运行占用后按原设置恢复权限，拒绝的操作不会延后自动执行。
-- [ ] 业务状态由 Desktop 和 Core 维护，展示层按需引入 ViewModel。页面可以独立验证，新增字段无需修改无关页面，依赖边界检查覆盖新增模块。
-- [ ] 目标配置准备失败时保留原配置。编辑服务拒绝失效目标，保存成功后才发布新状态。草稿保存失败阻止手动启动，不影响其他配置或无人值守运行。
-- [ ] P6a 至 P6e 各自完成测试与独立提交。更新安全收尾后队列才推进，待安装包和元数据不受资源更新影响，热更新只刷新对应目标，启动任务至多提交一次，多资源迁移中断后可恢复。
-- [ ] 关键流程有成功、拒绝、取消、失败和迟到结果的测试。完整套件无新增失败，已知失败和人工未测项分别记录。
-- [ ] 旧配置、动态表单、翻译、布局、快捷键、托盘、更新和打包入口兼容。保留的特殊处理有明确原因及测试。
-- [ ] 临时适配、重复监听和无人消费的事件已清理，开发文档与最终目录一致。
+勾选表示代码已落地且已完成本轮可执行的验证。平台实测、离屏覆盖和已知异常分别记录在[验收记录](ui_rewrite_validation.md#已知问题与未测范围)。
 
-从 P0 的双配置样例、依赖边界检查和 P1 的运行控制测试开始。第一批生产代码只改第 3 节列出的范围，验证通过后再迁移任务列表。
+- [x] 所有用户入口都有明确的命令接收者，任务页、首页和后台运行共享一致的目标绑定与权限规则。普通失败可手动重试，原生清理失败的实例不可复用。
+- [x] 任一前台或后台任务运行期间都不能开启或关闭多开，也不能启用多资源模式。最后一份配置释放运行占用后按原设置恢复权限，拒绝的操作不会延后自动执行。
+- [x] 业务状态由 Desktop 和 Core 维护，展示层按需引入 ViewModel。页面可以独立验证，新增字段无需修改无关页面，依赖边界检查覆盖新增模块。
+- [x] 目标配置准备失败时保留原配置。编辑服务拒绝失效目标，保存成功后才发布新状态。草稿保存失败阻止手动启动，不影响其他配置或无人值守运行。
+- [x] P6a 至 P6e 各自完成测试与独立提交。更新安全收尾后队列才推进，待安装包和元数据不受资源更新影响，热更新只刷新对应目标，启动任务至多提交一次，多资源迁移中断后可恢复。
+- [x] 关键流程有成功、拒绝、取消、失败和迟到结果的测试。完整套件无新增失败，已知失败和人工未测项分别记录。
+- [x] 旧配置、动态表单、翻译、布局、快捷键、托盘、更新和打包入口兼容。保留的特殊处理有明确原因及测试。
+- [x] 临时适配、重复监听和无人消费的事件已清理，开发文档与最终目录一致。
+
+各批提交、复现命令和未实测的原生平台行为见[验收记录](ui_rewrite_validation.md)。后续添加字段可参照[开发说明](development.md)中的分支表单示例。
