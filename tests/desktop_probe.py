@@ -204,7 +204,8 @@ def sample(args):
     with (
         patch.object(GlobalHotkeyManager, "setup"),
         patch.object(GlobalHotkeyManager, "reload", create=True),
-        patch("app.utils.update.Update.start"),
+        patch("app.utils.update.Update.check_update", return_value=False),
+        patch("app.utils.update.Update.check_ui_update", return_value=False),
         patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
         patch.object(type(repo), "_save_json", staticmethod(track)),
         loop,

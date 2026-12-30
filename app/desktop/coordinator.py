@@ -19,6 +19,7 @@ from app.desktop.interface_manager import get_interface_manager, InterfaceManage
 from app.core.config.locks import ConfigBusy
 from app.desktop.runtime_context import RuntimeContext, RuntimeState
 from app.desktop.instances import InstanceManager
+from app.desktop.updates import UpdateService
 from app.desktop.facade import (
     ConfigFacade,
     InterfaceFacade,
@@ -155,6 +156,8 @@ class ServiceCoordinator:
             self._find_interface_file_in_dir,
         )
         self._tasks = TaskFacade(self._task_service)
+        self.updates = UpdateService(self._configs, self._tasks)
+        self.updates.notice.connect(signalBus.info_bar_requested)
         self._options = OptionFacade(self._option_service)
         self._schedules = ScheduleFacade(self._schedule_service)
         self._runtime = RuntimeFacade(

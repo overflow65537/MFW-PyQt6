@@ -6,6 +6,7 @@ import shutil
 import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
+from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -13,6 +14,7 @@ from core_case import CoreCase
 
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
+from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
 from app.utils.update import MultiResourceUpdate, Update
 
 
@@ -102,33 +104,34 @@ def hotfix(tmp_path, monkeypatch, request):
         f.writestr("demo/assets/extra/pipeline/new.json", "{}")
         f.writestr("demo/assets/res/added", "new")
         f.writestr("demo/agent/new.py", "pass")
-    with patch.object(Update, "Mirror_ckd", return_value=""):
-        updater = request.param(
-            Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            interface,
-            force_full_download=True,
-            bundle_path=str(bundle),
+
+    def create():
+        target = UpdateTarget(
+            uuid4().hex,
+            UpdateSource.RESET,
+            UpdateKind.PROJECT if request.param is Update else UpdateKind.BUNDLE,
+            "A",
+            "demo",
+            bundle,
+            "demo",
+            "v1",
         )
-    updater.latest_update_version = "v2"
-    updater.check_update = Mock(
-        return_value={
-            "url": "local",
-            "source": "github",
-            "update_type": "incremental",
-        }
-    )
-    updater.download_file = Mock(return_value=(archive, None))
-    updater.get_proxy_data = Mock(return_value=None)
-    run = (
-        updater._run_normal
-        if request.param is Update
-        else updater._run_multi_resource_update
-    )
+        with patch.object(Update, "Mirror_ckd", return_value=""):
+            updater = request.param(target, interface)
+        updater.latest_update_version = "v2"
+        updater.check_update = Mock(
+            return_value={
+                "url": "local",
+                "source": "github",
+                "update_type": "incremental",
+            }
+        )
+        updater.download_file = Mock(return_value=(archive, None))
+        updater.get_proxy_data = Mock(return_value=None)
+        return updater
+
     with patch("app.utils.update.signalBus") as bus:
-        yield updater, run, bundle, bus
+        yield create, bundle, bus
 
 
 def files(bundle: Path):
@@ -138,21 +141,23 @@ def files(bundle: Path):
 
 
 def test_busy_bundle_rejects_both_update_paths_and_retry_succeeds(hotfix):
-    updater, run, bundle, bus = hotfix
+    create, bundle, bus = hotfix
+    updater = create()
     before = files(bundle)
     with bundle_lock(bundle):
-        run()
-    updater.stop_signal.emit.assert_called_once_with(0)
+        updater.run()
+    assert updater.result.outcome == UpdateOutcome.FAILED
+    assert updater.files_released
     bus.coordinator_reinit_requested.emit.assert_not_called()
     assert files(bundle) == before
 
-    updater.stop_signal.reset_mock()
+    updater = create()
     with patch(
         "app.core.utils.resource_hash.apply_resource_hashes_to_interface",
         return_value=0,
     ):
-        run()
-    updater.stop_signal.emit.assert_called_once_with(1)
+        updater.run()
+    assert updater.result.outcome == UpdateOutcome.APPLIED
     bus.coordinator_reinit_requested.emit.assert_called_once()
     assert json.loads((bundle / "interface.json").read_text())["version"] == "v2"
     assert (bundle / "res/keep").read_text() == "old"
@@ -164,7 +169,8 @@ def test_busy_bundle_rejects_both_update_paths_and_retry_succeeds(hotfix):
 
 
 def test_update_failure_restores_old_bundle_before_unlock(hotfix):
-    updater, run, bundle, bus = hotfix
+    create, bundle, bus = hotfix
+    updater = create()
     before = files(bundle)
 
     def fail(*_):
@@ -176,16 +182,18 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
     with patch(
         "app.utils.update.sync_interface_after_hotfix", side_effect=fail
     ) as sync:
-        run()
+        updater.run()
     sync.assert_called_once()
-    updater.stop_signal.emit.assert_called_once_with(0)
+    assert updater.result.outcome == UpdateOutcome.FAILED
+    assert updater.files_released
     bus.coordinator_reinit_requested.emit.assert_not_called()
     with bundle_lock(bundle):
         assert files(bundle) == before
 
 
 def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch):
-    updater, _, bundle, _ = hotfix
+    create, bundle, _ = hotfix
+    updater = create()
     work = tmp_path / "work"
     staged, backup = work / "staged", work / "backup"
     staged.mkdir(parents=True)

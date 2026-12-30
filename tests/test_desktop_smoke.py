@@ -99,6 +99,7 @@ def _exercise_window():
     from app.view.task_interface.components.logoutput_widget import LogoutputWidget
     from app.utils.hotkey_manager import GlobalHotkeyManager
     from app.utils.update import Update
+    from app.desktop.contracts import UpdateSource
 
     def create():
         fw = fake_native()
@@ -227,22 +228,13 @@ def _exercise_window():
             # An existing bundle has no root Interface to move on startup.
             assert settings_page._is_bundle_migration_completed()
             # A late check from A must not label B or save its changelog under B.
-            with patch.object(settings_page, "_save_release_note") as save_note:
-                settings_page._on_update_check_result(
-                    {
-                        "enable": True,
-                        "latest_update_version": "v9.8.7",
-                        "release_note": "from A",
-                    }
-                )
-                save_note.assert_not_called()
+            # A late check must not overwrite B. The real worker runs offline.
+            finish_check.set()
+            await wait_for(lambda: not c.updates.active, "A check drained")
             assert "v9.8.7" not in settings_page.version_label.text()
-            # Stop at QThread.start: no network access or real update.
-            with patch.object(Update, "start") as start_update:
-                settings_page._on_update_start_clicked()
-                start_update.assert_called_once()
-            update = settings_page._updater
-            assert update.project_name == "project B"
+            settings_page.update_button.click()
+            update = next(t for t in c.updates.active if t.source == UpdateSource.MANUAL)
+            assert update.project == "project B"
             assert c.select_config("A")
             await wait_for(
                 lambda: monitor.is_monitoring and monitor.frame, "A resumed"
@@ -262,7 +254,7 @@ def _exercise_window():
             assert not row.checkbox.isEnabled()
             assert not row.setting_button.isEnabled()
             assert "v9.8.7" in settings_page.version_label.text()
-            assert Path(update.bundle_path).resolve() == root / "bundle B"
+            assert update.directory == root / "bundle B"
             rows.deselect_all()
             assert not rows._bulk_toggle_queue
             # Use the official CLI client from the same work directory. A second A
@@ -367,7 +359,18 @@ def _exercise_window():
                 b[2].set()
                 w.close()
 
+    finish_check = threading.Event()
+    def offline_check(worker, **kwargs):
+        if not mode and worker.target.source == UpdateSource.CHECK:
+            finish_check.wait(12)
+            worker.latest_update_version = "v9.8.7"
+            return {"source": "local"}
+        worker._mark_check_no_update()
+        return False
+
     with (
+        patch.object(Update, "check_update", offline_check),
+        patch.object(Update, "check_ui_update", offline_check),
         patch.object(GlobalHotkeyManager, "setup"),
         patch.object(GlobalHotkeyManager, "reload", create=True),
         patch("app.core.core.MaaFW", side_effect=[a[0], b[0], fake_native()]),

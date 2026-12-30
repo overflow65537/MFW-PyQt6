@@ -25,7 +25,6 @@ from qfluentwidgets import (
     ScrollArea,
     ListWidget,
     BodyLabel,
-    CardWidget,
     TitleLabel,
     SimpleCardWidget,
     ToolButton,
@@ -40,7 +39,7 @@ from qfluentwidgets import (
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.desktop.coordinator import ServiceCoordinator
 from app.utils.logger import logger
-from app.utils.update import Update, MultiResourceUpdate
+from app.desktop.contracts import UpdateSource, UpdateOutcome
 from app.common.signal_bus import signalBus
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
@@ -409,10 +408,10 @@ class BundleInterface(UI_BundleInterface, QWidget):
         self._latest_versions: Dict[str, Optional[str]] = (
             {}
         )  # bundle_name -> latest_version
-        self._updates_closing = False
-        self._update_checkers: Dict[str, Update] = {}  # bundle_name -> Update checker
-        self._current_updater: Optional[Update] = None  # 当前正在运行的更新器
-        self._current_bundle_name: Optional[str] = None  # 当前正在更新的bundle名称
+        self.updates = service_coordinator.updates
+        self._checks = {}
+        self._updating = None
+        self._source = UpdateSource.MANUAL
         self._update_queue: list[str] = []  # 更新队列
         self._is_updating_all = False
         self._bulk_update_errors: list[str] = []
@@ -430,7 +429,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
         self.welcome_button.clicked.connect(self._open_welcome_dialog)
 
         # 监听更新停止信号（Update 类会自动发送，用于通知主界面）
-        signalBus.update_stopped.connect(self._on_update_stopped)
+        self.updates.completed.connect(self._update_completed)
 
         # 监听多资源适配启用信号，刷新 bundle 列表
         signalBus.multi_resource_adaptation_enabled.connect(
@@ -823,127 +822,28 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
         return bool(cfg.get(cfg.multi_resource_adaptation))
 
-    def suspend_updates(self):
-        self._updates_closing = True
-        self._update_queue.clear()
-        return self._current_updater, *self._update_checkers.values()
-
     def _check_all_updates(self):
-        """检查所有bundle的更新"""
-        # 检查多资源适配是否开启
-        if getattr(self, "_updates_closing", False):
-            return False
-        if not self._is_multi_resource_enabled():
-            logger.debug("多资源适配未开启，跳过检查bundle更新")
+        if self._is_multi_resource_enabled():
+            for name in self.service_coordinator.configs.list_bundles():
+                self._check_single_bundle_update(name)
+
+    def _check_single_bundle_update(self, bundle_name):
+        data = self._bundle_data.get(bundle_name)
+        if data and data.get("interface") and self._is_multi_resource_enabled():
+            self._checks[bundle_name] = self.updates.bundle(
+                UpdateSource.CHECK, bundle_name, data["path"], data["interface"]
+            )
+
+    def _checked(self, result):
+        name = result.target.name
+        data = self._bundle_data.get(name)
+        if not data or result.target.directory != Path(data["path"]).resolve():
             return
-
-        try:
-            bundle_names = self.service_coordinator.configs.list_bundles()
-            if not bundle_names:
-                return
-
-            for bundle_name in bundle_names:
-                bundle_data = self._bundle_data.get(bundle_name)
-                if not bundle_data:
-                    continue
-
-                interface_data = bundle_data.get("interface", {})
-                if not interface_data:
-                    continue
-
-                # 创建更新检查器
-                checker = Update(
-                    service_coordinator=self.service_coordinator,
-                    stop_signal=signalBus.update_stopped,
-                    progress_signal=signalBus.update_progress,
-                    info_bar_signal=signalBus.info_bar_requested,
-                    interface=interface_data,
-                    check_only=True,
-                )
-
-                # 连接检查结果信号
-                checker.check_result_ready.connect(
-                    lambda result, name=bundle_name: self._on_update_check_result(
-                        name, result
-                    )
-                )
-                checker.finished.connect(checker.deleteLater)
-
-                self._update_checkers[bundle_name] = checker
-                checker.start()
-                logger.info(f"开始检查 bundle '{bundle_name}' 的更新")
-
-        except Exception as e:
-            logger.error(f"检查所有bundle更新失败: {e}", exc_info=True)
-
-    def _check_single_bundle_update(self, bundle_name: str):
-        """检查单个 bundle 的更新"""
-        # 检查多资源适配是否开启
-        if getattr(self, "_updates_closing", False):
-            return False
-        if not self._is_multi_resource_enabled():
-            return
-
-        try:
-            bundle_data = self._bundle_data.get(bundle_name)
-            if not bundle_data:
-                logger.warning(f"Bundle '{bundle_name}' 数据不存在，无法检查更新")
-                return
-
-            interface_data = bundle_data.get("interface", {})
-            if not interface_data:
-                logger.warning(
-                    f"Bundle '{bundle_name}' interface 数据不存在，无法检查更新"
-                )
-                return
-
-            # 创建更新检查器
-            checker = Update(
-                service_coordinator=self.service_coordinator,
-                stop_signal=signalBus.update_stopped,
-                progress_signal=signalBus.update_progress,
-                info_bar_signal=signalBus.info_bar_requested,
-                interface=interface_data,
-                check_only=True,
-            )
-
-            # 连接检查结果信号
-            checker.check_result_ready.connect(
-                lambda result, name=bundle_name: self._on_update_check_result(
-                    name, result
-                )
-            )
-            checker.finished.connect(checker.deleteLater)
-
-            self._update_checkers[bundle_name] = checker
-            checker.start()
-            logger.info(f"开始检查新添加的 bundle '{bundle_name}' 的更新")
-
-        except Exception as e:
-            logger.error(f"检查 bundle '{bundle_name}' 更新失败: {e}", exc_info=True)
-
-    def _on_update_check_result(self, bundle_name: str, result: dict):
-        """处理单个bundle的更新检查结果"""
-        if getattr(self, "_updates_closing", False):
-            return False
-        try:
-            latest_version = result.get("latest_update_version", "")
-            if latest_version:
-                self._latest_versions[bundle_name] = latest_version
-                # 更新列表项的显示
-                self._update_bundle_item_version(bundle_name, latest_version)
-                logger.info(f"Bundle '{bundle_name}' 最新版本: {latest_version}")
-            else:
-                self._latest_versions[bundle_name] = None
-                # 如果没有找到更新，使用当前版本
-                bundle_data = self._bundle_data.get(bundle_name, {})
-                interface_data = bundle_data.get("interface", {})
-                current_version = interface_data.get("version", self.tr("Unknown version"))
-                self._update_bundle_item_version(bundle_name, current_version)
-        except Exception as e:
-            logger.error(
-                f"处理 bundle '{bundle_name}' 更新检查结果失败: {e}", exc_info=True
-            )
+        latest = result.version if result.outcome in (
+            UpdateOutcome.AVAILABLE, UpdateOutcome.CURRENT
+        ) else None
+        self._latest_versions[name] = latest
+        self._update_bundle_item_version(name, latest or result.target.version)
 
     def _update_bundle_item_version(
         self, bundle_name: str, latest_version: Optional[str]
@@ -965,7 +865,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
             signalBus.all_updates_completed.emit()
             return
 
-        if self._current_updater:
+        if self._updating:
             logger.warning("已有更新任务正在进行中")
             return
 
@@ -1012,6 +912,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
                 return
 
             # 将需要更新的bundle加入队列
+            self._source = UpdateSource.STARTUP
             self._update_queue = bundles_to_update
             self._is_updating_all = True
             self._bulk_update_errors = []
@@ -1036,7 +937,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
             logger.warning("多资源适配未开启，无法更新bundle")
             return
 
-        if self._current_updater:
+        if self._updating:
             logger.warning("已有更新任务正在进行中")
             return
 
@@ -1094,7 +995,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
             logger.warning("多资源适配未开启，无法更新bundle")
             return
 
-        if self._current_updater:
+        if self._updating:
             logger.warning("已有更新任务正在进行中")
             return
 
@@ -1105,13 +1006,14 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _start_next_update(self):
         """开始下一个更新任务"""
-        if getattr(self, "_updates_closing", False):
+        if self.updates.closing:
             return False
         if not self._update_queue:
             # 所有更新完成
             is_auto_update_all = self._is_updating_all  # 保存状态
             self._is_updating_all = False
-            self._current_updater = None
+            self._updating = None
+            self._source = UpdateSource.MANUAL
 
             if is_auto_update_all and self._bulk_update_errors:
                 unique_errors = list(dict.fromkeys(self._bulk_update_errors))
@@ -1136,7 +1038,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
             # 使用 QTimer 延迟刷新，避免阻塞 UI 线程，同时等待文件系统同步
             def _refresh_after_update():
                 # 重新加载bundles以刷新版本信息（强制刷新）
-                if getattr(self, "_updates_closing", False):
+                if self.updates.closing:
                     return False
                 self._load_bundles(force_refresh=True)
                 # 重新检查更新以获取最新的版本信息（仅在多资源适配开启时）
@@ -1151,7 +1053,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
                     )
 
             # 延迟 500ms 执行刷新，确保文件系统同步完成，但不阻塞 UI
-            QTimer.singleShot(500, _refresh_after_update)
+            QTimer.singleShot(500, self, _refresh_after_update)
             return
 
         bundle_name = self._update_queue.pop(0)
@@ -1168,92 +1070,31 @@ class BundleInterface(UI_BundleInterface, QWidget):
             return
 
         # 创建更新器（使用 MultiResourceUpdate 子类处理多资源更新）
-        updater = MultiResourceUpdate(
-            service_coordinator=self.service_coordinator,
-            stop_signal=signalBus.update_stopped,
-            progress_signal=signalBus.update_progress,
-            info_bar_signal=signalBus.info_bar_requested,
-            interface=interface_data,
-            bundle_path=bundle_data["path"],
-            force_full_download=False,
-            suppress_info_bar=self._is_updating_all,
+        self._updating = self.updates.bundle(
+            self._source, bundle_name, bundle_data["path"], interface_data,
+            quiet=self._is_updating_all,
         )
-
-        # 连接更新完成信号
-        updater.finished.connect(lambda: self._on_update_finished(bundle_name))
-
-        self._current_updater = updater
-        self._current_bundle_name = bundle_name  # 保存当前更新的bundle名称
-        updater.start()
-        logger.info(f"开始更新 bundle: {bundle_name}")
         signalBus.info_bar_requested.emit(
             "info", self.tr("Updating bundle: {}").format(bundle_name)
         )
 
-    def _on_update_finished(self, bundle_name: str):
-        """更新线程完成回调（线程结束，但不一定表示更新成功）"""
-        logger.info(f"Bundle '{bundle_name}' 更新线程完成")
-        # 注意：实际的更新状态通过 update_stopped 信号处理
-
-    def _on_update_stopped(self, status: int):
-        """更新停止信号处理（Update 类自动发送，用于通知主界面和更新 UI）"""
-        if getattr(self, "_updates_closing", False):
-            return False
-        if not self._current_updater or not self._current_bundle_name:
-            # 如果不是当前 bundle 的更新，忽略（可能是其他地方的更新）
+    def _update_completed(self, result):
+        if self.updates.closing:
             return
-
-        bundle_name = self._current_bundle_name
-        is_auto_update_all = self._is_updating_all  # 保存状态
-        logger.info(f"Bundle '{bundle_name}' 更新停止，状态码: {status}")
-
-        if status == 1:
-            # 热更新完成
-            logger.info(f"Bundle '{bundle_name}' 热更新成功完成")
-            if not is_auto_update_all:
-                # 如果不是自动更新所有，显示通知
-                signalBus.info_bar_requested.emit(
-                    "success",
-                    self.tr("Bundle '{}' updated successfully").format(bundle_name),
-                )
-        elif status == 0:
-            error_msg = getattr(self._current_updater, "_last_check_error", None)
-            if is_auto_update_all and error_msg:
-                self._bulk_update_errors.append(str(error_msg))
-            elif not is_auto_update_all:
-                if error_msg:
-                    logger.error("Bundle '%s' 更新失败", bundle_name)
-                else:
-                    logger.warning("Bundle '%s' 更新被取消", bundle_name)
-                    signalBus.info_bar_requested.emit(
-                        "warning",
-                        self.tr("Update cancelled: {}").format(bundle_name),
-                    )
-        elif status == 2:
-            # 需要重启
-            logger.info(f"Bundle '{bundle_name}' 需要重启以完成更新")
-            if not is_auto_update_all:
-                signalBus.info_bar_requested.emit(
-                    "info",
-                    self.tr("Restart required for bundle: {}").format(bundle_name),
-                )
-        else:
-            # 其他错误
-            logger.error(f"Bundle '{bundle_name}' 更新失败，状态码: {status}")
-            if is_auto_update_all:
-                error_msg = getattr(self._current_updater, "_last_check_error", None)
-                if error_msg:
-                    self._bulk_update_errors.append(str(error_msg))
-            else:
-                signalBus.info_bar_requested.emit(
-                    "error", self.tr("Update failed for bundle: {}").format(bundle_name)
-                )
-
-        # 清理当前更新器
-        self._current_updater = None
-        self._current_bundle_name = None
-
-        # 继续下一个更新（所有更新完成后再重新加载）
+        name = result.target.name
+        if result.target == self._checks.get(name):
+            del self._checks[name]
+            self._checked(result)
+            return
+        if result.target != self._updating:
+            return
+        if result.outcome == UpdateOutcome.FAILED and self._is_updating_all:
+            self._bulk_update_errors.append(result.message)
+        if result.outcome == UpdateOutcome.RESTART:
+            signalBus.info_bar_requested.emit(
+                "info", self.tr("Restart required for bundle: {}").format(name),
+            )
+        self._updating = None
         self._start_next_update()
 
     def _apply_bundle_auto_update_policy(self) -> None:

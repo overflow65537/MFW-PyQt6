@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 
 class RuntimeState(StrEnum):
@@ -82,3 +83,48 @@ class ControllerProfile:
     class_regex: str = ""
     window_regex: str = ""
     title_regex: str = ""
+
+
+class UpdateKind(StrEnum):
+    APPLICATION = "application"
+    PROJECT = "project"
+    BUNDLE = "bundle"
+
+
+class UpdateSource(StrEnum):
+    CHECK = "check"
+    MANUAL = "manual"
+    STARTUP = "startup"
+    RESET = "reset"
+    DROP = "drop"
+
+
+class UpdateOutcome(StrEnum):
+    CURRENT = "current"
+    AVAILABLE = "available"
+    APPLIED = "applied"
+    RESTART = "restart"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateTarget:
+    operation_id: str
+    source: UpdateSource
+    kind: UpdateKind
+    config_id: str
+    name: str
+    directory: Path
+    project: str
+    version: str
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateResult:
+    target: UpdateTarget
+    outcome: UpdateOutcome
+    message: str = ""
+    version: str = ""
+    release_note: str = ""
+    recovery: Path | None = None

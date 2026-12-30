@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 from app.desktop.lifetime import DesktopShutdown
 from app.view.main_window.exit_flow import WindowExit
-from app.view.main_window.update_drain import UpdateDrain
 
 
 def services():
@@ -96,27 +95,6 @@ class DesktopShutdownTests(unittest.IsolatedAsyncioTestCase):
         await owner.wait()
         self.assertTrue(owner.completed)
         deps.coordinator.begin_shutdown.assert_called_once()
-
-    async def test_worker_stays_owned_until_wait_confirms_termination(self):
-        worker = Mock()
-        worker.isRunning.return_value = True
-        worker.wait.return_value = False
-        first = Mock()
-        first.suspend_updates.return_value = [worker, None]
-        second = Mock()
-        second.suspend_updates.return_value = [worker]
-        workers = UpdateDrain(first, second)
-        worker.stop.side_effect = lambda: second.suspend_updates.assert_called_once()
-        workers.begin_shutdown()
-        waiting = asyncio.create_task(workers.close())
-        await asyncio.sleep(0.04)
-        worker.stop.assert_called_once()
-        worker.terminate.assert_not_called()
-        self.assertFalse(waiting.done())
-        self.assertEqual(workers.workers, (worker,))
-        worker.wait.return_value = True
-        await asyncio.wait_for(waiting, 1)
-        self.assertEqual(workers.workers, ())
 
 
 class WindowExitTests(unittest.TestCase):

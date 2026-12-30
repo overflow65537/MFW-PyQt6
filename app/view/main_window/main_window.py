@@ -80,7 +80,6 @@ from app.view.main_window.prompts import WindowPrompts
 
 from app.view.main_window.pages import DesktopPages
 from app.view.main_window.exit_flow import WindowExit
-from app.view.main_window.update_drain import UpdateDrain
 
 
 class MainWindow(MSFluentWindow):
@@ -106,7 +105,6 @@ class MainWindow(MSFluentWindow):
         # 延迟 direct-run；无效 ID 也应拒绝启动，不能回退运行原配置。
         self._cli_run_config_id = (startup_config_id or "").strip() or None
         self._startup_command_submitter = startup_command_submitter
-        self._auto_update_thread = None
         self._auto_update_in_progress = False
         self._auto_update_pending_restart = False
         self._pending_auto_run = False
@@ -164,7 +162,7 @@ class MainWindow(MSFluentWindow):
         self._hotkey_manager = GlobalHotkeyManager(event_loop)
         self.exit_flow = WindowExit(
             self, self.service_coordinator, self.pages.monitor.controls, self.archives,
-            UpdateDrain(self.pages.settings, self.pages.bundles),
+            self.service_coordinator.updates,
             (
                 stop_commands or (lambda: None), self._hotkey_manager.shutdown,
                 self.routes.remember, self._remember_geometry, self.prompts.shutdown,
@@ -404,12 +402,9 @@ class MainWindow(MSFluentWindow):
             started = False
 
         if started:
-            self._auto_update_thread = getattr(setting_interface, "_updater", None)
-            logger.info("自动更新线程已启动，线程对象=%s", self._auto_update_thread)
             return
 
         self._auto_update_in_progress = False
-        self._auto_update_thread = None
         # UI 自动更新未成功启动，继续检查 bundle 自动更新
         logger.info("自动更新未成功启动，改为检查并执行 bundle 自动更新")
         self._check_and_start_bundle_update()
@@ -417,6 +412,9 @@ class MainWindow(MSFluentWindow):
     def _schedule_auto_run(self) -> None:
         """Schedule startup auto-run after the update pipeline finishes."""
         if self.exit_flow and self.exit_flow.started:
+            return
+        if self.service_coordinator.updates.unavailable:
+            logger.warning("更新未完整恢复，跳过自动运行")
             return
         if self._auto_run_scheduled:
             return
@@ -499,7 +497,6 @@ class MainWindow(MSFluentWindow):
             logger.info("设置更新完成，status=%s", status)
             self._setting_update_completed = True
             self._auto_update_in_progress = False
-            self._auto_update_thread = None
 
             if status == 1:
                 # 热更新完成后，重新设置窗口标题（延迟到下一个事件循环，确保 reinit 完成）
@@ -538,7 +535,6 @@ class MainWindow(MSFluentWindow):
 
         # 其他情况（可能是手动触发的更新）
         self._auto_update_in_progress = False
-        self._auto_update_thread = None
         if status == 1:
             # 热更新完成后，重新设置窗口标题（延迟到下一个事件循环，确保 reinit 完成）
             QTimer.singleShot(0, self.set_title)
