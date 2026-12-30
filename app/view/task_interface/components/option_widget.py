@@ -48,7 +48,7 @@ from app.view.task_interface.components.panel_splitter import (
     splitter_handle_stylesheet,
 )
 from app.common.signal_bus import signalBus
-from ....core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 
 
 def setup_description_content_layout(layout: QVBoxLayout, content: BodyLabel) -> None:

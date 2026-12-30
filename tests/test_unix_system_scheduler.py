@@ -1,18 +1,18 @@
 import unittest
 from datetime import datetime
 
-from app.core.service.schedule_service import (
+from app.desktop.schedule_service import (
     SCHEDULE_DAILY,
     SCHEDULE_MONTHLY,
     SCHEDULE_SINGLE,
     SCHEDULE_WEEKLY,
     ScheduleEntry,
 )
-from app.core.service.system_scheduler.cron_expr import (
+from app.desktop.system_scheduler.cron_expr import (
     build_cron_schedule_lines,
     python_weekday_to_cron,
 )
-from app.core.service.system_scheduler.unix_common import (
+from app.desktop.system_scheduler.unix_common import (
     MFW_CRON_BEGIN,
     MFW_CRON_END,
     build_shell_job,

@@ -20,7 +20,7 @@ from PySide6.QtCore import (
 )
 from qfluentwidgets import ListWidget, IndeterminateProgressRing, SimpleCardWidget
 
-from app.core.core import  ServiceCoordinator
+from app.desktop.coordinator import  ServiceCoordinator
 from app.core.item import TaskItem, ConfigItem
 from app.view.task_interface.components.list_item import TaskListItem, ConfigListItem
 from app.utils.logger import logger
@@ -42,6 +42,11 @@ class BaseListWidget(ListWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(self._SCROLL_SINGLE_STEP)
         self.currentItemChanged.connect(self._on_item_selected)
+        # Qt tracks selected items across inserts and removals. The Fluent
+        # delegate caches row numbers and needs to follow the same changes.
+        self.model().rowsInserted.connect(self.updateSelectedRows)
+        self.model().rowsRemoved.connect(self.updateSelectedRows)
+        self.model().rowsMoved.connect(self.updateSelectedRows)
 
     def _on_item_selected(self, current, previous):
         """选中项变化时发出 item_id 信号"""
@@ -148,6 +153,7 @@ class TaskDragListWidget(BaseListWidget):
     ):
         super().__init__(service_coordinator, parent)
         self._persist_changes = True
+        self._editable = True
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -218,6 +224,21 @@ class TaskDragListWidget(BaseListWidget):
         self._reorder_animation_group: QParallelAnimationGroup | None = None
         
         self.update_list()
+
+    def set_editable(self, enabled: bool) -> None:
+        """切换配置后按批次创建的新行也必须遵守当前的编辑状态。"""
+        self._editable = enabled
+        self.setDragEnabled(enabled)
+        self.setAcceptDrops(enabled)
+        if not enabled:
+            self._cancel_bulk_toggle()
+        for widget in self._task_widgets.values():
+            self._apply_row_editability(widget)
+
+    def _apply_row_editability(self, widget: TaskListItem) -> None:
+        editable = self._editable and not widget.task.is_base_task()
+        widget.checkbox.setEnabled(editable and widget.interface_allows)
+        widget.setting_button.setEnabled(editable)
 
     def _on_item_selected_to_service(self, item_id: str):
         if self._suppress_selection_notify or self._loading_tasks:
@@ -418,6 +439,8 @@ class TaskDragListWidget(BaseListWidget):
 
     def _on_config_changed(self, config_id: str) -> None:
         """Reload tasks when user switches configuration."""
+        self._cancel_bulk_toggle()
+        self._pending_task_statuses.clear()
         if self._fade_out.state() == QPropertyAnimation.State.Running:
             self._pending_refresh = True
             return
@@ -467,6 +490,7 @@ class TaskDragListWidget(BaseListWidget):
 
     def update_list(self):
         """刷新任务列表UI（先显示骨架占位，再逐项渲染）"""
+        self._cancel_bulk_toggle()
         self._stop_drag_scroll()
         self._stop_reorder_animation()
         # 整段重建期间屏蔽选中信号，避免逐项变可选时短暂选中 resource
@@ -604,11 +628,14 @@ class TaskDragListWidget(BaseListWidget):
         list_item.setFlags(flags)
         self.setItemWidget(list_item, task_widget)
         self._task_widgets[task.item_id] = task_widget
+        self._apply_row_editability(task_widget)
         
         # 检查是否有待处理的状态，如果有则立即应用
-        if task.item_id in self._pending_task_statuses:
-            pending_status = self._pending_task_statuses.pop(task.item_id)
-            task_widget.update_status(pending_status)
+        status = self._pending_task_statuses.pop(task.item_id, None)
+        if status is None:
+            status = self.service_coordinator.runtime.task_status(task.item_id)
+        if status:
+            task_widget.update_status(status)
 
     def modify_task(self, task: TaskItem):
         """添加或更新任务项到列表（如果存在同 id 的任务则更新，否则新增）。"""
@@ -639,6 +666,7 @@ class TaskDragListWidget(BaseListWidget):
         if existing_widget:
             existing_widget.task = task
             existing_widget.update_interface(interface)
+            self._apply_row_editability(existing_widget)
             existing_widget.name_label.setText(existing_widget._get_display_name())
             # 更新复选框状态，反映任务的选中状态（可能因隐藏而改变）
             existing_widget.checkbox.blockSignals(True)
@@ -703,6 +731,7 @@ class TaskDragListWidget(BaseListWidget):
             self.insertItem(insert_index, list_item)
         self.setItemWidget(list_item, task_widget)
         self._task_widgets[task.item_id] = task_widget
+        self._apply_row_editability(task_widget)
 
     def remove_task(self, task_id: str):
         """移除任务项，基础任务不可移除"""
@@ -940,8 +969,12 @@ class TaskDragListWidget(BaseListWidget):
                 steps.append((widget, False))
         self._enqueue_bulk_toggle(steps)
 
+    def _cancel_bulk_toggle(self) -> None:
+        self._bulk_toggle_timer.stop()
+        self._bulk_toggle_queue.clear()
+
     def _enqueue_bulk_toggle(self, steps: list[tuple[TaskListItem, bool]]) -> None:
-        if not steps:
+        if not self._editable or not steps:
             return
         self._bulk_toggle_queue = steps
         if not self._bulk_toggle_timer.isActive():
@@ -951,9 +984,12 @@ class TaskDragListWidget(BaseListWidget):
         if not self._bulk_toggle_queue:
             return
         widget, target_state = self._bulk_toggle_queue.pop(0)
-        if widget:
-            if widget.checkbox.isChecked() != target_state:
-                widget.checkbox.setChecked(target_state)
+        if (
+            self._task_widgets.get(widget.task.item_id) is widget
+            and widget.checkbox.isEnabled()
+            and widget.checkbox.isChecked() != target_state
+        ):
+            widget.checkbox.setChecked(target_state)
         if self._bulk_toggle_queue:
             self._bulk_toggle_timer.start(1)
     

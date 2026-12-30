@@ -2,14 +2,14 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
-from app.core.service.schedule_service import (
+from app.desktop.schedule_service import (
     SCHEDULE_DAILY,
     SCHEDULE_MONTHLY,
     SCHEDULE_SINGLE,
     SCHEDULE_WEEKLY,
     ScheduleEntry,
 )
-from app.core.service.system_scheduler.windows import (
+from app.desktop.system_scheduler.windows import (
     build_task_xml,
     task_folder,
     task_full_name,
@@ -41,7 +41,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         )
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
     def test_single_trigger_xml(self, _mock_command: object) -> None:
@@ -56,7 +56,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         self.assertIn("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>", xml)
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run --force-restart"),
     )
     def test_force_start_uses_cli_arguments(self, mock_command: object) -> None:
@@ -72,7 +72,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         )
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(
             r"C:\MFW\MFW.exe",
             "--config-id=cfg_demo --direct-run --reuse-existing",
@@ -91,7 +91,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         )
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
     def test_daily_trigger_xml(self, _mock_command: object) -> None:
@@ -111,7 +111,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         self.assertIn("<DaysInterval>2</DaysInterval>", xml)
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
     def test_weekly_trigger_xml(self, _mock_command: object) -> None:
@@ -134,7 +134,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         self.assertIn("<Friday/>", xml)
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
     def test_elevated_trigger_xml(self, _mock_command: object) -> None:
@@ -148,7 +148,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         self.assertIn("<RunLevel>HighestAvailable</RunLevel>", xml)
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
     def test_non_elevated_trigger_xml(self, _mock_command: object) -> None:
@@ -162,7 +162,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         self.assertNotIn("RunLevel", xml)
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_launch_command",
+        "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
     def test_monthly_dow_trigger_xml(self, _mock_command: object) -> None:
@@ -184,7 +184,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         self.assertIn("<Wednesday/>", xml)
 
     @patch(
-        "app.core.service.system_scheduler.windows.resolve_schedule_task_folder",
+        "app.desktop.system_scheduler.windows.resolve_schedule_task_folder",
         return_value="MFW-ChainFlow Assistant-testinst01",
     )
     def test_task_full_name(self, _mock_folder: object) -> None:

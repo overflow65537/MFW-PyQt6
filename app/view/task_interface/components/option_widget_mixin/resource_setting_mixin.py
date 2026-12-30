@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QVBoxLayout
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.utils.logger import logger
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.task_interface.components.option_framework.option_form_widget import OptionFormWidget
 
 

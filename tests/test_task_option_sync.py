@@ -15,12 +15,13 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _RESOURCE_
-from app.core.facade.option_facade import OptionFacade
-from app.core.facade.task_facade import TaskFacade
-from app.core.item import ConfigItem, CoreSignalBus, TaskItem, ViewSignalBus
-from app.core.service.config_service import ConfigService, JsonConfigRepository
-from app.core.service.option_service import OptionService
-from app.core.service.task_service import TaskService
+from app.desktop.facade.option_facade import OptionFacade
+from app.desktop.facade.task_facade import TaskFacade
+from app.core.item import ConfigItem, TaskItem
+from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.config_service import ConfigService, JsonConfigRepository
+from app.desktop.option_service import OptionService
+from app.desktop.task_service import TaskService
 from app.core.utils.pipeline_helper import get_pipeline_override_from_task_option
 from app.core.utils.task_options import sync_task_options
 from app.view.task_interface.components.list_widget import TaskDragListWidget
@@ -206,7 +207,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         path = Path(root.name)
-        self.bus = CoreSignalBus()
+        self.bus = EditorSignals()
         self.interface = _interface()
         repo = JsonConfigRepository(
             path / "main.json", path / "configs", self.interface
@@ -363,7 +364,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             tasks=TaskFacade(service),
             options=OptionFacade(options),
             view_signals=signals,
-            runtime=SimpleNamespace(is_running=False),
+            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None),
             interface_api=SimpleNamespace(data=self.interface),
             select_task=options.select_task,
             update_task_checked=service.update_task_checked,

@@ -1,342 +1,180 @@
-"""MaaFw 6.0 取消终态在任务流中的单元测试。"""
+import asyncio
+import threading
 
-from __future__ import annotations
-
-import json
-import tempfile
-import unittest
-from copy import deepcopy
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
-
-from PySide6.QtWidgets import QApplication
-
-from app.common.constants import _CONTROLLER_, _RESOURCE_
-from app.core.item import ConfigItem, RunnerEvents, TaskItem
-from app.core.runner.maafw import TaskRunResult
-from app.core.runner.task_flow import TaskFlowRunner
-from app.core.service.i18n_service import I18nService
-from app.utils.notice import NoticeTiming
+from core_case import CoreCase, fake_native
+from app.core.model import Outcome, Phase, RunMode
+from app.core.item import TaskItem
+from app.core.runner.maafw import TaskRunResult as Native
 
 
-class _Signal:
-    def __init__(self):
-        self.connect = Mock()
-
-
-class _ConfigService:
-    def __init__(self, configs: dict[str, ConfigItem], bundle_paths: dict[str, str]):
-        self.current_config_id = "config-a"
-        self.configs = configs
-        self.bundle_paths = bundle_paths
-
-    def get_config(self, config_id: str):
-        return self.configs.get(config_id)
-
-    def get_bundle_path_for_config(self, config: ConfigItem) -> str:
-        return self.bundle_paths[config.item_id]
-
-    def update_config(self, config_id: str, config: ConfigItem) -> bool:
-        self.configs[config_id] = config
-        return True
-
-
-def _success_timings(send_notice_mock) -> list[NoticeTiming]:
-    return [
-        call.args[0]
-        for call in send_notice_mock.call_args_list
-        if call.args and call.args[0] == NoticeTiming.WHEN_TASK_SUCCESS
-    ]
-
-
-class TaskFlowCancellationTests(unittest.IsolatedAsyncioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
+class TaskFlowCancellationTests(CoreCase):
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp_dir.cleanup)
-        root = Path(self.temp_dir.name)
-        self.bundle = root / "bundle-a"
-        self.bundle.mkdir()
-        self.interface = {
-            "name": "Bundle A",
-            "version": "1.0.0",
-            "controller": [{"name": "CtrlA", "type": "adb"}],
-            "resource": [{"name": "ResA"}],
-            "task": [
-                {"name": "Task A", "entry": "EntryA"},
-                {"name": "Other A", "entry": "OtherEntryA"},
-            ],
-            "option": {},
-        }
-        (self.bundle / "interface.json").write_text(
-            json.dumps(self.interface, ensure_ascii=False), encoding="utf-8"
-        )
-        self.config = ConfigItem(
-            name="A",
-            item_id="config-a",
-            bundle="bundle-a",
-            know_task=[],
-            tasks=[
-                TaskItem(
-                    name="Controller",
-                    item_id=_CONTROLLER_,
-                    is_checked=True,
-                    task_option={"controller_type": {"value": "CtrlA"}},
-                ),
-                TaskItem(
-                    name="Resource",
-                    item_id=_RESOURCE_,
-                    is_checked=True,
-                    task_option={"resource": {"value": "ResA"}},
-                ),
-                TaskItem(
-                    name="Task A",
-                    item_id="task-a",
-                    is_checked=True,
-                    task_option={},
-                ),
-                TaskItem(
-                    name="Other A",
-                    item_id="other-a",
-                    is_checked=True,
-                    task_option={},
-                ),
-            ],
-        )
-        self.config_service = _ConfigService(
-            {"config-a": self.config}, {"config-a": str(self.bundle)}
-        )
+        super().setUp()
+        self.write([TaskItem("Daily", str(i), True, {}) for i in range(3)])
 
-    def _make_runner(self):
-        task_service = SimpleNamespace(
-            interface=deepcopy(self.interface),
-            builtin_task_loader=SimpleNamespace(
-                i18n_service=I18nService(language="zh_cn")
-            ),
-            get_tasks=Mock(return_value=[]),
-            update_task=Mock(return_value=True),
-            refresh_hidden_flags=Mock(),
-        )
-        maafw = SimpleNamespace(
-            callback=_Signal(),
-            custom_info=_Signal(),
-            agent_info=_Signal(),
-            resource=object(),
-        )
-        runner = TaskFlowRunner(
-            task_service=task_service,
-            config_service=self.config_service,
-            runner_events=RunnerEvents(),
-            config_id="config-a",
-            maafw=maafw,
-        )
-        runner.load_resources = AsyncMock(return_value=True)
-        runner.connect_device = AsyncMock(return_value=True)
-        runner.stop_task = AsyncMock()
-        runner._get_notice_screenshot_bytes = AsyncMock(return_value=None)
-        runner._get_telemetry_screenshot_bytes = AsyncMock(return_value=None)
-        runner._validate_base_controller_and_resource = Mock(return_value=None)
-        runner._handle_post_action = AsyncMock(return_value=None)
-        runner._shutdown_system = Mock()
-        runner._shutdown_system_after_notice = AsyncMock()
-        runner._close_software = AsyncMock()
-        maafw.screencap_test = AsyncMock()
-        return runner, maafw
-
-    async def _run_flow(self, runner, maafw, run_task_mock):
-        maafw.run_task = run_task_mock
-        statuses: list[tuple[str, str]] = []
-        telemetry: list[dict] = []
-        runner.runner_events.task_status_changed.connect(
-            lambda task_id, status: statuses.append((task_id, status))
-        )
-        runner.runner_events.telemetry.connect(telemetry.append)
-        with (
-            patch("app.core.runner.task_flow.send_notice") as send_notice_mock,
-            patch(
-                "app.core.runner.task_flow.emit_holiday_startup_logs",
-                new=AsyncMock(),
-            ),
-            patch(
-                "app.core.runner.task_flow.is_resource_run_acknowledged",
-                return_value=True,
-            ),
-        ):
-            await runner.run_tasks_flow()
-        return statuses, telemetry, send_notice_mock
-
-    async def test_cancelled_result_marks_cancelled_and_skips_success_notice(self):
-        runner, maafw = self._make_runner()
-
-        async def fake_run_task(*_args, **_kwargs):
-            runner._manual_stop = True
-            runner.need_stop = True
-            return TaskRunResult.CANCELLED
-
-        statuses, telemetry, send_notice_mock = await self._run_flow(
-            runner, maafw, AsyncMock(side_effect=fake_run_task)
-        )
-
-        self.assertEqual({"task-a": "cancelled"}, runner._task_results)
-        self.assertEqual(1, maafw.run_task.await_count)
-        self.assertNotIn(("task-a", "completed"), statuses)
-        self.assertIn(("task-a", "cancelled"), statuses)
-        self.assertEqual([], _success_timings(send_notice_mock))
-        self.assertEqual("run_cancelled", telemetry[-1]["event"])
-        self.assertFalse(runner._is_running)
-
-    async def test_stop_requested_while_task_finishes_does_not_mark_completed(self):
-        runner, maafw = self._make_runner()
-
-        async def fake_run_task(*_args, **_kwargs):
-            runner._manual_stop = True
-            runner.need_stop = True
-            return TaskRunResult.SUCCEEDED
-
-        statuses, telemetry, send_notice_mock = await self._run_flow(
-            runner, maafw, AsyncMock(side_effect=fake_run_task)
-        )
-
-        self.assertEqual({"task-a": "cancelled"}, runner._task_results)
-        self.assertNotIn(("task-a", "completed"), statuses)
-        self.assertIn(("task-a", "cancelled"), statuses)
-        self.assertEqual([], _success_timings(send_notice_mock))
-        self.assertEqual("run_cancelled", telemetry[-1]["event"])
-
-    async def test_succeeded_result_still_runs_all_tasks_and_notifies(self):
-        runner, maafw = self._make_runner()
-        statuses, telemetry, send_notice_mock = await self._run_flow(
-            runner, maafw, AsyncMock(return_value=TaskRunResult.SUCCEEDED)
-        )
-
+    async def test_cancelled_result_skips_recovery_and_next_tasks(self):
+        self.native.run_task.return_value = Native.CANCELLED
+        result = await self.core.run()
+        self.assertEqual(Outcome.CANCELLED, result.outcome)
+        self.assertEqual([Outcome.CANCELLED], [t.outcome for t in result.tasks])
+        self.native.run_task.assert_called_once()
+        self.native.has_cached_image_error.assert_not_called()
         self.assertEqual(
-            {"task-a": "completed", "other-a": "completed"}, runner._task_results
+            [Outcome.CANCELLED], [e["outcome"] for e in self.data("run_summary")]
         )
-        self.assertEqual(2, maafw.run_task.await_count)
-        self.assertIn(("task-a", "completed"), statuses)
-        self.assertEqual(2, len(_success_timings(send_notice_mock)))
-        self.assertEqual("run_finished", telemetry[-1]["event"])
 
+    async def test_natural_success_while_stopping_is_cancelled_but_retains_native_status(
+        self,
+    ):
+        for raw in (Native.SUCCEEDED, Native.FAILED):
+            with self.subTest(raw=raw):
+                entered = threading.Event()
+                release = threading.Event()
 
-class RunnerRunTaskCancellationTests(unittest.IsolatedAsyncioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
+                def submit(*_):
+                    entered.set()
+                    release.wait(3)
+                    return raw
 
-    def setUp(self):
-        self.task = TaskItem(
-            name="Task T",
-            item_id="task-t",
-            is_checked=True,
-            task_option={},
+                self.native.reset_mock()
+                self.native.run_task.side_effect = submit
+                self.native.request_stop.side_effect = release.set
+                job = asyncio.create_task(self.core.run())
+                await self.wait_for(entered)
+                first, second = await asyncio.gather(self.core.stop(), self.core.stop())
+                self.assertIs(first, second)
+                self.assertIs(await job, first)
+                self.assertEqual(Outcome.CANCELLED, first.outcome)
+                self.assertEqual(raw.value, first.tasks[0].native_outcome)
+                self.assertEqual(Outcome.CANCELLED, first.tasks[0].outcome)
+                self.native.request_stop.assert_called_once()
+                self.native.release.assert_called_once()
+                self.native.has_cached_image_error.assert_not_called()
+
+    async def test_regular_failure_continues_and_is_not_overwritten_by_success(self):
+        self.native.run_task.side_effect = [
+            Native.SUCCEEDED,
+            Native.FAILED,
+            Native.SUCCEEDED,
+        ]
+        result = await self.core.run()
+        self.assertEqual(
+            [Outcome.SUCCEEDED, Outcome.FAILED, Outcome.SUCCEEDED],
+            [t.outcome for t in result.tasks],
         )
-        self.task_service = SimpleNamespace(
-            interface={
-                "task": [{"name": "Task T", "entry": "Entry T"}],
-                "controller": [],
-                "resource": [],
-                "option": {},
-            },
-            get_tasks=Mock(return_value=[self.task]),
-            update_task=Mock(return_value=True),
-            builtin_task_loader=SimpleNamespace(
-                i18n_service=I18nService(language="zh_cn")
-            ),
+        self.assertEqual(Outcome.FAILED, result.outcome)
+        self.assertEqual("TASK_FAILED", result.code)
+        self.native.has_cached_image_error.assert_called_once()
+
+    async def test_recovery_once_on_current_controller_signal(self):
+        self.native.has_cached_image_error.return_value = True
+        self.native.run_task.side_effect = [Native.FAILED, Native.CANCELLED]
+        result = await self.core.run()
+        self.assertEqual(Outcome.CANCELLED, result.outcome)
+        self.assertEqual(2, self.native.run_task.call_count)
+        self.assertEqual(2, self.native.start_agents.call_count)
+        self.assertEqual(2, self.native.load_resource.call_count)
+        self.assertEqual(2, self.native.connect_custom_controller.call_count)
+        self.assertEqual(1, len(self.data("task_started")))
+        self.assertEqual(1, len(self.data("task_finished")))
+
+    async def test_abort_is_failure_even_when_native_succeeds(self):
+        def submit(*args):
+            self.native.aborted = self.native.run_task.call_count == 1
+            return Native.SUCCEEDED
+
+        self.native.run_task.side_effect = submit
+        result = await self.core.run()
+        self.assertEqual(Outcome.FAILED, result.outcome)
+        self.assertEqual("ABORT", result.tasks[0].code)
+        self.assertEqual(3, len(result.tasks))
+
+    async def test_prior_failure_and_later_cancellation_are_both_retained(self):
+        self.native.run_task.side_effect = [Native.FAILED, Native.CANCELLED]
+        result = await self.core.run()
+        self.assertEqual(Outcome.FAILED, result.outcome)
+        self.assertTrue(result.stop_requested)
+        self.assertEqual(2, len(result.tasks))
+
+    async def test_success_runs_all_items_and_releases_without_stop(self):
+        result = await self.core.run()
+        self.assertEqual(Outcome.SUCCEEDED, result.outcome)
+        self.assertEqual(3, len(result.tasks))
+        self.assertEqual(
+            [Phase.STARTING, Phase.RUNNING, Phase.FINISHING],
+            [e["phase"] for e in self.data("phase")],
         )
-        self.maafw = SimpleNamespace(
-            callback=_Signal(),
-            custom_info=_Signal(),
-            agent_info=_Signal(),
-            resource=object(),
-            run_task=AsyncMock(return_value=TaskRunResult.SUCCEEDED),
+        self.assertEqual(Phase.IDLE, self.core.status().phase)
+        self.native.request_stop.assert_not_called()
+        self.assertEqual(
+            list(range(1, len(self.events) + 1)), [e.seq for e in self.events]
         )
-        self.runner = TaskFlowRunner(
-            task_service=self.task_service,
-            config_service=_ConfigService(
-                {
-                    "config-test": ConfigItem(
-                        name="Test",
-                        item_id="config-test",
-                        bundle="",
-                        know_task=[],
-                        tasks=[self.task],
-                    )
-                },
-                {},
-            ),
-            runner_events=RunnerEvents(),
-            config_id="config-test",
-            maafw=self.maafw,
+
+    async def test_stop_before_first_timeslice_cannot_submit(self):
+        running = asyncio.create_task(self.core.run())
+        await asyncio.sleep(0)
+        await self.core.stop()
+        self.assertEqual(Outcome.CANCELLED, (await running).outcome)
+        self.native.run_task.assert_not_called()
+
+    async def test_cancelling_waiter_keeps_lock_until_cleanup(self):
+        entered, release = threading.Event(), threading.Event()
+        self.native.run_task.side_effect = lambda *_: (
+            entered.set(),
+            release.wait(4),
+            Native.CANCELLED,
+        )[-1]
+        posted = threading.Event()
+        self.native.request_stop.side_effect = posted.set
+        task = asyncio.create_task(self.core.run())
+        await self.wait_for(entered)
+        task.cancel()
+        await self.wait_for(posted)
+        try:
+            self.assertEqual("CONFIG_BUSY", (await self.make_core().run()).code)
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.native.release.assert_called_once()
+        with self.repo.execution("A"):
+            pass
+
+    async def test_saturated_task_pool_can_stop_both_and_blocking_cleanup_cannot_delay_other(
+        self,
+    ):
+        self.write(key="B")
+        second = fake_native()
+        b = self.make_core("B", native=second)
+        natives = [self.native, second]
+        entered = [threading.Event(), threading.Event()]
+        posted = [threading.Event(), threading.Event()]
+        stall = threading.Event()
+        for index, fw in enumerate(natives):
+
+            def wait(*args, i=index):
+                entered[i].set()
+                posted[i].wait(4)
+                return Native.CANCELLED
+
+            fw.run_task.side_effect = wait
+            fw.request_stop.side_effect = posted[index].set
+        self.native.wait_stopped.side_effect = lambda: stall.wait(4)
+        jobs = [asyncio.create_task(c.run()) for c in (self.core, b)]
+        await asyncio.gather(*(self.wait_for(flag) for flag in entered))
+        first_stop = asyncio.create_task(self.core.stop())
+        try:
+            await self.wait_for(posted[0])
+            await asyncio.wait_for(b.stop(), 2)
+            self.assertTrue(posted[1].is_set())
+            self.assertFalse(first_stop.done())
+            self.assertEqual(
+                "CONFIG_BUSY", (await self.make_core().run(RunMode(task_id="0"))).code
+            )
+        finally:
+            stall.set()
+        await first_stop
+        self.assertTrue(
+            all(t.outcome == Outcome.CANCELLED for t in await asyncio.gather(*jobs))
         )
-        self.runner._runtime_interface = {
-            "task": [{"name": "Task T", "entry": "Entry T"}],
-            "controller": [],
-            "resource": [],
-            "option": {},
-        }
-        self.runner._is_task_disabled = Mock(return_value=False)
-        self.runner._get_task_execution_info = Mock(
-            return_value={"entry": "Entry T", "pipeline_override": {}}
-        )
-        self.runner._start_task_timeout = Mock()
-        self.runner._stop_task_timeout = Mock()
-        self.runner._current_task_ok = True
-
-    async def test_cancelled_result_skips_recovery_and_failure_notice(self):
-        self.maafw.run_task = AsyncMock(return_value=TaskRunResult.CANCELLED)
-        self.runner._try_recover_from_cached_image_failure = AsyncMock()
-
-        with patch("app.core.runner.task_flow.send_notice") as send_notice_mock:
-            result = await self.runner.run_task("task-t")
-
-        self.assertEqual("cancelled", result)
-        self.runner._try_recover_from_cached_image_failure.assert_not_awaited()
-        send_notice_mock.assert_not_called()
-        self.assertNotIn("_run_rule_state", self.task.task_option)
-
-    async def test_failed_result_with_stop_request_is_treated_as_cancelled(self):
-        self.maafw.run_task = AsyncMock(return_value=False)
-        self.runner.need_stop = True
-        self.runner._try_recover_from_cached_image_failure = AsyncMock()
-
-        with patch("app.core.runner.task_flow.send_notice") as send_notice_mock:
-            result = await self.runner.run_task("task-t")
-
-        self.assertEqual("cancelled", result)
-        self.runner._try_recover_from_cached_image_failure.assert_not_awaited()
-        send_notice_mock.assert_not_called()
-
-    async def test_recovery_retry_cancelled_does_not_report_failure(self):
-        calls = {"count": 0}
-
-        async def fake_run_task(*_args, **_kwargs):
-            calls["count"] += 1
-            if calls["count"] == 1:
-                return TaskRunResult.FAILED
-            self.runner.need_stop = True
-            return TaskRunResult.CANCELLED
-
-        self.maafw.run_task = AsyncMock(side_effect=fake_run_task)
-        self.runner._is_cached_image_failure = Mock(return_value=True)
-        self.runner._reconnect_controller = AsyncMock(return_value=True)
-
-        with patch("app.core.runner.task_flow.send_notice") as send_notice_mock:
-            result = await self.runner.run_task("task-t")
-
-        self.assertEqual("cancelled", result)
-        self.assertEqual(2, calls["count"])
-        send_notice_mock.assert_not_called()
-
-    async def test_succeeded_result_returns_none(self):
-        result = await self.runner.run_task("task-t")
-
-        self.assertIsNone(result)
-        self.maafw.run_task.assert_awaited_once()
-
-
-if __name__ == "__main__":
-    unittest.main()

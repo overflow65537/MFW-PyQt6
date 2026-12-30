@@ -6,7 +6,7 @@ from unittest.mock import patch
 import jsonc
 import pytest
 
-from app.core.service.interface_manager import InterfaceManager
+from app.desktop.interface_manager import InterfaceManager
 from hotfix_extract import (
     CFA_SETTING_FILENAME,
     apply_cfa_embedded_to_interface,
@@ -123,3 +123,28 @@ def test_sync_interface_after_hotfix_uses_apply_helper(bundle_dir: Path):
     assert saved["version"] == "2.0.0"
     assert saved["agent"]["embedded"] is True
     assert saved["resource"][0]["hash"] == "computed-hash"
+
+
+def test_cfa_preserves_mixed_agent_list_in_both_hosts(bundle_dir: Path):
+    from app.core.config.interface import InterfaceDocument
+
+    path = bundle_dir / "interface.json"
+    ordinary = {"child_exec": "other.exe", "embedded": False}
+    script = {"child_args": ["agent/main.py"]}
+    initial = {"name": "Mixed", "agent": [ordinary, script]}
+    path.write_text(json.dumps(initial), encoding="utf-8")
+    expected = [ordinary, {**script, "embedded": True}]
+    assert InterfaceDocument(path).get_interface()["agent"] == expected
+    assert json.loads(path.read_text(encoding="utf-8")) == initial
+
+    manager = InterfaceManager()
+    manager._reset_state()
+    manager.initialize(interface_path=path)
+    assert manager.get_interface()["agent"] == expected
+    assert json.loads(path.read_text(encoding="utf-8"))["agent"] == expected
+
+
+def test_cfa_does_not_invent_an_agent_for_a_project_without_one(bundle_dir: Path):
+    interface = {"name": "No Agent"}
+    assert not apply_cfa_embedded_to_interface(interface, bundle_dir)
+    assert "agent" not in interface

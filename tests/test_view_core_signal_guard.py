@@ -6,7 +6,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_ROOT = PROJECT_ROOT / "app"
 VIEW_ROOT = PROJECT_ROOT / "app" / "view"
-COORDINATOR_PATH = PROJECT_ROOT / "app" / "core" / "core.py"
+COORDINATOR_PATH = PROJECT_ROOT / "app" / "desktop" / "coordinator.py"
 
 
 def _attribute_path(node: ast.AST) -> str:

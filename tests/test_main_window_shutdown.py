@@ -9,7 +9,7 @@ from app.view.main_window.main_window import MainWindow
 class MainWindowShutdownFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_graceful_stop_starts_sync_cleanup_after_runtime_tasks_finish(self):
         coordinator = SimpleNamespace(
-            shutdown_all_configurations=AsyncMock(return_value=[]),
+            close=AsyncMock(return_value=[]),
         )
         harness = SimpleNamespace(
             service_coordinator=coordinator,
@@ -19,13 +19,14 @@ class MainWindowShutdownFlowTests(unittest.IsolatedAsyncioTestCase):
 
         await MainWindow._stop_all_runtimes_before_cleanup(harness)
 
-        coordinator.shutdown_all_configurations.assert_awaited_once_with(timeout=5.0)
+        self.assertEqual(coordinator.close.await_count, 2)
+        self.assertEqual(coordinator.close.await_args_list[0].kwargs, {"timeout": 5.0})
         self.assertIsNone(harness._shutdown_stop_task)
         harness._start_shutdown_cleanup_thread.assert_called_once_with()
 
-    async def test_cancelled_graceful_stop_preserves_cancellation_and_starts_fallback(self):
+    async def test_cancelled_graceful_stop_does_not_destroy_live_objects(self):
         coordinator = SimpleNamespace(
-            shutdown_all_configurations=AsyncMock(side_effect=asyncio.CancelledError),
+            close=AsyncMock(side_effect=asyncio.CancelledError),
         )
         harness = SimpleNamespace(
             service_coordinator=coordinator,
@@ -37,6 +38,23 @@ class MainWindowShutdownFlowTests(unittest.IsolatedAsyncioTestCase):
             await MainWindow._stop_all_runtimes_before_cleanup(harness)
 
         self.assertIsNone(harness._shutdown_stop_task)
+        harness._start_shutdown_cleanup_thread.assert_not_called()
+
+    async def test_slow_native_wait_keeps_window_alive(self):
+        started = asyncio.Event()
+        finished = asyncio.Event()
+        async def close(timeout=None):
+            if timeout is not None:
+                return ["A"]
+            started.set()
+            await finished.wait()
+        harness = SimpleNamespace(service_coordinator=SimpleNamespace(close=close),
+                                  _start_shutdown_cleanup_thread=Mock())
+        waiting = asyncio.create_task(MainWindow._stop_all_runtimes_before_cleanup(harness))
+        await asyncio.wait_for(started.wait(), 1)
+        harness._start_shutdown_cleanup_thread.assert_not_called()
+        finished.set()
+        await waiting
         harness._start_shutdown_cleanup_thread.assert_called_once_with()
 
 

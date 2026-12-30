@@ -20,7 +20,6 @@ from qfluentwidgets import (
     BodyLabel,
     ListWidget,
     FluentIcon as FIF,
-    isDarkTheme,
     qconfig,
     themeColor,
     RoundMenu,
@@ -37,7 +36,7 @@ from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.view.task_interface.components.marquee_label import OptionLabel
 from app.core.item import TaskItem, ConfigItem
 from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION, _PRETASK_
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 
 
 class ClickableLabel(BodyLabel):
@@ -59,29 +58,13 @@ class BaseListItem(QWidget):
         self._interface_allowed: bool = True
 
         self._init_ui()
-        self._apply_theme_colors()
-        qconfig.themeChanged.connect(self._apply_theme_colors)
+        self._apply_name_color()
 
-    def _resolve_text_color(self) -> str:
-        """根据当前主题返回可读的文本颜色。
-
-        必须用 isDarkTheme()，不能读 palette.WindowText：
-        themeChanged 触发时列表项调色板往往还没刷新；隐藏或非激活项还会给出
-        Inactive 组的灰色。这个快照会被写进 name_label 的 stylesheet 并锁死，
-        标题栏只设了 font-size，所以看起来“只有任务字体不跟主题”。
-        """
-        return "#f5f5f5" if isDarkTheme() else "#202020"
-
-    def _resolve_option_color(self) -> str:
-        """选项摘要用弱化色，但仍需随深浅主题切换。"""
-        return "#9a9a9a" if isDarkTheme() else "#808080"
-
-    def _apply_theme_colors(self, *_):
-        """应用主题颜色到名称标签"""
-        if hasattr(self, "_interface_allowed") and self._interface_allowed is False:
-            return  # 禁用状态保持红色提示
-        if hasattr(self, "name_label"):
-            self.name_label.setStyleSheet(f"color: {self._resolve_text_color()};")
+    def _apply_name_color(self):
+        if self._interface_allowed:
+            self.name_label.setTextColor("#202020", "#f5f5f5")
+        else:
+            self.name_label.setTextColor("#d32f2f", "#d32f2f")
 
     def _init_ui(self):
         # 基础UI布局设置
@@ -283,22 +266,9 @@ class TaskListItem(BaseListItem):
         if not self._interface_allowed:
             self.checkbox.setChecked(False)
             self.checkbox.setDisabled(True)
-            self.name_label.setStyleSheet("color: #d32f2f;")
-        else:
-            # 只有非基础任务才需要解除禁用
-            if not self.task.is_base_task():
-                self.checkbox.setDisabled(False)
-            self._apply_theme_colors()
-
-    def _apply_theme_colors(self, *_):
-        """应用主题颜色到名称标签，同时刷新选项摘要的弱化色"""
-        super()._apply_theme_colors()
-        if hasattr(self, "option_label"):
-            self.option_label.setStyleSheet(
-                f"color: {self._resolve_option_color()}; font-size: 11px;"
-            )
-            # 确保字体大小有效
-            self._ensure_font_valid(self.option_label)
+        elif not self.task.is_base_task():
+            self.checkbox.setDisabled(False)
+        self._apply_name_color()
 
     @property
     def interface_allows(self) -> bool:
@@ -519,17 +489,6 @@ class TaskListItem(BaseListItem):
         label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         return label
 
-    def _ensure_font_valid(self, label: QWidget):
-        """确保标签的字体大小有效，防止出现负数"""
-        font = label.font()
-        if font.pointSize() <= 0:
-            font.setPointSize(11)
-            label.setFont(font)
-        # 如果使用像素大小，也确保有效
-        if font.pixelSize() <= 0 and font.pointSize() <= 0:
-            font.setPointSize(11)
-            label.setFont(font)
-
     def _create_option_label(self):
         """创建选项显示标签（支持自动滚动，事件传递给父组件）"""
         label = OptionLabel("")
@@ -538,12 +497,11 @@ class TaskListItem(BaseListItem):
         label.setFixedHeight(12)  # 从 20 调整为 12
         label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         label.setWordWrap(False)  # 不换行
-        # 设置样式，使文本更小更淡，颜色随主题变化
-        label.setStyleSheet(
-            f"color: {self._resolve_option_color()}; font-size: 11px;"
-        )
-        # 确保字体大小有效，防止出现负数
-        self._ensure_font_valid(label)
+        # 切换主题会重建 Fluent 样式表，直接保留像素字号和两套文字颜色。
+        font = label.font()
+        font.setPixelSize(11)
+        label.setFont(font)
+        label.setTextColor("#808080", "#9a9a9a")
         # 禁用文本选择，让所有事件（点击、拖动等）直接作用于父组件 ListItem
         label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
 
@@ -1151,7 +1109,7 @@ class ConfigListItem(BaseListItem):
     def set_runtime_state(self, state: str) -> None:
         """Show an animated indicator while this configuration is active."""
         state_value = str(getattr(state, "value", state) or "idle").lower()
-        active_states = {"starting", "running", "stopping"}
+        active_states = {"starting", "running", "stopping", "finishing"}
         is_active = state_value in active_states
         was_active = self._runtime_state in active_states
         self._runtime_state = state_value

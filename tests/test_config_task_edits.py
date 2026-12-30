@@ -3,10 +3,10 @@ from copy import deepcopy
 import pytest
 
 from app.common.constants import _RESOURCE_
-from app.core.item import CoreSignalBus
-from app.core.service.config_service import ConfigService, JsonConfigRepository
-from app.core.service.option_service import OptionService
-from app.core.service.task_service import TaskService
+from app.desktop.signals import EditorSignals
+from app.desktop.config_service import ConfigService, JsonConfigRepository
+from app.desktop.option_service import OptionService
+from app.desktop.task_service import TaskService
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def services(tmp_path):
             "level": {"cases": [{"name": "1"}, {"name": "2"}]},
         },
     }
-    bus = CoreSignalBus()
+    bus = EditorSignals()
     repo = JsonConfigRepository(tmp_path / "main.json", tmp_path / "configs", interface)
     configs = ConfigService(repo, bus)
     tasks = TaskService(configs, bus, interface)
@@ -173,7 +173,7 @@ def test_reading_another_bundle_does_not_migrate_with_active_interface(services)
 def test_create_config_writes_complete_task_list_once(services, tmp_path, source, count):
     from unittest.mock import Mock, patch
 
-    from app.core.core import ServiceCoordinator
+    from app.desktop.coordinator import ServiceCoordinator
     from app.core.item import ConfigItem
 
     configs, tasks, options = services
@@ -218,7 +218,7 @@ def test_new_config_uses_target_bundle_defaults_before_activation(services, tmp_
     import json
     from unittest.mock import Mock, patch
 
-    from app.core.core import ServiceCoordinator
+    from app.desktop.coordinator import ServiceCoordinator
     from app.core.item import ConfigItem
 
     configs, tasks, _ = services

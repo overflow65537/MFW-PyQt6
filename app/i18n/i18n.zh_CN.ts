@@ -975,6 +975,10 @@ You downloaded the single UI, please download the resource file from the corresp
     <context>
         <name>BundleInterface</name>
         <message>
+            <source>Close</source>
+            <translation>关闭</translation>
+        </message>
+        <message>
             <source>Open update log</source>
             <translation type="vanished">打开更新日志</translation>
         </message>
@@ -5581,6 +5585,18 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>Local update package ready</source>
             <translation>本地更新包已就绪</translation>
         </message>
+        <message>
+            <source>Start monitoring automatically</source>
+            <translation>自动开启监控</translation>
+        </message>
+        <message>
+            <source>Show a live preview after a task connects to the device.</source>
+            <translation>任务连接到设备后显示实时预览。</translation>
+        </message>
+        <message>
+            <source>Preview frames per second shared by all views of this device.</source>
+            <translation>此设备的所有预览共用同一采集帧率。</translation>
+        </message>
     </context>
     <context>
         <name>SpecialTaskInterface</name>
@@ -6286,7 +6302,7 @@ You can copy the detailed stack trace below and report it to the developer.</sou
         </message>
         <message>
             <source>Task Flow Completed</source>
-            <translation type="vanished">任务完成</translation>
+            <translation>任务流已完成</translation>
         </message>
         <message>
             <location filename="../core/runner/task_flow.py" line="1680" />
@@ -6880,6 +6896,154 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../core/runner/task_flow.py" line="4044" />
             <source>Linux controller connected successfully</source>
             <translation>Linux 控制器连接成功</translation>
+        </message>
+        <message>
+            <source>Failed to send notification</source>
+            <translation>通知发送失败</translation>
+        </message>
+        <message>
+            <source>Task '{}' failed.</source>
+            <translation>任务“{}”失败。</translation>
+        </message>
+        <message>
+            <source>Task flow cancelled</source>
+            <translation>任务流已取消</translation>
+        </message>
+        <message>
+            <source>Connecting to device</source>
+            <translation>正在连接设备</translation>
+        </message>
+        <message>
+            <source>Waiting for device · {}s</source>
+            <translation>等待设备连接 · {} 秒</translation>
+        </message>
+        <message>
+            <source>Configuration is already in use</source>
+            <translation>配置正被其他任务使用</translation>
+        </message>
+        <message>
+            <source>Device is in use by another task or preview</source>
+            <translation>设备正在被其他任务或监控使用</translation>
+        </message>
+        <message>
+            <source>Resource hash differs from the declared value</source>
+            <translation>资源哈希与声明不一致</translation>
+        </message>
+        <message>
+            <source>No tasks to run</source>
+            <translation>没有可执行的任务</translation>
+        </message>
+        <message>
+            <source>No screenshot available for this notification</source>
+            <translation>本次通知没有可用的截图</translation>
+        </message>
+        <message>
+            <source>This controller requires administrator privileges</source>
+            <translation>当前控制器需要管理员权限</translation>
+        </message>
+        <message>
+            <source>All tasks skipped</source>
+            <translation>全部任务已跳过</translation>
+        </message>
+        <message>
+            <source>Post-run action failed</source>
+            <translation>完成后操作失败</translation>
+        </message>
+        <message>
+            <source>Next configuration is missing or busy</source>
+            <translation>接力配置不存在或正被使用</translation>
+        </message>
+        <message>
+            <source>Run rule notification</source>
+            <translation>任务条件通知</translation>
+        </message>
+        <message>
+            <source>Cannot identify this run's device. Leaving it open.</source>
+            <translation>无法确定本轮设备，已跳过关闭操作</translation>
+        </message>
+        <message>
+            <source>Cannot verify the target. Leaving it open.</source>
+            <translation>无法确认关闭目标，已跳过关闭操作</translation>
+        </message>
+        <message>
+            <source>Timed out waiting for the device to close</source>
+            <translation>等待设备关闭超时</translation>
+        </message>
+        <message>
+            <source>Device is in use. Leaving it open.</source>
+            <translation>设备正被使用，已跳过关闭操作</translation>
+        </message>
+        <message>
+            <source>No program specified for the post-run action</source>
+            <translation>完成后程序未填写路径</translation>
+        </message>
+        <message>
+            <source>Post-run program exited with code {}</source>
+            <translation>完成后程序退出码为 {}</translation>
+        </message>
+        <message>
+            <source>Timed out waiting for notifications</source>
+            <translation>等待发送通知超时</translation>
+        </message>
+        <message>
+            <source>Another task or preview is active. Skipped exit or shutdown.</source>
+            <translation>仍有其他任务或监控正在运行，已跳过退出或关机</translation>
+        </message>
+        <message>
+            <source>No next configuration selected</source>
+            <translation>未选择接力配置</translation>
+        </message>
+        <message>
+            <source>Skipped by run rule</source>
+            <translation>按运行规则跳过</translation>
+        </message>
+        <message>
+            <source>Task cancelled</source>
+            <translation>任务已取消</translation>
+        </message>
+        <message>
+            <source>Agent stopped unexpectedly</source>
+            <translation>Agent 异常退出</translation>
+        </message>
+        <message>
+            <source>Agent entry script is missing</source>
+            <translation>找不到 Agent 入口脚本</translation>
+        </message>
+        <message>
+            <source>Agent identifier is already in use</source>
+            <translation>Agent 标识已被占用</translation>
+        </message>
+        <message>
+            <source>Failed to connect to the Agent</source>
+            <translation>无法连接到 Agent</translation>
+        </message>
+        <message>
+            <source>Reconnecting after a cached image error</source>
+            <translation>缓存图像读取失败，正在重新连接</translation>
+        </message>
+        <message>
+            <source>Device settings changed. Close the preview and reconnect.</source>
+            <translation>设备设置已更改，请关闭预览后重新连接。</translation>
+        </message>
+        <message>
+            <source>Cannot save the task's run history</source>
+            <translation>无法保存任务运行记录</translation>
+        </message>
+        <message>
+            <source>Could not save the detected device settings</source>
+            <translation>无法保存检测到的设备设置</translation>
+        </message>
+        <message>
+            <source>Failed to capture a screenshot</source>
+            <translation>设备截图失败</translation>
+        </message>
+        <message>
+            <source>The requested starting task is missing. Starting from the first task.</source>
+            <translation>找不到指定的起始任务，将从头执行。</translation>
+        </message>
+        <message>
+            <source>Execution aborted</source>
+            <translation>任务执行中止</translation>
         </message>
     </context>
     <context>

@@ -11,7 +11,9 @@ from app.core.utils.hotkey_keycode import (
     resolve_controller_type,
     split_hotkey_combo,
 )
-from app.utils.logger import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # ==================== 公共 API ====================
@@ -577,8 +579,8 @@ def _convert_value_type(value, pipeline_type: str):
             return bool(value)
         else:  # string
             return str(value)
-    except (ValueError, TypeError) as e:
-        logger.warning(f"类型转换失败: {value} -> {pipeline_type}, 错误: {e}")
+    except (ValueError, TypeError):
+        logger.warning("类型转换失败，目标类型 %s", pipeline_type)
         return value
 
 

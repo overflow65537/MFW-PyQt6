@@ -32,7 +32,7 @@ from qfluentwidgets import (
 from app.common.signal_bus import signalBus
 from app.common.config import cfg
 from app.utils.logger import logger
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
@@ -584,8 +584,8 @@ class LogoutputWidget(QWidget):
         if new_placeholder_icon != self._placeholder_icon:
             self._placeholder_icon = new_placeholder_icon
 
-        # 任务名：使用 TaskFlowRunner 当前任务映射（可靠，不依赖翻译后的文本）
-        task_name = self._get_task_name(task_id) if task_id else self._get_current_task_name()
+        # 回放时按写入日志的任务归属显示，没有任务 ID 的是系统日志。
+        task_name = self._get_task_name(task_id)
 
         # Replayed entries retain their image; only a new runtime entry captures.
         if image_bytes is None and capture_image and task_name != self.tr("System"):
@@ -781,16 +781,14 @@ class LogoutputWidget(QWidget):
             self._tail_spacer_item = None
 
     def _try_capture_cached_image_bytes(self) -> QByteArray | None:
-        """尝试从 controller.cached_image 获取一帧，并压缩为 JPG bytes。"""
-        cached = self.service_coordinator.runtime.get_cached_image_snapshot()
-        if cached is None:
-            logger.debug("[LogImage] cached_image unavailable or empty")
+        """只读取本配置已显示的预览快照，不额外发起截图。"""
+        frame = self.service_coordinator.runtime.monitor.latest_frame
+        if frame is None:
             return None
-
-        # 兼容：cached 期望是 numpy.ndarray（BGR）
         try:
-            import numpy as np  # type: ignore
+            import numpy as np
 
+            cached = np.asarray(frame.convert("RGB"))[:, :, ::-1]
             if not isinstance(cached, np.ndarray):
                 logger.debug(f"[LogImage] cached is not numpy array, type: {type(cached)}")
                 return None
@@ -945,16 +943,6 @@ class LogoutputWidget(QWidget):
         except Exception:
             pass
         return self.tr("System")
-
-    def _get_current_task_name(self) -> str:
-        """Return the task name associated with the active runtime entry."""
-        if not self.service_coordinator:
-            return self.tr("System")
-        try:
-            task_id = self.service_coordinator.runtime.current_running_task_id
-        except Exception:
-            task_id = None
-        return self._get_task_name(task_id)
 
     def _display_name_for_task(self, task, task_api) -> str:
         """返回日志中显示的任务名，内置任务显示翻译后的 label。"""

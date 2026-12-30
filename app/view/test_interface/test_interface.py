@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import BodyLabel, PrimaryPushButton
 
 from app.common.signal_bus import signalBus
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.utils.logger import logger
 
 
@@ -106,12 +106,13 @@ class TestInterface(QWidget):
         asyncio.create_task(self.service_coordinator.runtime.run())
 
     def _test_force_start(self) -> None:
-        signalBus.info_bar_requested.emit("info", "已发起强制运行")
+        restart = self.service_coordinator.runtime.restart()
 
         async def _run() -> None:
-            if self.service_coordinator.runtime.is_running:
-                await self.service_coordinator.runtime.stop(manual=False)
-            await self.service_coordinator.runtime.run()
+            if await restart:
+                signalBus.info_bar_requested.emit("info", "已开始强制运行")
+            else:
+                signalBus.info_bar_requested.emit("warning", "配置已变更或正在使用，无法强制运行")
 
         asyncio.create_task(_run())
 

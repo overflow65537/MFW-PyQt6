@@ -30,7 +30,7 @@ from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.core.item import TaskItem, ConfigItem
 from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION
 from app.common.config import cfg
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.core.builtin_task_loader import BUILTIN_TASK_GROUP_NAME
 from app.common.signal_bus import signalBus
 

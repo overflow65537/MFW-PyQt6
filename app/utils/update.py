@@ -42,7 +42,7 @@ from urllib.parse import unquote, urlparse
 import platform
 
 if TYPE_CHECKING:
-    from app.core.core import ServiceCoordinator
+    from app.desktop.coordinator import ServiceCoordinator
     from app.common.config import QConfig
 
 from app.utils.logger import logger
@@ -57,7 +57,7 @@ from app.utils.network_error_helper import (
     normalize_network_error,
 )
 from app.common.signal_bus import signalBus
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.utils.archive_seven import (
     extract_7z_filtered_tree,
     import_py7zr,
@@ -130,6 +130,7 @@ def collect_hotfix_resource_dirs(
 # region 更新
 class BaseUpdate(QThread):
     service_coordinator: Optional[ServiceCoordinator]
+    bundle_path: str | None = None
     stop_flag = False
     channel_map = {0: "stable", 1: "beta", 2: "alpha"}
 
@@ -865,7 +866,7 @@ class BaseUpdate(QThread):
 
     def clear_change(self, target_path):
         # 清理旧文件
-        bundle_path = self._get_bundle_path()
+        bundle_path = self.bundle_path
         if not bundle_path:
             logger.error("无法获取 bundle 路径，无法执行清理操作")
             return {
@@ -911,30 +912,6 @@ class BaseUpdate(QThread):
                 "msg": self.tr("Failed to clean up temporary files"),
             }
 
-    def _get_bundle_path(self) -> str | None:
-        """安全获取当前 bundle 路径"""
-        if not self.service_coordinator:
-            logger.error("service_coordinator 未初始化")
-            return None
-        try:
-            config = self.service_coordinator.configs.get_current_config()
-            bundle_path = (
-                self.service_coordinator.configs.get_bundle_path_for_config(
-                    config
-                )
-                or ""
-            )
-            if not bundle_path:
-                logger.error("未能获取当前 bundle 路径")
-                return None
-            return bundle_path
-        except FileNotFoundError as e:
-            logger.warning(f"当前 bundle 配置不存在: {e}")
-            return None
-        except Exception as e:
-            logger.error(f"获取 bundle 路径失败: {e}")
-            return None
-
     @staticmethod
     def _resolve_bundle_base(bundle_path: str | Path) -> Path:
         base = Path(bundle_path)
@@ -977,7 +954,7 @@ class BaseUpdate(QThread):
 
 
     def _read_local_update_flag(self) -> str | None:
-        bundle_path = self._get_bundle_path()
+        bundle_path = self.bundle_path
         if not bundle_path:
             return None
         setting = read_cfa_setting(bundle_path)
@@ -1132,6 +1109,7 @@ class Update(BaseUpdate):
         interface: dict[str, Any],
         force_full_download: bool = False,
         *,
+        bundle_path: str | None = None,
         check_only: bool = False,
         suppress_info_bar: bool = False,
     ):
@@ -1149,6 +1127,7 @@ class Update(BaseUpdate):
             info_bar_signal: 信息栏信号
             interface: 接口配置字典，包含项目信息（name, version, github/url, mirrorchyan_rid 等）
             force_full_download: 是否强制完整下载
+            bundle_path: 与 interface 一起确定的目标目录。仅检查时可省略。
             check_only: 是否仅检查更新
             suppress_info_bar: 是否抑制 InfoBar（批量更新时由上层汇总提示）
         """
@@ -1158,6 +1137,7 @@ class Update(BaseUpdate):
         self.progress_signal = progress_signal
         self.info_bar_signal = info_bar_signal
         self.force_full_download = force_full_download
+        self.bundle_path = bundle_path
         self.check_only = check_only
         self.suppress_info_bar = suppress_info_bar
         self._last_check_error: str | None = None
@@ -1622,7 +1602,7 @@ class Update(BaseUpdate):
             logger.info("[步骤4] 更新包解压完成: %s", hotfix_root)
 
             # 获取 bundle 路径
-            bundle_path = self._get_bundle_path()
+            bundle_path = self.bundle_path
             if not bundle_path:
                 logger.warning("[步骤4] Bundle 配置不存在，跳过热更新")
                 return self._stop_with_notice(2)
@@ -2552,43 +2532,6 @@ class MultiResourceUpdate(Update):
     继承自 Update 类，重写 run 方法以使用多资源更新流程。
     """
 
-    def _get_bundle_path(self) -> str | None:
-        """根据 interface 中的 name 获取对应的 bundle 路径"""
-        if not self.service_coordinator:
-            logger.error("service_coordinator 未初始化")
-            return None
-
-        # 从 interface 中获取 bundle 名称
-        bundle_name = self.interface.get("name", "")
-        if not bundle_name:
-            logger.error("interface 中未找到 bundle 名称")
-            return None
-
-        try:
-            # 根据 bundle 名称获取 bundle 信息
-            bundle_info = self.service_coordinator.configs.get_bundle(
-                bundle_name
-            )
-            bundle_path = bundle_info.get("path", "")
-
-            if not bundle_path:
-                logger.error(f"Bundle '{bundle_name}' 没有路径信息")
-                return None
-
-            # 处理相对路径
-            bundle_path_obj = Path(bundle_path)
-            if not bundle_path_obj.is_absolute():
-                bundle_path_obj = Path.cwd() / bundle_path_obj
-
-            logger.debug(f"获取到 bundle '{bundle_name}' 的路径: {bundle_path_obj}")
-            return str(bundle_path_obj)
-        except FileNotFoundError as e:
-            logger.warning(f"Bundle '{bundle_name}' 不存在: {e}")
-            return None
-        except Exception as e:
-            logger.error(f"获取 bundle '{bundle_name}' 路径失败: {e}")
-            return None
-
     def run(self):
         """
         线程入口，使用多资源更新流程。
@@ -2711,7 +2654,7 @@ class MultiResourceUpdate(Update):
             logger.info("[步骤4] 更新包解压完成: %s", hotfix_root)
 
             # 获取 bundle 路径
-            bundle_path = self._get_bundle_path()
+            bundle_path = self.bundle_path
             if not bundle_path:
                 interface_name = str(self.interface.get("name", "") or "").strip()
                 message = self.tr(

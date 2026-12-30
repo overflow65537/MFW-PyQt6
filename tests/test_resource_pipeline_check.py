@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from app.core.utils.resource_pipeline_check import (
+from app.desktop.resource_pipeline_check import (
     check_resource_pipeline,
     format_pipeline_issue,
 )

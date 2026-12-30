@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import importlib
 import inspect
 import pkgutil
@@ -8,7 +9,9 @@ from types import ModuleType
 from typing import Any, Awaitable, Callable
 
 from app.core.service.i18n_service import I18nService
-from app.utils.logger import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 TASK_SOURCE_BUILTIN = "builtin"
@@ -52,7 +55,7 @@ class BuiltinTaskContext:
         sleep: Callable[[float], Awaitable[bool]],
         is_stopping: Callable[[], bool],
         notify_system: Callable[[str], None],
-        notify_external: Callable[[str, str, bytes | None], None],
+        notify_external: Callable[[str, str, bool], Awaitable[None]],
         capture_screenshot: Callable[[], Awaitable[bytes | None]],
         start_process: Callable[[str, list[str] | str | None, bool], Awaitable[int | None]],
         play_system_sound: Callable[[], Awaitable[None]],
@@ -80,13 +83,13 @@ class BuiltinTaskContext:
     def notify_system(self, message: str) -> None:
         self._notify_system(message)
 
-    def notify_external(
+    async def notify_external(
         self,
         title: str,
         text: str,
-        image_bytes: bytes | None = None,
+        include_screenshot: bool = False,
     ) -> None:
-        self._notify_external(title, text, image_bytes)
+        await self._notify_external(title, text, include_screenshot)
 
     async def capture_screenshot(self) -> bytes | None:
         return await self._capture_screenshot()
@@ -275,7 +278,7 @@ class BuiltinTaskLoader:
                 {
                     "name": BUILTIN_TASK_GROUP_NAME,
                     "label": BUILTIN_TASK_GROUP_LABEL,
-                    "description": "Builtin tasks loaded by the framework.",
+                    "description": "$builtin_group_description",
                     "default_expand": True,
                     "builtin": True,
                 }
@@ -299,3 +302,48 @@ class BuiltinTaskLoader:
         if inspect.isawaitable(result):
             result = await result
         return BuiltinTaskResult.from_value(result)
+
+
+def build_effective_interface(
+    interface: dict[str, Any], builtin_task_loader: BuiltinTaskLoader
+) -> dict[str, Any]:
+    """合并资源 interface 与 Core 外部加载的内置任务描述。"""
+    merged = deepcopy(interface) if isinstance(interface, dict) else {}
+    builtin_extension = builtin_task_loader.build_interface_extension()
+
+    merged_groups = list(merged.get("group", []) or [])
+    builtin_group_names = {
+        group.get("name")
+        for group in builtin_extension.get("group", [])
+        if isinstance(group, dict)
+    }
+    merged_groups = [
+        group
+        for group in merged_groups
+        if not (isinstance(group, dict) and group.get("name") in builtin_group_names)
+    ]
+    merged_groups.extend(builtin_extension.get("group", []))
+    merged["group"] = merged_groups
+
+    existing_task_names = {
+        task.get("name")
+        for task in merged.get("task", [])
+        if isinstance(task, dict) and task.get("name")
+    }
+    builtin_tasks = [
+        task
+        for task in builtin_extension.get("task", [])
+        if isinstance(task, dict) and task.get("name") not in existing_task_names
+    ]
+    if len(builtin_tasks) != len(builtin_extension.get("task", [])):
+        logger.warning("部分内置任务名称与资源任务重复，已跳过重复项")
+    merged["task"] = list(merged.get("task", []) or []) + builtin_tasks
+
+    merged_options = dict(merged.get("option", {}) or {})
+    for option_name, option_def in (builtin_extension.get("option", {}) or {}).items():
+        if option_name in merged_options:
+            logger.warning("内置任务选项与资源选项重复，已跳过: %s", option_name)
+            continue
+        merged_options[option_name] = option_def
+    merged["option"] = merged_options
+    return merged

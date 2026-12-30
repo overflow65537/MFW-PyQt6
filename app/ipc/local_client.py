@@ -50,9 +50,13 @@ class LocalIpcClient:
 
         try:
             payload = encode_request(request)
-            socket.write(payload)
+            size = socket.write(payload)
             socket.flush()
-            if not socket.waitForBytesWritten(self.connect_ms):
+            # A local server can reply before flush() returns. Waiting for
+            # another write/read notification then produces a false failure.
+            if size != len(payload) or (
+                socket.bytesToWrite() and not socket.waitForBytesWritten(self.connect_ms)
+            ):
                 return IpcResponse(
                     status=IpcStatus.ERROR,
                     request_id=request.request_id,
@@ -62,7 +66,7 @@ class LocalIpcClient:
 
             buffer = bytearray()
             while b"\n" not in buffer:
-                if not socket.waitForReadyRead(self.response_ms):
+                if not socket.bytesAvailable() and not socket.waitForReadyRead(self.response_ms):
                     return IpcResponse(
                         status=IpcStatus.ERROR,
                         request_id=request.request_id,

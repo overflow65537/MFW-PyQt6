@@ -43,6 +43,12 @@ class ProcessMatchesInstallAnchorTests(unittest.TestCase):
                 )
             )
 
+    def test_cli_worker_and_unknown_roles_never_match(self):
+        for args in ([], [str(self.anchor), "--cli", "run"], [str(self.anchor), "--agent-worker", "a.py"]):
+            self.assertFalse(process_matches_install_anchor(
+                pid=100, exe=str(self.anchor), cmdline=args, anchor_path=self.anchor,
+            ))
+
     def test_shutdown_command_constants(self) -> None:
         self.assertEqual(CMD_ACTIVATE, b"activate")
         self.assertEqual(CMD_SHUTDOWN, b"shutdown")

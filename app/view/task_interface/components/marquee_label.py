@@ -1,9 +1,7 @@
 """跑马灯文本标签：文本超出可视宽度时自动横向滚动。"""
 
-import re
-
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtGui import QPainter, QPalette
 from qfluentwidgets import BodyLabel
 
 
@@ -19,7 +17,6 @@ class OptionLabel(BodyLabel):
         self._offset_px: float = 0.0
         self._direction: int = 1
         self._paused: bool = False
-        self._text_color: QColor | None = None
 
         self._interval_ms: int = 30
         self._pause_ms: int = 1000
@@ -36,26 +33,6 @@ class OptionLabel(BodyLabel):
 
         if text:
             self.setText(text)
-
-    def setStyleSheet(self, styleSheet: str) -> None:  # type: ignore[override]
-        super().setStyleSheet(styleSheet)
-        self._text_color = self._parse_color_from_stylesheet(styleSheet)
-        self.update()
-
-    @staticmethod
-    def _parse_color_from_stylesheet(styleSheet: str) -> QColor | None:
-        if not styleSheet:
-            return None
-        m = re.search(
-            r"(?<![-\w])color\s*:\s*([^;]+)", styleSheet, flags=re.IGNORECASE
-        )
-        if not m:
-            return None
-        color_str = (m.group(1) or "").strip()
-        if not color_str:
-            return None
-        c = QColor(color_str)
-        return c if c.isValid() else None
 
     def setMarqueeConfig(
         self,
@@ -198,11 +175,7 @@ class OptionLabel(BodyLabel):
         rect = self.contentsRect()
         painter.setClipRect(rect)
 
-        painter.setPen(
-            self._text_color
-            if self._text_color is not None
-            else self.palette().color(QPalette.ColorRole.WindowText)
-        )
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
 
         if not self._marquee_text:
             return

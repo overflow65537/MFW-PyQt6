@@ -973,6 +973,10 @@ You downloaded the single UI, please download the resource file from the corresp
     <context>
         <name>BundleInterface</name>
         <message>
+            <source>Close</source>
+            <translation>閉じる</translation>
+        </message>
+        <message>
             <source>Open update log</source>
             <translation type="vanished">更新ログを開く</translation>
         </message>
@@ -5222,6 +5226,18 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>Local update package ready</source>
             <translation>ローカル更新パッケージの準備が完了しました</translation>
         </message>
+        <message>
+            <source>Start monitoring automatically</source>
+            <translation>モニターを自動的に開始</translation>
+        </message>
+        <message>
+            <source>Show a live preview after a task connects to the device.</source>
+            <translation>タスクがデバイスに接続するとライブプレビューを表示します。</translation>
+        </message>
+        <message>
+            <source>Preview frames per second shared by all views of this device.</source>
+            <translation>このデバイスのすべてのプレビューで同じフレームレートを使用します。</translation>
+        </message>
     </context>
     <context>
         <name>RunRuleConfigWidget</name>
@@ -5892,7 +5908,7 @@ You can copy the detailed stack trace below and report it to the developer.</sou
         </message>
         <message>
             <source>Task Flow Completed</source>
-            <translation type="vanished">タスクフロー完了</translation>
+            <translation>タスクフローが完了しました</translation>
         </message>
         <message>
             <location filename="../core/runner/task_flow.py" line="1607" />
@@ -6433,6 +6449,154 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../core/runner/task_flow.py" line="4044" />
             <source>Linux controller connected successfully</source>
             <translation>Linux コントローラーの接続に成功しました</translation>
+        </message>
+        <message>
+            <source>Failed to send notification</source>
+            <translation>通知の送信に失敗しました</translation>
+        </message>
+        <message>
+            <source>Task '{}' failed.</source>
+            <translation>タスク「{}」に失敗しました。</translation>
+        </message>
+        <message>
+            <source>Task flow cancelled</source>
+            <translation>タスクフローをキャンセルしました</translation>
+        </message>
+        <message>
+            <source>Connecting to device</source>
+            <translation>デバイスに接続中</translation>
+        </message>
+        <message>
+            <source>Waiting for device · {}s</source>
+            <translation>デバイスの接続待ち · {} 秒</translation>
+        </message>
+        <message>
+            <source>Configuration is already in use</source>
+            <translation>この設定は他のタスクで使用中です</translation>
+        </message>
+        <message>
+            <source>Device is in use by another task or preview</source>
+            <translation>デバイスは他のタスクまたはプレビューで使用中です</translation>
+        </message>
+        <message>
+            <source>Resource hash differs from the declared value</source>
+            <translation>リソースのハッシュが指定の値と異なります</translation>
+        </message>
+        <message>
+            <source>No tasks to run</source>
+            <translation>実行できるタスクがありません</translation>
+        </message>
+        <message>
+            <source>No screenshot available for this notification</source>
+            <translation>この通知に添付できるスクリーンショットがありません</translation>
+        </message>
+        <message>
+            <source>This controller requires administrator privileges</source>
+            <translation>このコントローラーには管理者権限が必要です</translation>
+        </message>
+        <message>
+            <source>All tasks skipped</source>
+            <translation>すべてのタスクをスキップしました</translation>
+        </message>
+        <message>
+            <source>Post-run action failed</source>
+            <translation>完了後の操作に失敗しました</translation>
+        </message>
+        <message>
+            <source>Next configuration is missing or busy</source>
+            <translation>次の設定が存在しないか使用中です</translation>
+        </message>
+        <message>
+            <source>Run rule notification</source>
+            <translation>実行ルールの通知</translation>
+        </message>
+        <message>
+            <source>Cannot identify this run's device. Leaving it open.</source>
+            <translation>今回のデバイスを特定できないため、終了操作をスキップしました</translation>
+        </message>
+        <message>
+            <source>Cannot verify the target. Leaving it open.</source>
+            <translation>対象を確認できないため、終了操作をスキップしました</translation>
+        </message>
+        <message>
+            <source>Timed out waiting for the device to close</source>
+            <translation>デバイスの終了待ちがタイムアウトしました</translation>
+        </message>
+        <message>
+            <source>Device is in use. Leaving it open.</source>
+            <translation>デバイスが使用中のため、終了操作をスキップしました</translation>
+        </message>
+        <message>
+            <source>No program specified for the post-run action</source>
+            <translation>完了後に実行するプログラムが指定されていません</translation>
+        </message>
+        <message>
+            <source>Post-run program exited with code {}</source>
+            <translation>完了後のプログラムがコード {} で終了しました</translation>
+        </message>
+        <message>
+            <source>Timed out waiting for notifications</source>
+            <translation>通知送信の待機がタイムアウトしました</translation>
+        </message>
+        <message>
+            <source>Another task or preview is active. Skipped exit or shutdown.</source>
+            <translation>他のタスクまたはプレビューが動作中のため、終了またはシャットダウンをスキップしました</translation>
+        </message>
+        <message>
+            <source>No next configuration selected</source>
+            <translation>次の設定が選択されていません</translation>
+        </message>
+        <message>
+            <source>Skipped by run rule</source>
+            <translation>実行ルールによりスキップ</translation>
+        </message>
+        <message>
+            <source>Task cancelled</source>
+            <translation>タスクをキャンセルしました</translation>
+        </message>
+        <message>
+            <source>Agent stopped unexpectedly</source>
+            <translation>Agent が予期せず終了しました</translation>
+        </message>
+        <message>
+            <source>Agent entry script is missing</source>
+            <translation>Agent のエントリースクリプトが見つかりません</translation>
+        </message>
+        <message>
+            <source>Agent identifier is already in use</source>
+            <translation>Agent の識別子はすでに使用中です</translation>
+        </message>
+        <message>
+            <source>Failed to connect to the Agent</source>
+            <translation>Agent に接続できませんでした</translation>
+        </message>
+        <message>
+            <source>Reconnecting after a cached image error</source>
+            <translation>キャッシュ画像の読み込みに失敗したため再接続しています</translation>
+        </message>
+        <message>
+            <source>Device settings changed. Close the preview and reconnect.</source>
+            <translation>デバイス設定が変更されました。プレビューを閉じて再接続してください。</translation>
+        </message>
+        <message>
+            <source>Cannot save the task's run history</source>
+            <translation>タスクの実行履歴を保存できません</translation>
+        </message>
+        <message>
+            <source>Could not save the detected device settings</source>
+            <translation>検出したデバイス設定を保存できません</translation>
+        </message>
+        <message>
+            <source>Failed to capture a screenshot</source>
+            <translation>スクリーンショットの取得に失敗しました</translation>
+        </message>
+        <message>
+            <source>The requested starting task is missing. Starting from the first task.</source>
+            <translation>開始するタスクが見つからないため、先頭から実行します。</translation>
+        </message>
+        <message>
+            <source>Execution aborted</source>
+            <translation>実行を中止しました</translation>
         </message>
     </context>
     <context>

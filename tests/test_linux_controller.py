@@ -2,44 +2,31 @@
 
 from __future__ import annotations
 
-import copy
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from app.common.constants import _CONTROLLER_
-from app.core.item import CoreSignalBus, RunnerEvents, TaskItem
+from app.core.item import TaskItem
+from app.desktop.signals import EditorSignals
 from app.core.runner.maafw import MaaFW
-from app.core.runner.task_flow import TaskFlowRunner
-from app.core.service.i18n_service import I18nService
-from app.core.service.option_service import OptionService
+import asyncio
+from pathlib import Path
+from app.core.device.connection import Connector
+from app.core.model import CoreError
+from app.core.plan import DeviceSpec
+from app.desktop.option_service import OptionService
 from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
     ControllerSettingWidget,
 )
 
 LINUX = "LinuxWayland"
 ANDROID = "Android"
-
-
-class _Signal:
-    def __init__(self):
-        self.connect = Mock()
-
-
-class _FakeTaskService:
-    def __init__(self, interface: dict):
-        self.interface = copy.deepcopy(interface)
-        self.builtin_task_loader = SimpleNamespace(
-            i18n_service=I18nService(language="zh_cn")
-        )
-        self.get_tasks = Mock(return_value=[])
-        self.update_task = Mock(return_value=True)
-        self.refresh_hidden_flags = Mock()
 
 
 def _interface(linux: dict | None = None):
@@ -59,46 +46,35 @@ def _interface(linux: dict | None = None):
     }
 
 
-def _make_runner(interface: dict):
-    config_service = SimpleNamespace(
-        current_config_id="config-a",
-        get_config=Mock(return_value=None),
-        get_bundle_path_for_config=Mock(return_value="./"),
-    )
-    maafw = SimpleNamespace(
-        callback=_Signal(),
-        custom_info=_Signal(),
-        agent_info=_Signal(),
-        resource=object(),
-        controller=object(),
-        connect_linux=AsyncMock(return_value=True),
-    )
-    runner = TaskFlowRunner(
-        task_service=_FakeTaskService(interface),
-        config_service=config_service,
-        runner_events=RunnerEvents(),
-        config_id="config-a",
-        maafw=maafw,
-    )
-    return runner, maafw
-
-
 class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    async def _connect(self, linux: dict, controller_options: dict | None = None):
-        runner, maafw = _make_runner(_interface(linux))
-        hints: list[dict] = []
-        runner.runner_events.controller_setup_hint_requested.connect(hints.append)
-        raw = {
-            "controller_type": LINUX,
-            LINUX: controller_options if controller_options is not None else {},
-        }
-        with patch("app.core.runner.task_flow.sys.platform", "linux"):
-            ok = await runner._connect_linux_controller(raw)
-        return ok, maafw, hints
+    async def _connect(
+        self, linux, controller_options=None, *, platform="linux", error=None
+    ):
+        maafw = Mock()
+        maafw.connect_linux.side_effect = error
+        hints = []
+        spec = DeviceSpec(
+            Path.cwd(),
+            _interface(linux)["controller"][1],
+            {LINUX: controller_options or {}},
+            {"name": "R"},
+        )
+        connector = Connector(spec, maafw, lambda kind, **data: hints.append(data))
+        self.addCleanup(connector.close)
+        with patch("app.core.device.connection.sys.platform", platform):
+            try:
+                await connector.connect(asyncio.Event())
+                return True, maafw, hints
+            except CoreError as exc:
+                self.assertIn(
+                    exc.code,
+                    (
+                        "DEVICE_SETUP",
+                        "UNSUPPORTED_PLATFORM",
+                        "DEVICE_CONNECTION_FAILED",
+                    ),
+                )
+                return False, maafw, hints
 
     async def test_extimage_config_built_from_interface(self):
         ok, maafw, _ = await self._connect(
@@ -111,7 +87,7 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(ok)
-        maafw.connect_linux.assert_awaited_once_with(
+        maafw.connect_linux.assert_called_once_with(
             {
                 "screencap_method": 2,
                 "input_method": 2,
@@ -136,7 +112,7 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(ok)
-        maafw.connect_linux.assert_awaited_once_with(
+        maafw.connect_linux.assert_called_once_with(
             {
                 "screencap_method": 8,
                 "input_method": 4,
@@ -156,7 +132,7 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(ok)
-        config = maafw.connect_linux.await_args.args[0]
+        config = maafw.connect_linux.call_args.args[0]
         self.assertEqual(2, config["screencap_method"])
         self.assertEqual(1, config["input_method"])
 
@@ -164,7 +140,7 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         ok, maafw, _ = await self._connect({})
 
         self.assertTrue(ok)
-        maafw.connect_linux.assert_awaited_once_with(
+        maafw.connect_linux.assert_called_once_with(
             {
                 "screencap_method": 4,
                 "input_method": 4,
@@ -176,7 +152,7 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         ok, maafw, hints = await self._connect({"screencap": "Bogus"})
 
         self.assertFalse(ok)
-        maafw.connect_linux.assert_not_awaited()
+        maafw.connect_linux.assert_not_called()
         self.assertEqual("linux_screencap_invalid", hints[-1]["reason"])
 
     async def test_unknown_input_is_rejected(self):
@@ -189,14 +165,14 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertFalse(ok)
-        maafw.connect_linux.assert_not_awaited()
+        maafw.connect_linux.assert_not_called()
         self.assertEqual("linux_input_invalid", hints[-1]["reason"])
 
     async def test_extimage_requires_wlr_socket(self):
         ok, maafw, hints = await self._connect({"screencap": "ExtImage"})
 
         self.assertFalse(ok)
-        maafw.connect_linux.assert_not_awaited()
+        maafw.connect_linux.assert_not_called()
         self.assertEqual("linux_wlr_socket_empty", hints[-1]["reason"])
 
     async def test_wlr_input_requires_wlr_socket(self):
@@ -205,7 +181,7 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertFalse(ok)
-        maafw.connect_linux.assert_not_awaited()
+        maafw.connect_linux.assert_not_called()
         self.assertEqual("linux_wlr_socket_empty", hints[-1]["reason"])
 
     async def test_weston_requires_weston_socket(self):
@@ -214,26 +190,16 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertFalse(ok)
-        maafw.connect_linux.assert_not_awaited()
+        maafw.connect_linux.assert_not_called()
         self.assertEqual("linux_weston_socket_empty", hints[-1]["reason"])
 
     async def test_non_linux_platform_is_rejected(self):
-        runner, maafw = _make_runner(_interface({}))
-        raw = {"controller_type": LINUX, LINUX: {}}
-        with patch("app.core.runner.task_flow.sys.platform", "win32"):
-            ok = await runner._connect_linux_controller(raw)
-
+        ok, maafw, _ = await self._connect({}, platform="win32")
         self.assertFalse(ok)
-        maafw.connect_linux.assert_not_awaited()
+        maafw.connect_linux.assert_not_called()
 
     async def test_connect_device_dispatches_linux(self):
-        runner, maafw = _make_runner(
-            _interface({"screencap": "PipeWire", "input": "Libei"})
-        )
-        raw = {"controller_type": LINUX, LINUX: {}}
-        with patch("app.core.runner.task_flow.sys.platform", "linux"):
-            ok = await runner.connect_device(raw)
-
+        ok, maafw, _ = await self._connect({"screencap": "PipeWire", "input": "Libei"})
         self.assertTrue(ok)
         self.assertEqual(
             {
@@ -241,18 +207,11 @@ class LinuxControllerConnectTests(unittest.IsolatedAsyncioTestCase):
                 "input_method": 4,
                 "use_win32_vk_code": False,
             },
-            maafw.connect_linux.await_args.args[0],
+            maafw.connect_linux.call_args.args[0],
         )
 
     async def test_creation_runtime_error_returns_false(self):
-        runner, maafw = _make_runner(_interface({"screencap": "PipeWire"}))
-        maafw.connect_linux = AsyncMock(
-            side_effect=RuntimeError("Failed to create Linux controller.")
-        )
-        raw = {"controller_type": LINUX, LINUX: {}}
-        with patch("app.core.runner.task_flow.sys.platform", "linux"):
-            ok = await runner._connect_linux_controller(raw)
-
+        ok, _, _ = await self._connect({}, error=RuntimeError("failed"))
         self.assertFalse(ok)
 
 
@@ -272,7 +231,7 @@ class MaaFWLinuxControllerTests(unittest.IsolatedAsyncioTestCase):
                 fw, "_connect_controller", return_value=True
             ) as connect_controller,
         ):
-            ok = await fw.connect_linux(config)
+            ok = fw.connect_linux(config)
 
         self.assertTrue(ok)
         fake_cls.assert_called_once_with(config)
@@ -283,7 +242,7 @@ class MaaFWLinuxControllerTests(unittest.IsolatedAsyncioTestCase):
         fw = MaaFW()
         with patch("app.core.runner.maafw.LinuxController", None):
             with self.assertRaises(RuntimeError):
-                await fw.connect_linux({})
+                fw.connect_linux({})
 
 
 class _UiTaskService:
@@ -327,7 +286,7 @@ class LinuxControllerSettingUiTests(unittest.TestCase):
             is_checked=True,
             task_option={"controller_type": ANDROID},
         )
-        service = OptionService(_UiTaskService(task, interface), CoreSignalBus())
+        service = OptionService(_UiTaskService(task, interface), EditorSignals())
         service.select_task(_CONTROLLER_)
         coordinator = SimpleNamespace(
             interface_api=SimpleNamespace(data=interface),
@@ -366,7 +325,9 @@ class LinuxControllerSettingUiTests(unittest.TestCase):
         self.assertTrue(
             widget.resource_setting_widgets["use_win32_vk_code"].isChecked()
         )
-        self.assertFalse(widget.resource_setting_widgets["linux_wlr_socket_path"].isHidden())
+        self.assertFalse(
+            widget.resource_setting_widgets["linux_wlr_socket_path"].isHidden()
+        )
 
     def test_linux_options_persist_with_aliases(self):
         widget, task = self._build_widget()

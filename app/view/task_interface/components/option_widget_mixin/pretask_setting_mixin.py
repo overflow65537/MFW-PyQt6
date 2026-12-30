@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Any, Dict
 from PySide6.QtWidgets import QVBoxLayout
 from qfluentwidgets import BodyLabel, SimpleCardWidget
 
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 
 if TYPE_CHECKING:
     from app.view.task_interface.components.option_framework.option_form_widget import OptionFormWidget

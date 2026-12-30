@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
-from app.core.core import _CoreUiSignalBridge, ServiceCoordinator
-from app.core.facade.config_facade import ConfigFacade
-from app.core.facade.runtime_facade import RuntimeFacade
-from app.core.item import RunnerEvents, ViewSignalBus
-from app.core.service.schedule_service import ScheduleEntry, ScheduleService
+from app.desktop.coordinator import _CoreUiSignalBridge, ServiceCoordinator
+from app.desktop.facade.config_facade import ConfigFacade
+from app.desktop.facade.runtime_facade import RuntimeFacade
+from app.desktop.signals import ViewSignalBus
+from app.desktop.schedule_service import ScheduleEntry, ScheduleService
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +89,7 @@ class ScheduleBoundaryTests(unittest.TestCase):
     def test_schedule_notifications_are_structured_service_signals(self):
         backend = SimpleNamespace(is_supported=False)
         with patch(
-            "app.core.service.schedule_service.get_system_scheduler_backend",
+            "app.desktop.schedule_service.get_system_scheduler_backend",
             return_value=backend,
         ):
             service = ScheduleService()
@@ -192,67 +192,43 @@ class ConfigFacadeBundleTests(unittest.TestCase):
         self.assertEqual("./bundle/valid", store.bundles["valid"]["path"])
 
 
-class _FakeRuntimeRunner:
-    def __init__(self):
-        self.current_running_task_id = "task-1"
-        self.maafw = SimpleNamespace(controller=None)
-        self.send_thread = SimpleNamespace(stop=Mock())
-        self.submit_resource_run_confirmation = Mock()
-
-
-def _make_runtime_context(runner):
-    return SimpleNamespace(
-        config_id="config-a",
-        task_runner=runner,
-        events=RunnerEvents(),
-        logs=SimpleNamespace(clear=Mock()),
-        monitor=object(),
-        monitor_task=object(),
-        is_running=True,
-        start=AsyncMock(return_value=True),
-        stop=AsyncMock(return_value=True),
-        shutdown_runtime_sync=Mock(),
-    )
-
-
 class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_runtime_operations_delegate_to_context(self):
-        runner = _FakeRuntimeRunner()
-        context = _make_runtime_context(runner)
-        runtime = RuntimeFacade(lambda: context)
+    def setUp(self):
+        self.context = SimpleNamespace(config_id="A", run_task=object(), current_task="a",
+                                       is_running=True, stop=AsyncMock(return_value=True),
+                                       monitor=Mock(), logs=Mock(), subscribe=AsyncMock(),
+                                       unsubscribe=AsyncMock(), core=Mock(), statuses={"a":"running"})
+        self.manager = Mock(start=AsyncMock(return_value=True))
+        self.facade = RuntimeFacade(lambda: self.context, self.manager)
 
-        self.assertEqual("config-a", runtime.config_id)
-        self.assertTrue(runtime.is_running)
-        self.assertEqual("task-1", runtime.current_running_task_id)
-        self.assertTrue(await runtime.run("task-1", start_task_id="task-0"))
-        context.start.assert_awaited_once_with(
-            "task-1", start_task_id="task-0"
-        )
+    async def test_runtime_operations_capture_origin_before_await(self):
+        run = self.facade.run("a")
+        stop = self.facade.stop()
+        origin = self.context
+        self.context = SimpleNamespace(config_id="B")
+        self.assertTrue(await run)
+        self.assertTrue(await stop)
+        origin.stop.assert_awaited_once_with(manual=True)
+        self.manager.start.assert_awaited_once_with("A", "a", start_task_id=None)
 
-        self.assertTrue(await runtime.stop())
-        context.stop.assert_awaited_once_with(manual=True)
-
-        runtime.clear_logs()
-        context.logs.clear.assert_called_once_with()
-        runtime.submit_resource_run_confirmation(True)
-        runner.submit_resource_run_confirmation.assert_called_once_with(True)
-
-        runtime.shutdown_runtime_sync()
-        context.shutdown_runtime_sync.assert_called_once_with()
-        runtime.stop_notification_thread()
-        runner.send_thread.stop.assert_called_once_with(5000)
+    async def test_stale_stop_cannot_cancel_next_run(self):
+        stop = self.facade.stop()
+        self.context.run_task = object()
+        self.assertFalse(await stop)
+        self.context.stop.assert_not_awaited()
 
     def test_context_lookup_and_monitor_are_explicit(self):
-        runner = _FakeRuntimeRunner()
-        context = _make_runtime_context(runner)
-        runtime = RuntimeFacade(lambda: context)
-
-        self.assertIs(context, runtime.get_context())
-        self.assertIs(context, runtime.get_context("config-a"))
-        with self.assertRaises(ValueError):
-            runtime.get_context("config-b")
-        self.assertIs(context.monitor_task, runtime.create_monitor_task())
-
-
-if __name__ == "__main__":
-    unittest.main()
+        endpoint = self.facade.preview()
+        self.assertIs(endpoint.subscribe, self.context.subscribe)
+        self.assertIs(endpoint.unsubscribe, self.context.unsubscribe)
+        self.assertIs(self.facade.monitor, self.context.monitor)
+        self.assertIs(endpoint.click, self.context.core.click)
+        self.assertFalse(hasattr(endpoint, "maafw"))
+        self.assertEqual("a", self.facade.current_running_task_id)
+        self.facade.clear_logs()
+        self.context.logs.clear.assert_called_once_with()
+        self.assertTrue(self.facade.is_running)
+        self.assertEqual("running", self.facade.task_status("a"))
+        self.assertIsNone(self.facade.task_status("b"))
+        self.facade.submit_resource_run_confirmation({"config_id":"B"}, True)
+        self.manager.answer.assert_called_once_with({"config_id":"B"},True)

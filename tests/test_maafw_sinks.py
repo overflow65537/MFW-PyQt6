@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from maa.event_sink import NotificationType
 
-from app.common.config import cfg
 from app.core.runner.maafw import (
     MaaContextSink,
     MaaResourceEventSink,
@@ -35,10 +33,10 @@ class MaaContextSinkRecognitionRoiTests(unittest.TestCase):
 
     def test_cancelled_recognition_clears_roi(self):
         detail = SimpleNamespace(name="NodeA")
-        with patch.object(cfg, "get", return_value=True):
-            self.sink.on_node_recognition(
-                None, NotificationType.Cancelled, detail
-            )
+        self.sink.roi_enabled = True
+        self.sink.on_node_recognition(
+            None, NotificationType.Cancelled, detail
+        )
 
         self.assertEqual(
             [{"name": "recognition_roi", "clear": True, "node": "NodeA"}],
@@ -47,8 +45,8 @@ class MaaContextSinkRecognitionRoiTests(unittest.TestCase):
 
     def test_failed_recognition_still_clears_roi(self):
         detail = SimpleNamespace(name="NodeA")
-        with patch.object(cfg, "get", return_value=True):
-            self.sink.on_node_recognition(None, NotificationType.Failed, detail)
+        self.sink.roi_enabled = True
+        self.sink.on_node_recognition(None, NotificationType.Failed, detail)
 
         self.assertEqual(
             [{"name": "recognition_roi", "clear": True, "node": "NodeA"}],
@@ -57,10 +55,10 @@ class MaaContextSinkRecognitionRoiTests(unittest.TestCase):
 
     def test_cancelled_recognition_skipped_when_roi_monitor_disabled(self):
         detail = SimpleNamespace(name="NodeA")
-        with patch.object(cfg, "get", return_value=False):
-            self.sink.on_node_recognition(
-                None, NotificationType.Cancelled, detail
-            )
+        self.sink.roi_enabled = False
+        self.sink.on_node_recognition(
+            None, NotificationType.Cancelled, detail
+        )
 
         self.assertEqual([], self.payloads)
 

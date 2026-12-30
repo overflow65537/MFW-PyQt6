@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 from PySide6.QtCore import Qt
 
-from app.core.service.app_command_dispatcher import AppCommandDispatcher
+from app.desktop.app_command_dispatcher import AppCommandDispatcher
 from app.ipc.protocol import IpcCommand, IpcRequest, IpcStatus
 
 
@@ -179,6 +179,15 @@ class AppCommandDispatcherTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(IpcStatus.ACCEPTED, response.status)
         self.assertEqual(["stop_all", "run:config-b"], self.events)
+
+    async def test_force_restart_does_not_start_if_shutdown_is_still_pending(self):
+        self.running_ids[:] = ["config-a"]
+        self.coordinator.shutdown_all_configurations.side_effect = None
+        self.coordinator.shutdown_all_configurations.return_value = ["config-a"]
+        await self._submit_and_wait(
+            IpcCommand.RUN, {"config_id": "config-b", "force_restart": True}
+        )
+        self.coordinator.run_configuration.assert_not_awaited()
 
     async def test_shutdown_waits_for_graceful_stop_before_close(self):
         self.running_ids[:] = ["config-a"]

@@ -1,0 +1,979 @@
+from collections import defaultdict, deque
+from copy import deepcopy
+from typing import Any, Dict, List, Optional
+
+from app.utils.logger import logger
+from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
+from app.desktop.config_service import ConfigService
+from app.core.service.i18n_service import I18nService
+from app.core.utils.active_options import OptionResolver, selection_name, switch_key
+from app.core.utils.task_options import build_option_defaults, option_paths, sync_task_options
+from app.core.item import ConfigItem, TaskItem
+from app.core.plan import build_plan, refresh_visibility, rule_config
+from app.core.model import CoreError, RunMode
+from app.desktop.signals import EditorSignals
+from app.core.builtin_task_loader import (
+    build_effective_interface,
+    TASK_SOURCE_BUILTIN,
+    BuiltinTaskDefinition,
+    BuiltinTaskLoader,
+)
+from app.core.run_rule import (
+    LEGACY_STATE_KEY,
+    STATE_KEY,
+    default_run_rule_config,
+    migrate_task_state,
+    normalize_run_rule_config,
+)
+from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, POST_ACTION
+
+
+class TaskService:
+    """任务服务实现"""
+
+    def __init__(
+        self,
+        config_service: ConfigService,
+        signal_bus: EditorSignals,
+        interface: Dict[str, Any],
+    ):
+        self.config_service = config_service
+        self.signal_bus = signal_bus
+        self.current_tasks = []
+        self.know_task = []
+        self.resource_interface = interface or {}
+        self.builtin_i18n_service = I18nService(language=self._detect_interface_language())
+        self._refresh_builtin_i18n()
+        self.builtin_task_loader = BuiltinTaskLoader(
+            i18n_service=self.builtin_i18n_service
+        )
+        self.interface = self.build_effective_interface(
+            self.resource_interface, self.builtin_task_loader
+        )
+        self.default_option = self.gen_default_option()
+        self.on_config_changed(self.config_service.current_config_id)
+        # UI 的任务勾选切换事件现在通过 ServiceCoordinator.modify_task 路径处理
+
+    build_effective_interface = staticmethod(build_effective_interface)
+
+    def _resolve_interface_dir(self):
+        from app.desktop.interface_manager import InterfaceManager
+
+        manager = InterfaceManager()
+        return getattr(manager, "_interface_dir", None)
+
+    def _detect_interface_language(self) -> str:
+        from app.desktop.interface_manager import InterfaceManager
+
+        manager = InterfaceManager()
+        return getattr(manager, "_current_language", "zh_cn")
+
+    def _refresh_builtin_i18n(self) -> None:
+        language = self._detect_interface_language()
+        self.builtin_i18n_service.language = language
+        default_mapping = DEFAULT_BUILTIN_TRANSLATIONS.get(language, {})
+        self.builtin_i18n_service.set_translations(language, default_mapping)
+        interface_dir = self._resolve_interface_dir()
+        if interface_dir:
+            self.builtin_i18n_service.load_translations_from_interface(
+                self.resource_interface, interface_dir
+            )
+
+    def rebuild_builtin_extensions(self) -> None:
+        """在语言、bundle 或运行态 interface 变化后重建内置任务扩展。"""
+        self._refresh_builtin_i18n()
+        self.builtin_task_loader.reload()
+        self.interface = self.build_effective_interface(
+            self.resource_interface, self.builtin_task_loader
+        )
+        self.default_option = self.gen_default_option()
+
+    def get_builtin_task_definition(self, task: TaskItem) -> BuiltinTaskDefinition | None:
+        if not task or not task.is_builtin_task():
+            return None
+        return self.builtin_task_loader.get_by_key(task.builtin_key)
+
+    def update_runtime_interface(self, interface: Dict[str, Any]) -> None:
+        """更新运行期 interface，同时保留 Core 外部加载的内置任务描述。"""
+        self.resource_interface = interface or {}
+        self.rebuild_builtin_extensions()
+
+    def on_config_changed(self, config_id: str):
+        """一次加载中完成旧配置迁移、选项补全和首次任务初始化。"""
+        if not config_id:
+            return
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return
+        changed = ConfigService.prepare_config(config, self.interface)
+        changed = sync_task_options(config.tasks, self.interface, self.default_option) or changed
+        if not config.interface_task_list_materialized:
+            self._append_default_tasks(config, self.interface)
+            changed = True
+        if changed and not self.config_service.update_config(config_id, config):
+            logger.warning("保存任务配置失败: %s", config_id)
+        self._publish_config(config)
+
+    def _publish_config(self, config: ConfigItem) -> None:
+        self._set_current_tasks(config.tasks)
+        self.know_task = config.know_task
+        self.signal_bus.tasks_loaded.emit(self.current_tasks)
+
+    def _append_default_tasks(self, config: ConfigItem, interface: dict) -> None:
+        """保留旧配置中已经存在或用户主动移除的任务，按声明顺序一次插入。"""
+        known = dict.fromkeys(
+            name for name in config.know_task or [] if isinstance(name, str) and name
+        )
+        existing = {task.name for task in config.tasks if not task.is_base_task()}
+        additions = []
+        for definition in interface.get("task", []):
+            if not isinstance(definition, dict) or definition.get("builtin"):
+                continue
+            name = definition.get("name")
+            if not isinstance(name, str) or not name or name in known:
+                continue
+            known[name] = None
+            if name in existing:
+                continue
+            additions.append(TaskItem(
+                name=name,
+                item_id=TaskItem.generate_id(),
+                is_checked=bool(definition.get("default_check", False)),
+                task_option=self.gen_single_task_default_option(definition, interface),
+            ))
+        # prepare_config 已确保最后一项为 Post-Action。
+        config.tasks[-1:-1] = additions
+        config.know_task = list(known)
+        config.interface_task_list_materialized = True
+
+    def build_initial_tasks(
+        self,
+        config: ConfigItem,
+        interface: dict,
+        preset: dict | None = None,
+        shared_tasks: list | None = None,
+    ) -> None:
+        """在内存中构造目标配置，创建成功后才切换当前配置。"""
+        from app.utils.config_share import shareable_options
+
+        ConfigService.prepare_config(config, interface)
+        config.tasks = [t for t in config.tasks if t.is_base_task()]
+        config.know_task = []
+        if shared_tasks is None and preset is None:
+            self._append_default_tasks(config, interface)
+            return
+
+        definitions = {
+            t["name"]: t for t in interface.get("task", [])
+            if isinstance(t, dict) and t.get("name")
+        }
+        shared = shared_tasks is not None
+        entries = shared_tasks if shared else (preset or {}).get("task", [])
+        if not isinstance(entries, list):
+            raise ValueError("任务列表必须为数组")
+        additions = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            raw_name = entry.get("name")
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                continue
+            name = raw_name.strip()
+            definition = definitions.get(name)
+            source = (entry.get("task_source") or "resource") if shared else "resource"
+            builtin_key = (entry.get("builtin_key") or "") if shared else ""
+            if source == TASK_SOURCE_BUILTIN:
+                if not builtin_key or not self.builtin_task_loader.get_by_key(builtin_key):
+                    logger.warning("跳过未知内置任务: %s", builtin_key)
+                    continue
+            elif not definition:
+                logger.warning("跳过资源包中不存在的任务: %s", name)
+                continue
+            if shared:
+                raw = entry.get("task_option")
+                values = shareable_options(raw) if isinstance(raw, dict) else {}
+            else:
+                values = self.gen_single_task_default_option(definition, interface)
+            task = TaskItem(
+                name=name,
+                item_id=TaskItem.generate_id(),
+                is_checked=bool(entry.get("is_checked" if shared else "enabled", True)),
+                task_option=values,
+                task_source=source,
+                builtin_key=builtin_key,
+            )
+            if not shared and isinstance(entry.get("option"), dict):
+                self._apply_preset_option(task, entry["option"], interface.get("option", {}))
+            additions.append(task)
+        if shared_tasks is not None:
+            sync_task_options(additions, interface)
+        config.tasks[-1:-1] = additions
+        config.know_task = [t.name for t in additions]
+        config.interface_task_list_materialized = True
+
+    def _initialize_current(
+        self, preset: dict | None = None, shared_tasks: list | None = None
+    ) -> bool:
+        config = self.config_service.get_current_config()
+        self.build_initial_tasks(config, self.interface, preset, shared_tasks)
+        if not self.config_service.update_config(config.item_id, config):
+            return False
+        self._publish_config(config)
+        return True
+
+    def init_new_config(self) -> bool:
+        return self._initialize_current()
+
+    def init_config_from_preset(self, preset: Dict[str, Any]) -> bool:
+        if not isinstance(preset, dict) or not preset or not isinstance(preset.get("task", []), list):
+            return False
+        return self._initialize_current(preset=preset)
+
+    def init_config_from_shared(self, shared_tasks: List[Dict[str, Any]]) -> bool:
+        if not isinstance(shared_tasks, list):
+            return False
+        return self._initialize_current(shared_tasks=shared_tasks)
+
+    def apply_preset(self, preset: Dict[str, Any]) -> bool:
+        """在已有任务列表上按 preset 的 ``task`` 顺序应用勾选与选项。
+
+        对每条非基础任务，按 preset 中**同名任务的出现顺序**依次消费一行预设；
+        preset 中某名多于当前配置里该名的行数时，在「完成后」前**插入**新任务行。
+        既不在 preset 中出现、且已无待消费预设行的任务会被取消勾选。
+        若希望配置中**仅含** preset 列出的任务，请用 ``init_config_from_preset``。
+
+        Args:
+            preset: 预设配置字典，包含 name, task 等字段。
+                preset["task"] 是一个列表，每个元素包含:
+                - name: 对应 interface task 的 name
+                - enabled: 可选，是否勾选（默认 True）
+                - option: 可选，该任务各配置项的预设值
+
+        Returns:
+            是否成功应用预设
+        """
+        if not preset or not isinstance(preset, dict):
+            return False
+
+        preset_tasks = preset.get("task", [])
+        if not isinstance(preset_tasks, list):
+            return False
+
+        config_id = self.config_service.current_config_id
+        if not config_id:
+            return False
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+
+        queues: Dict[str, deque] = defaultdict(deque)
+        for pt in preset_tasks:
+            if not isinstance(pt, dict):
+                continue
+            raw = pt.get("name")
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            queues[raw.strip()].append(pt)
+
+        interface_by_name: Dict[str, Dict[str, Any]] = {
+            t["name"]: t
+            for t in self.interface.get("task", [])
+            if isinstance(t, dict) and isinstance(t.get("name"), str)
+        }
+        interface_options = self.interface.get("option", {}) if self.interface else {}
+
+        for task in list(config.tasks):
+            if task.is_base_task():
+                continue
+            q = queues.get(task.name)
+            if q:
+                pt = q.popleft()
+                task.is_checked = bool(pt.get("enabled", True))
+                preset_option = pt.get("option")
+                if isinstance(preset_option, dict) and isinstance(task.task_option, dict):
+                    self._apply_preset_option(task, preset_option, interface_options)
+            else:
+                if task.is_checked:
+                    task.is_checked = False
+
+        for name, q in list(queues.items()):
+            while q:
+                pt = q.popleft()
+                task_def = interface_by_name.get(name)
+                if not task_def:
+                    logger.warning(
+                        "apply_preset: preset 中多余行引用了 interface 中不存在的任务: %s",
+                        name,
+                    )
+                    continue
+                new_task = TaskItem(
+                    name=name,
+                    item_id=TaskItem.generate_id(),
+                    is_checked=bool(pt.get("enabled", True)),
+                    task_option=self.gen_single_task_default_option(task_def),
+                )
+                preset_option = pt.get("option")
+                if isinstance(preset_option, dict) and isinstance(new_task.task_option, dict):
+                    self._apply_preset_option(new_task, preset_option, interface_options)
+                insert_at = next(
+                    (
+                        i
+                        for i, t in enumerate(config.tasks)
+                        if t.is_base_task() and t.item_id == POST_ACTION
+                    ),
+                    len(config.tasks),
+                )
+                config.tasks.insert(insert_at, new_task)
+
+        ok = self.config_service.update_config(config_id, config)
+        if ok:
+            self._set_current_tasks(config.tasks)
+            self.signal_bus.tasks_loaded.emit(self.current_tasks)
+        return bool(ok)
+
+    def _apply_preset_option(
+        self,
+        task: TaskItem,
+        preset_option: Dict[str, Any],
+        interface_options: Dict[str, Any],
+    ) -> None:
+        """将预设的选项值应用到任务的 task_option 中。
+
+        preset_option 的格式:
+            键: 对应 interface option 中的键名
+            值: 取决于 option.type:
+                - select/switch: string (case.name)
+                - checkbox: string[] (case.name 数组)
+                - input/hotkey: record<string, string> (字段 name → 值)
+
+        Args:
+            task: 要修改的任务
+            preset_option: 预设的选项值
+            interface_options: interface 中定义的所有选项模板
+        """
+        if not isinstance(task.task_option, dict):
+            task.task_option = {}
+
+        for option_key, preset_value in preset_option.items():
+            if option_key not in task.task_option:
+                # 该选项在当前任务中不存在，跳过
+                continue
+
+            option_template = interface_options.get(option_key, {})
+            option_type = (option_template.get("type") or "select").lower()
+
+            current_option = task.task_option[option_key]
+            if not isinstance(current_option, dict):
+                current_option = {}
+                task.task_option[option_key] = current_option
+
+            if option_type == "checkbox":
+                # checkbox 类型：preset_value 应为 string[]（case.name 数组）
+                if isinstance(preset_value, list):
+                    from app.core.utils.option_checkbox import clamp_checkbox_selection
+
+                    clamped = clamp_checkbox_selection(preset_value, option_template)
+                    current_option["value"] = list(clamped)
+                    # 更新 children 的 hidden 状态
+                    self._update_children_visibility_checkbox(
+                        current_option, clamped, option_template
+                    )
+            elif option_type in ("select", "switch"):
+                # select/switch：规范为 case.name 字符串；兼容 JSON 中的数字/布尔
+                scalar: str | None = None
+                if isinstance(preset_value, str):
+                    scalar = preset_value
+                elif isinstance(preset_value, (int, float, bool)):
+                    scalar = str(preset_value)
+                if scalar is not None:
+                    current_option["value"] = scalar
+                    self._update_children_visibility_select(
+                        current_option, scalar, option_template
+                    )
+            elif option_type in ("input", "hotkey"):
+                # input/hotkey 类型：preset_value 应为 record<string, string>
+                if isinstance(preset_value, dict):
+                    from app.core.utils.option_secret import (
+                        strip_password_fields_from_preset,
+                    )
+
+                    safe_preset = (
+                        strip_password_fields_from_preset(option_template, preset_value)
+                        if option_type == "input"
+                        else preset_value
+                    )
+                    if not isinstance(safe_preset, dict):
+                        continue
+                    if not isinstance(current_option.get("value"), dict):
+                        current_option["value"] = {}
+                    current_option["value"].update(safe_preset)
+
+    def _update_children_visibility_select(
+        self,
+        option_data: Dict[str, Any],
+        selected_case_name: str,
+        option_template: Dict[str, Any],
+    ) -> None:
+        """更新 select/switch 类型选项的子选项可见性。"""
+        branches = option_data.get("branches")
+        if not isinstance(branches, dict):
+            return
+
+        cases = option_template.get("cases", [])
+        for case in cases:
+            case_name = case.get("name", "")
+            option_values = case.get("option")
+            if not option_values:
+                continue
+
+            if isinstance(option_values, str):
+                child_keys = [option_values]
+            elif isinstance(option_values, list):
+                child_keys = [v for v in option_values if isinstance(v, str)]
+            else:
+                continue
+
+            grouped_children = branches.get(case_name)
+            if not isinstance(grouped_children, dict):
+                continue
+            for child_option_key in child_keys:
+                nested_value = grouped_children.get(child_option_key)
+                if not isinstance(nested_value, dict):
+                    continue
+                if case_name == selected_case_name or (
+                    str(option_template.get("type", "")).lower() == "switch"
+                    and switch_key(case_name) == switch_key(selected_case_name)
+                ):
+                    nested_value.pop("hidden", None)
+                else:
+                    nested_value["hidden"] = True
+
+    def _update_children_visibility_checkbox(
+        self,
+        option_data: Dict[str, Any],
+        selected_case_names: List[str],
+        option_template: Dict[str, Any],
+    ) -> None:
+        """更新 checkbox 类型选项的子选项可见性。"""
+        branches = option_data.get("branches")
+        if not isinstance(branches, dict):
+            return
+
+        selected_set = set(selected_case_names)
+        cases = option_template.get("cases", [])
+        for case in cases:
+            case_name = case.get("name", "")
+            option_values = case.get("option")
+            if not option_values:
+                continue
+
+            if isinstance(option_values, str):
+                child_keys = [option_values]
+            elif isinstance(option_values, list):
+                child_keys = [v for v in option_values if isinstance(v, str)]
+            else:
+                continue
+
+            grouped_children = branches.get(case_name)
+            if not isinstance(grouped_children, dict):
+                continue
+            for child_option_key in child_keys:
+                nested_value = grouped_children.get(child_option_key)
+                if not isinstance(nested_value, dict):
+                    continue
+                if case_name in selected_set:
+                    nested_value.pop("hidden", None)
+                else:
+                    nested_value["hidden"] = True
+
+    def reload_interface(self, interface: Dict[str, Any]):
+        """刷新 interface 数据，用于热更新后同步"""
+        logger.info("重新加载 interface 数据...")
+        if not interface:
+            raise ValueError("Interface not loaded")
+        self.resource_interface = interface
+        self.rebuild_builtin_extensions()
+        # 切换 bundle 时 current_tasks 可能仍属于上一份配置，必须按目标 ID 重新读取。
+        self.on_config_changed(self.config_service.current_config_id)
+
+        logger.info("interface 数据重新加载完成")
+
+    def _set_current_tasks(self, tasks: list[TaskItem]) -> None:
+        """所有从持久层替换的任务都需重新计算非持久化的可见性。"""
+        self.current_tasks = tasks
+        self.refresh_hidden_flags()
+
+    def refresh_hidden_flags(
+        self, tasks: list[TaskItem] | None = None, interface: dict | None = None
+    ) -> None:
+        refresh_visibility(
+            self.current_tasks if tasks is None else tasks,
+            getattr(self, "interface", {}) if interface is None else interface,
+        )
+
+    def _get_interface_speedrun(self, task_name: str) -> Dict[str, Any]:
+        """从 interface 中获取任务的 speedrun 配置"""
+        if not self.interface:
+            return {}
+        for task in self.interface.get("task", []):
+            if task.get("name") == task_name:
+                speedrun_cfg = task.get("speedrun")
+                return deepcopy(speedrun_cfg) if isinstance(speedrun_cfg, dict) else {}
+        return {}
+
+    def build_speedrun_config(self, task_name: str, existing: dict | None = None) -> dict:
+        return rule_config(self._get_interface_speedrun(task_name), existing)
+
+    def ensure_speedrun_config_for_task(
+        self, task: TaskItem, persist: bool = False
+    ) -> Dict[str, Any]:
+        """
+        确保任务包含标准化的 speedrun 配置；可选持久化
+        
+        注意：基础任务（Controller, Resource, Post-Action）不需要 speedrun_config
+        """
+        # 基础任务不需要运行规则配置与状态
+        if task.is_base_task() or task.is_builtin_task():
+            if isinstance(task.task_option, dict):
+                removed = False
+                for key in ("_speedrun_config", STATE_KEY, LEGACY_STATE_KEY):
+                    if key in task.task_option:
+                        del task.task_option[key]
+                        removed = True
+                if removed and persist:
+                    self.update_task(task)
+            return {}
+
+        if not isinstance(task.task_option, dict):
+            task.task_option = {}
+
+        existing_raw = task.task_option.get("_speedrun_config")
+        normalized = self.build_speedrun_config(task.name, existing_raw)
+        changed = existing_raw != normalized
+        if changed:
+            task.task_option["_speedrun_config"] = normalized
+        state_changed = migrate_task_state(task.task_option, existing_raw)
+        if (changed or state_changed) and persist:
+            self.update_task(task)
+        return normalized
+
+    def add_task(self, task_name: str) -> bool:
+        """添加任务
+
+        Args:
+            task_name: 任务名称
+        """
+        if not self.interface:
+            raise ValueError("Interface not loaded")
+        for task in self.interface.get("task", []):
+            if task["name"] == task_name:
+                # 为当前任务动态生成默认选项
+                task_default_option = self.gen_single_task_default_option(task)
+
+                # 任务是否默认选中
+                default_check = False
+                for task in self.interface.get("task", []):
+                    if task["name"] == task_name:
+                        default_check = task.get("default_check", False)
+                        break
+
+                new_task = TaskItem(
+                    name=task["name"],
+                    item_id=TaskItem.generate_id(),
+                    is_checked=default_check,
+                    task_option=task_default_option,
+                )
+                self.update_task(new_task)
+                return True
+        return False
+
+    def gen_single_task_default_option(
+        self, task: dict, interface: dict | None = None
+    ) -> dict[str, dict]:
+        """使用任务自身的声明，避免为每个任务重新扫描整份 interface。"""
+        interface = self.interface if interface is None else interface
+        if not interface:
+            raise ValueError("Interface not loaded")
+
+        task_name = task["name"]
+        task_default_option = build_option_defaults(
+            task.get("option", []), interface.get("option", {})
+        )
+        is_base_task_name = task_name in ["Controller", "Resource", "Post-Action", "PreTask"]
+        is_builtin_task = bool(task.get("builtin") or task.get("task_source") == TASK_SOURCE_BUILTIN)
+        if not is_base_task_name and not is_builtin_task:
+            rule = task.get("speedrun")
+            task_default_option["_speedrun_config"] = (
+                normalize_run_rule_config(rule) if isinstance(rule, dict) and rule
+                else default_run_rule_config()
+            )
+
+        return task_default_option
+
+    def gen_default_option(self) -> dict[str, dict[str, dict]]:
+        """生成所有任务的默认选项映射"""
+        if not self.interface:
+            raise ValueError("Interface not loaded")
+
+        default_option = {}
+
+        # Iterate through all tasks
+        for task in self.interface.get("task", []):
+            default_option[task["name"]] = self.gen_single_task_default_option(task)
+
+        return default_option
+
+    @staticmethod
+    def _merge_task_edit(saved: TaskItem, incoming: TaskItem) -> TaskItem:
+        """保留由其他命令独立写入的字段。"""
+        if saved.item_id == _RESOURCE_:
+            incoming.task_option["setting_options"] = deepcopy(
+                saved.task_option.get("setting_options", {})
+            )
+        elif not saved.is_base_task() and not saved.is_builtin_task():
+            # 运行记录由 Runner 写入，编辑表单不拥有这部分数据。
+            migrate_task_state(saved.task_option, saved.task_option.get("_speedrun_config"))
+            incoming.task_option.pop(LEGACY_STATE_KEY, None)
+            if STATE_KEY in saved.task_option:
+                incoming.task_option[STATE_KEY] = deepcopy(saved.task_option[STATE_KEY])
+            else:
+                incoming.task_option.pop(STATE_KEY, None)
+        return incoming
+
+    def apply_task_update(self, task_data: TaskItem, idx: int = -2) -> bool:
+        """当任务更新时保存到当前配置（接收 TaskItem 或 dict）
+        
+        Args:
+            task_data: 任务数据
+            idx: 插入位置索引，默认为-2（倒数第二个位置）。如果是新任务且idx>=0，则插入到idx位置；如果idx<0，则插入到倒数第|idx|个位置
+        """
+        config_id = self.config_service.current_config_id
+        if not config_id:
+            return False
+
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+
+        # Normalize incoming to TaskItem
+        if isinstance(task_data, TaskItem):
+            incoming = task_data
+        else:
+            incoming = TaskItem.from_dict(task_data)
+
+        # 查找并更新任务
+        task_updated = False
+        for i, task in enumerate(config.tasks):
+            if task.item_id == incoming.item_id:
+                config.tasks[i] = self._merge_task_edit(task, incoming)
+                task_updated = True
+                break
+
+        # 如果是新任务，根据idx参数插入到指定位置
+        if not task_updated:
+            original_len = len(config.tasks)
+            # 确保 idx 是整数类型，处理可能的布尔值或其他类型
+            if not isinstance(idx, int):
+                if idx is False or idx == 0:
+                    # 如果传入 False 或 0，使用默认值 -2
+                    idx = -2
+                else:
+                    # 其他非整数类型，尝试转换或使用默认值
+                    try:
+                        idx = int(idx)
+                    except (ValueError, TypeError):
+                        idx = -2
+            
+            if idx >= 0:
+                # 正数索引：插入到指定位置
+                # 确保不超出范围，但允许插入到列表末尾（idx == len(config.tasks)）
+                insert_pos = min(idx, original_len)
+                config.tasks.insert(insert_pos, incoming)
+                logger.info(f"插入新任务 '{incoming.name}' 到位置 {insert_pos} (请求位置: {idx}, 原列表长度: {original_len}, 新列表长度: {len(config.tasks)})")
+            else:
+                # 负数索引：从末尾计算位置（默认-2表示倒数第二个）
+                # Python 的 insert(-2, item) 会在倒数第二个元素之前插入
+                # 例如：idx=-2, len=5 -> insert(-2) 会在索引 3 插入（倒数第二个之前）
+                # 但如果列表长度 <= |idx|，Python 会插入到位置 0，这不是我们想要的
+                # 我们希望在这种情况下，插入到倒数第二个位置（即 len-1）
+                if original_len > abs(idx):
+                    # 列表足够长，使用标准的负数索引语义：len + idx + 1
+                    # 例如：len=5, idx=-2 -> 5 + (-2) + 1 = 4，但 insert(-2) 实际是 3
+                    # 实际上 Python 的 insert(-2) 等价于 insert(len + idx + 1)
+                    insert_pos = original_len + idx + 1
+                else:
+                    # 列表太短，插入到倒数第二个位置（确保不插入到位置 0）
+                    # 例如：len=2, idx=-2 -> 插入到位置 1（在 Post-Action 之前）
+                    insert_pos = original_len - 1
+                config.tasks.insert(insert_pos, incoming)
+                logger.info(f"插入新任务 '{incoming.name}' 到位置 {insert_pos} (负数索引: {idx}, 原列表长度: {original_len}, 新列表长度: {len(config.tasks)})")
+
+        # 保存配置（直接传入 ConfigItem，由底层处理转换）
+        if self.config_service.update_config(config_id, config):
+            # 更新本地任务列表并发出对象列表
+            self._set_current_tasks(config.tasks)
+            self.signal_bus.tasks_loaded.emit(self.current_tasks)
+            return True
+        return False
+
+
+    def _normalize_task_order(self, tasks: list[TaskItem]) -> list[TaskItem]:
+        """固定基础任务顺序：PreTask, Controller, Resource，Post-Action 置尾。"""
+        base: dict[str, TaskItem] = {}
+        normal: list[TaskItem] = []
+        for task in tasks:
+            if task.item_id in (_PRETASK_, _CONTROLLER_, _RESOURCE_, POST_ACTION):
+                base.setdefault(task.item_id, task)
+            else:
+                normal.append(task)
+        ordered: list[TaskItem] = []
+        for item_id in (_PRETASK_, _CONTROLLER_, _RESOURCE_):
+            if item_id in base:
+                ordered.append(base[item_id])
+        ordered.extend(normal)
+        if POST_ACTION in base:
+            ordered.append(base[POST_ACTION])
+        return ordered
+
+    def apply_task_order(self, task_order: List[str]) -> bool:
+        """同步最新任务顺序到当前配置并持久化，但不强制刷新UI列表。"""
+        config_id = self.config_service.current_config_id
+        if not config_id:
+            return False
+
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+
+        tasks_by_id = {task.item_id: task for task in config.tasks}
+        ordered_tasks: list[TaskItem] = []
+        for task_id in task_order:
+            task = tasks_by_id.pop(task_id, None)
+            if task is not None:
+                ordered_tasks.append(task)
+
+        # 追加未在拖拽序列中的任务，确保列表完整
+        if tasks_by_id:
+            ordered_tasks.extend(tasks_by_id.values())
+
+        if not ordered_tasks:
+            return False
+
+        config.tasks = self._normalize_task_order(ordered_tasks)
+
+        if self.config_service.update_config(config_id, config):
+            self._set_current_tasks(config.tasks)
+            return True
+        return False
+
+    def get_tasks(self) -> List[TaskItem]:
+        """获取当前配置的任务列表"""
+        return self.current_tasks
+
+    def get_task(self, task_id: str) -> Optional[TaskItem]:
+        """获取特定任务"""
+        for task in self.current_tasks:
+            if task.item_id == task_id:
+                return task
+        return None
+
+    def _active_option_paths(self, task: TaskItem) -> set[tuple[str, ...]]:
+        controller = self.get_task(_CONTROLLER_)
+        resource = self.get_task(_RESOURCE_)
+        resolver = OptionResolver(
+            self.interface,
+            selection_name(controller.task_option.get("controller_type")) if controller else "",
+            selection_name(resource.task_option.get("resource")) if resource else "",
+        )
+        tree = resolver.for_task(task.name, task.task_option)
+        return set(option_paths(tree, self.interface.get("option", {})))
+
+    def visible_unread_options(self, task: TaskItem) -> list[str]:
+        active = self._active_option_paths(task)
+        tracked = {p[-1] for p in task.unread_option_paths}
+        visible = {p[-1] for p in active if p[-1] not in tracked}
+        visible.update(p[-1] for p in task.unread_option_paths if tuple(p) in active)
+        return [name for name in task.unread_options if name in visible]
+
+    def mark_options_read(self, task_id: str, names: list[str]) -> bool:
+        """仅清除已展示任务的提醒，避免用界面快照覆盖运行期间的配置变化。"""
+        task = self.get_task(task_id)
+        if not task or not names or not task.unread_options:
+            return False
+        viewed = set(names).intersection(self.visible_unread_options(task))
+        if not viewed:
+            return False
+        config_id = self.config_service.current_config_id
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+        saved = next((t for t in config.tasks if t.item_id == task_id), None)
+        if not saved:
+            return False
+        active = self._active_option_paths(task)
+        saved.unread_option_paths = [
+            p for p in saved.unread_option_paths if p[-1] not in viewed or tuple(p) not in active
+        ]
+        viewed.difference_update(p[-1] for p in saved.unread_option_paths)
+        saved.unread_options = [key for key in saved.unread_options if key not in viewed]
+        if not self.config_service.update_config(config_id, config):
+            return False
+        task.unread_options = saved.unread_options
+        task.unread_option_paths = saved.unread_option_paths
+        self.signal_bus.task_updated.emit(task)
+        return True
+
+    def has_visible_pretask(self) -> bool:
+        """当前 interface 与控制器/资源选择下是否应展示 PreTask。"""
+        from app.core.utils.pretask_visibility import has_visible_pretask_entries
+
+        controller_task = self.get_task(_CONTROLLER_)
+        resource_task = self.get_task(_RESOURCE_)
+
+        current_controller = ""
+        if controller_task and isinstance(controller_task.task_option, dict):
+            current_controller = selection_name(controller_task.task_option.get("controller_type"))
+
+        current_resource = ""
+        if resource_task and isinstance(resource_task.task_option, dict):
+            current_resource = selection_name(resource_task.task_option.get("resource"))
+
+        return has_visible_pretask_entries(
+            self.interface if isinstance(self.interface, dict) else None,
+            current_controller,
+            current_resource,
+        )
+
+    def update_task_checked(self, task_id: str, is_checked: bool) -> bool:
+        """更新单个任务勾选状态，并仅持久化、通知一次。"""
+        config_id = self.config_service.current_config_id
+        if not config_id:
+            return False
+
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+
+        target_task = next(
+            (task for task in config.tasks if task.item_id == task_id),
+            None,
+        )
+        if target_task is None:
+            return False
+        if target_task.is_base_task() and not is_checked:
+            return False
+
+        is_checked = bool(is_checked)
+        if target_task.is_checked == is_checked:
+            return True
+
+        target_task.is_checked = is_checked
+        if not self.config_service.update_config(config_id, config):
+            return False
+
+        self._set_current_tasks(config.tasks)
+        self.signal_bus.task_updated.emit(target_task)
+        return True
+
+    def update_task(self, task: TaskItem, idx: int = -2) -> bool:
+        """更新任务
+        
+        Args:
+            task: 任务对象
+            idx: 插入位置索引，默认为-2（倒数第二个位置）
+        """
+        return self.apply_task_update(task, idx)
+
+    def update_tasks(self, tasks: List[TaskItem]) -> bool:
+        """批量更新任务：在当前配置中按 tasks 中的 item_id 替换或添加，最后一次性保存并发送 tasks_loaded 或逐项 task_updated。"""
+        if not tasks:
+            return True
+
+        config_id = self.config_service.current_config_id
+        if not config_id:
+            return False
+
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+
+        # build a map for quick replace
+        id_to_task = {t.item_id: t for t in tasks}
+
+        replaced = set()
+        for i, t in enumerate(config.tasks):
+            if t.item_id in id_to_task:
+                config.tasks[i] = self._merge_task_edit(t, id_to_task[t.item_id])
+                replaced.add(t.item_id)
+
+        # add tasks that are new (not replaced)
+        for t in tasks:
+            if t.item_id not in replaced:
+                # 插入到倒数第二位,确保"完成后操作"始终在最后
+                config.tasks.insert(-1, t)
+
+        # 保存配置一次
+        ok = self.config_service.update_config(config_id, config)
+        if ok:
+            # 更新本地任务列表并发送整体 loaded 信号（UI 会进行 diff）
+            self._set_current_tasks(config.tasks)
+            # 优先发送 tasks_loaded 以便视图基于完整列表做最小更新
+            self.signal_bus.tasks_loaded.emit(self.current_tasks)
+        return ok
+
+    def delete_task(self, task_id: str) -> bool:
+        """删除任务（基础任务不可删除）"""
+        config_id = self.config_service.current_config_id
+        if not config_id:
+            return False
+
+        config = self.config_service.get_config(config_id)
+        if not config:
+            return False
+
+        # 查找目标任务
+        target_task = None
+        for task in config.tasks:
+            if task.item_id == task_id:
+                target_task = task
+                break
+        if (
+            target_task
+            and hasattr(target_task, "is_base_task")
+            and target_task.is_base_task()
+        ):
+            return False
+
+        # 从配置中移除任务（非基础任务）
+        config.tasks = [task for task in config.tasks if task.item_id != task_id]
+
+        # 保存配置
+        if self.config_service.update_config(config_id, config):
+            # 更新本地任务列表
+            self._set_current_tasks(config.tasks)
+            self.signal_bus.tasks_loaded.emit(self.current_tasks)
+            return True
+
+        return False
+
+    def reorder_tasks(self, task_order: List[str]) -> bool:
+        """重新排序任务"""
+        return self.apply_task_order(task_order)
+
+    def get_task_execution_info(self, task_id: str) -> dict | None:
+        """Preview a task using the same plan builder as a run, with secrets masked."""
+        config = self.config_service.get_current_config()
+        task = next((t for t in config.tasks if t.item_id == task_id), None)
+        if not task or task.is_base_task():
+            return None
+        task.is_checked = True
+        try:
+            plan = build_plan(config, self.interface, RunMode(task_id=task_id))
+        except CoreError:
+            return None
+        if not plan.tasks:
+            return None
+        prepared = plan.tasks[0]
+        if task.is_builtin_task():
+            return {"builtin": True, "builtin_key": task.builtin_key, "pipeline_override": {}}
+        return {"entry": prepared.entry, "pipeline_override": prepared.override}

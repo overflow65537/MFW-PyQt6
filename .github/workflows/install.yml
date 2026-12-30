@@ -141,7 +141,9 @@ jobs:
           python-version: '3.12'
           architecture: ${{ matrix.python_arch }}
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-core.txt
 
       - name: vcpkg clone & bootstrap (Windows ARM64)
         if: matrix.platform == 'win' && matrix.arch == 'aarch64'

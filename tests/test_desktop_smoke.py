@@ -1,0 +1,346 @@
+"""Exercise the complete desktop and qasync loop in a disposable child process."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def test_window_background_confirmation_preview_cli_conflict_and_close(tmp_path):
+    child = subprocess.run(
+        [sys.executable, "-u", str(Path(__file__).resolve())],
+        cwd=tmp_path,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONUTF8": "1"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=70,
+        encoding="utf8",
+        errors="replace",
+    )
+    assert child.returncode == 0, child.stdout[-7000:]
+    assert "GUI RUNS OK cancelled succeeded" in child.stdout
+    assert "GUI CLOSED True 0" in child.stdout
+
+
+def _exercise_window():
+    import asyncio
+    import faulthandler
+    import json
+    import threading
+    import time
+    import traceback
+    from unittest.mock import patch
+
+    faulthandler.enable()
+    faulthandler.dump_traceback_later(55)
+    verify = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(verify))
+    root = Path.cwd()
+    from core_case import write_case, fake_native
+    from app.core.runner.maafw import TaskRunResult
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QApplication
+    from qfluentwidgets import Theme, setTheme
+    import qasync
+
+    for k in "AB":
+        repo = write_case(root, k, trusted=(k == "A"))
+    entry = repo.load_main_config()
+    entry["curr_config_id"] = "A"
+    repo.save_main_config(entry)
+    config = root / "config/config.json"
+    settings = json.loads(config.read_text(encoding="utf8"))
+    settings.update(
+        {
+            "Update": {"auto_update": False},
+            "Compatibility": {"multi_instance_enabled": True},
+            "Privacy": {"telemetry_enabled": False},
+            "General": {"special_task_tutorial_shown": True},
+            "Task": {"monitor_auto_start": True, "monitor_capture_fps": 5},
+        }
+    )
+    config.write_text(json.dumps(settings), encoding="utf8")
+    app = QApplication([])
+    loop = qasync.QEventLoop(app)
+    asyncio.set_event_loop(loop)
+    errors = []
+
+    def report(*a):
+        traceback.print_exception(*a)
+        errors.append(str(a[1]))
+
+    sys.excepthook = report
+
+    def errhandler(loop, ctx):
+        print("UNHANDLED", ctx, file=sys.stderr)
+        if ctx.get("exception"):
+            traceback.print_exception(ctx["exception"])
+        errors.append(str(ctx.get("message")))
+
+    loop.set_exception_handler(errhandler)
+    from app.view.main_window.main_window import MainWindow
+    from app.widget.resource_run_confirm_dialog import ResourceRunConfirmDialog
+    from app.common.config import cfg, qconfig
+    from app.core.item import TaskItem
+    from app.core.utils.resource_run_confirm import is_resource_run_acknowledged
+    from app.view.task_interface.components.list_widget import TaskDragListWidget
+    from app.view.task_interface.components.monitor_widget import MonitorWidget
+    from app.view.task_interface.components.logoutput_widget import LogoutputWidget
+    from app.utils.hotkey_manager import GlobalHotkeyManager
+    from app.utils.update import Update
+
+    def create():
+        fw = fake_native()
+        arrived = threading.Event()
+        stop = threading.Event()
+
+        def run(*args):
+            arrived.set()
+            stop.wait(35)
+            return TaskRunResult.SUCCEEDED
+
+        fw.run_task.side_effect = run
+        fw.request_stop.side_effect = stop.set
+        return fw, arrived, stop
+
+    a, b = create(), create()
+    print("GUI LOADING", flush=True)
+
+    async def wait_for(predicate, label, timeout=8):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if predicate():
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("timeout " + label)
+
+    success = False
+
+    async def run():
+        nonlocal success
+        try:
+            await asyncio.sleep(0.8)
+            c = w.service_coordinator
+            print(
+                "GUI OPEN",
+                c.runtime.config_id,
+                c.get_running_config_ids(),
+                cfg.get(cfg.multi_instance_enabled),
+                flush=True,
+            )
+            assert c.runtime.config_id == "A"
+            rows = w.findChild(TaskDragListWidget)
+            await wait_for(
+                lambda: rows.count() and not rows._loading_tasks, "task list"
+            )
+            # The fallback cover stays dark even when the application goes light.
+            dashboard = w.DashboardInterface
+            dashboard._apply_hero_palette(None)
+            for theme in (Theme.DARK, Theme.LIGHT):
+                setTheme(theme)
+                await asyncio.sleep(0)
+                title = dashboard._hero_title_label
+                ink = title.palette().color(QPalette.ColorRole.WindowText)
+                assert ink.lightness() > 200
+                summary = rows.itemWidget(rows.item(0)).option_label
+                assert summary.font().pixelSize() == 11  # fits its 12 px row
+            rows.setCurrentRow(rows.count() - 1)
+            selected = rows.currentItem()
+            current_id = rows.itemWidget(selected).task.item_id
+            assert c.options.current_task_id == current_id
+            assert c.modify_task(TaskItem("Daily", "extra", False, {}))
+            assert rows.currentItem() == selected
+            assert c.options.current_task_id == current_id
+            assert rows.delegate.selectedRows == {rows.currentRow()}
+            assert c.delete_task("extra")
+            assert rows.delegate.selectedRows == {rows.currentRow()}
+            assert await c.runtime.run()
+            await wait_for(a[1].is_set, "A task")
+            await wait_for(
+                lambda: (
+                    w.MonitorInterface.is_monitoring
+                    and w.MonitorInterface._session.frame
+                    and c.runtime.monitor.latest_frame is not None
+                ),
+                "A preview",
+            )
+            monitor = w.MonitorInterface
+            mini = w.findChild(MonitorWidget)
+            assert not monitor.preview_label.pixmap().isNull()
+            assert not mini.preview_label.pixmap().isNull()
+            print("A PREVIEW OK", flush=True)
+            assert c.select_config("B")
+            await wait_for(
+                lambda: monitor._runtime_monitor_state is c.runtime.monitor, "idle B"
+            )
+            assert monitor.preview_label.pixmap().isNull()
+            assert mini.preview_label.pixmap().isNull()
+            assert monitor._status_badge.text() == monitor.tr("Idle")
+            assert w.DashboardInterface._hero_title_label.text() == "project B"
+            settings_page = w.SettingInterface
+            assert settings_page.resource_name_label.text() == "project B"
+            # An existing bundle has no root Interface to move on startup.
+            assert settings_page._is_bundle_migration_completed()
+            # A late check from A must not label B or save its changelog under B.
+            with patch.object(settings_page, "_save_release_note") as save_note:
+                settings_page._on_update_check_result(
+                    {
+                        "enable": True,
+                        "latest_update_version": "v9.8.7",
+                        "release_note": "from A",
+                    }
+                )
+                save_note.assert_not_called()
+            assert "v9.8.7" not in settings_page.version_label.text()
+            # Stop at QThread.start: no network access or real update.
+            with patch.object(Update, "start") as start_update:
+                settings_page._on_update_start_clicked()
+                start_update.assert_called_once()
+            update = settings_page._updater
+            assert update.project_name == "project B"
+            assert c.select_config("A")
+            await wait_for(
+                lambda: monitor.is_monitoring and monitor._session.frame, "A resumed"
+            )
+            await wait_for(
+                lambda: (
+                    not rows._pending_refresh
+                    and not rows._loading_tasks
+                    and "T" in rows._task_widgets
+                ),
+                "running A rows restored",
+            )
+            row = rows._task_widgets["T"]
+            logs = w.findChild(LogoutputWidget)
+            assert c.runtime.logs.entries[0].task_id is None
+            assert logs._log_items[0]._data.task_name == logs.tr("System")
+            assert not row.checkbox.isEnabled()
+            assert not row.setting_button.isEnabled()
+            assert "v9.8.7" in settings_page.version_label.text()
+            assert Path(update.bundle_path).resolve() == root / "bundle B"
+            rows.deselect_all()
+            assert not rows._bulk_toggle_queue
+            # Use the official CLI client from the same work directory. A second A
+            # must be refused immediately while the desktop is still responsive.
+            import subprocess
+
+            client = await asyncio.to_thread(
+                subprocess.run,
+                [
+                    sys.executable,
+                    "-c",
+                    "from app.cli import run_cli;from pathlib import Path;raise SystemExit(run_cli(Path.cwd(), ['run','--config','A']))",
+                ],
+                capture_output=True,
+                env={**os.environ, "PYTHONPATH": str(verify)},
+                timeout=15,
+            )
+            assert client.returncode != 0 and b"CONFIG_BUSY" in client.stdout, client
+
+            assert await c.run_configuration("B")
+
+            def dialog():
+                return next(
+                    (
+                        q
+                        for q in w.findChildren(ResourceRunConfirmDialog)
+                        if q.isVisible()
+                    ),
+                    None,
+                )
+
+            await wait_for(dialog, "B dialog")
+            print("B DIALOG WHILE A VISIBLE", flush=True)
+            dialog().yesButton.click()
+            await wait_for(b[1].is_set, "B task")
+            assert c.runtime.config_id == "A"
+            assert is_resource_run_acknowledged({"name": "project B"}, root)
+            # Automatic monitoring uses the saved rate even without manual preview.
+            cores = [c.get_runtime_context(key).core for key in "AB"]
+            assert [core._device.fps for core in cores] == [5, 5]
+            # A setting change also updates background instances.
+            qconfig.set(cfg.monitor_capture_fps, 11)
+            assert [core._device.fps for core in cores] == [11, 11]
+            assert is_resource_run_acknowledged({"name": "project B"}, root)
+            assert c.select_config("B")
+            await wait_for(
+                lambda: (
+                    w.MonitorInterface.is_monitoring
+                    and w.MonitorInterface._session.frame
+                    and c.runtime.monitor.latest_frame is not None
+                ),
+                "B preview",
+            )
+            assert set(c.get_running_config_ids()) == {"A", "B"}
+            assert await c.runtime.stop()
+            await wait_for(lambda: not c.runtime.is_running, "B stopped")
+            assert c.get_running_config_ids() == ["A"]
+            await wait_for(lambda: not monitor.is_monitoring, "B preview stopped")
+            await wait_for(
+                lambda: (
+                    not rows._pending_refresh
+                    and not rows._loading_tasks
+                    and "T" in rows._task_widgets
+                    and rows._task_widgets["T"].checkbox.isEnabled()
+                ),
+                "idle B rows editable",
+            )
+            assert rows._task_widgets["T"].setting_button.isEnabled()
+            rows.deselect_all()
+            assert rows._bulk_toggle_queue
+            assert monitor.preview_label.pixmap().isNull()
+            assert mini.preview_label.pixmap().isNull()
+            assert c.select_config("A")
+            assert not rows._bulk_toggle_queue
+            await asyncio.sleep(0.25)
+            await wait_for(
+                lambda: (
+                    w.MonitorInterface.is_monitoring
+                    and w.MonitorInterface._session.frame
+                    and c.runtime.monitor.latest_frame is not None
+                ),
+                "A preview back",
+            )
+            a[2].set()
+            await wait_for(lambda: not c.runtime.is_running, "A complete")
+            print(
+                "GUI RUNS OK",
+                c.get_runtime_context("B").last_result.outcome,
+                c.get_runtime_context("A").last_result.outcome,
+                flush=True,
+            )
+            success = True
+        except BaseException:
+            report(*sys.exc_info())
+        finally:
+            a[2].set()
+            b[2].set()
+            w.close()
+
+    with (
+        patch.object(GlobalHotkeyManager, "setup"),
+        patch.object(GlobalHotkeyManager, "reload", create=True),
+        patch("app.core.core.MaaFW", side_effect=[a[0], b[0], fake_native()]),
+    ):
+        w = MainWindow(loop=loop)
+        w.show()
+        app.aboutToQuit.connect(loop.stop)
+        with loop:
+            loop.create_task(run())
+            loop.run_forever()
+            loop.run_until_complete(w.service_coordinator.close())
+            remain = asyncio.all_tasks(loop)
+            for task in remain:
+                task.cancel()
+            if remain:
+                loop.run_until_complete(asyncio.gather(*remain, return_exceptions=True))
+        print("GUI CLOSED", w._shutdown_cleanup_completed, len(errors), flush=True)
+    faulthandler.cancel_dump_traceback_later()
+    assert w._shutdown_cleanup_completed and success and not errors, errors
+    assert "Submitting callback functools.partial" not in (
+        root / "debug/gui.log"
+    ).read_text(encoding="utf8")
+
+
+if __name__ == "__main__":
+    _exercise_window()

@@ -1,8 +1,9 @@
 import unittest
 
-from app.core.item import ConfigItem, CoreSignalBus, TaskItem
-from app.core.service.config_service import ConfigService
-from app.core.service.task_service import TaskService
+from app.core.item import ConfigItem, TaskItem
+from app.desktop.signals import EditorSignals
+from app.desktop.config_service import ConfigService
+from app.desktop.task_service import TaskService
 from app.view.task_interface.components.list_widget import TaskDragListWidget
 
 
@@ -29,7 +30,7 @@ class Stage4ServiceCommandTests(unittest.TestCase):
         service = TaskService.__new__(TaskService)
         service.config_service = store
         service.current_tasks = [task]
-        service.signal_bus = CoreSignalBus()
+        service.signal_bus = EditorSignals()
         received: list[TaskItem] = []
         service.signal_bus.task_updated.connect(received.append)
 
@@ -66,7 +67,7 @@ class Stage4ServiceCommandTests(unittest.TestCase):
         }
         service.save_main_config = lambda: False
         service._config_changed_callback = None
-        service.signal_bus = CoreSignalBus()
+        service.signal_bus = EditorSignals()
         received: list[str] = []
         service.signal_bus.config_changed.connect(received.append)
 

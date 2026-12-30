@@ -14,18 +14,16 @@ import time
 from typing import Any, Mapping
 import uuid
 
-from PySide6.QtCore import QObject, Slot
-
+from functools import wraps
 from app.common.__version__ import __version__
-from app.common.config import cfg
-from app.core.item import RunnerEvents
 from app.core.utils.telemetry_attachments import (
-    collect_failure_diagnostic_files,
     parse_unit_interval,
     should_sample_attachments,
 )
-from app.utils.logger import logger
+import logging
 from app.utils.version_policy import version_disallows_auto_update
+
+logger = logging.getLogger(__name__)
 
 
 MAX_OPTION_ITEMS = 100
@@ -87,6 +85,8 @@ def build_task_option_summary(
     for option_name, stored_value in option_values.items():
         if len(summary) >= MAX_OPTION_ITEMS or str(option_name).startswith("_"):
             continue
+        if option_name not in option_definitions:
+            continue
         option_def = option_definitions.get(option_name, {})
         if not isinstance(option_def, Mapping):
             option_def = {}
@@ -128,7 +128,7 @@ def build_task_option_summary(
 
 @dataclass(slots=True)
 class _TraceState:
-    """Tracing state owned by one RunnerEvents source."""
+    """State for exactly one run and one resource."""
 
     interface: dict[str, Any] = field(default_factory=dict)
     transaction: Any = None
@@ -141,134 +141,84 @@ class _TraceState:
     traced_nodes: dict[int, int] = field(default_factory=lambda: defaultdict(int))
 
 
-class TelemetryService(QObject):
-    """管理 Sentry 生命周期并将 Runner 事件转换为事务与 Span。"""
+def _scoped(function):
+    """Bind our client only for this synchronous operation, on any host thread."""
+
+    @wraps(function)
+    def invoke(self, *args, **kwargs):
+        if not self._active:
+            return
+        try:
+            with self._sentry.new_scope() as scope:
+                scope.set_client(self._client)
+                scope.set_user({"id": self._user})
+                for key, value in self._tags.items():
+                    scope.set_tag(key, value)
+                return function(self, *args, **kwargs)
+        except Exception as exc:
+            logger.warning(
+                "Telemetry %s failed (%s)", function.__name__, type(exc).__name__
+            )
+
+    return invoke
+
+
+class TelemetryService:
+    """One optional Sentry client per run. Never reconfigure the process-wide SDK."""
 
     def __init__(
         self,
-        runner_events: RunnerEvents,
-        interface: Mapping[str, Any] | None = None,
+        interface: Mapping[str, Any],
         *,
+        enabled: bool = True,
+        channel: int = 2,
         debug_override: bool | None = None,
     ):
-        super().__init__()
-        self.runner_events = runner_events
-        self._debug_override = debug_override
-        self._interface: dict[str, Any] = {}
-        self._sentry: Any = None
-        self._init_guard: Any = None
+        self._interface = dict(interface)
+        self._state = _TraceState(interface=self._interface)
         self._active = False
         self._tracing = False
-        self._failure_attachments_sample_rate = 1.0
-        self._session_started = False
-        self._configuration_key: tuple[Any, ...] | None = None
+        self._client = None
+        self._sentry = None
         self._lock = threading.RLock()
-        self._runner_event_sources: list[RunnerEvents] = []
-        self._trace_states: dict[RunnerEvents, _TraceState] = {}
-        self._runner_event_slots: dict[RunnerEvents, tuple[Any, Any]] = {}
-
-        self.add_runner_events(self.runner_events)
-        self.configure_from_interface(interface or {})
-
-    @property
-    def _default_trace_state(self) -> _TraceState:
-        state = self._trace_states.get(self.runner_events)
-        if state is None:
-            state = _TraceState(interface=dict(self._interface))
-            self._trace_states[self.runner_events] = state
-        return state
-
-    def _connect_runner_events(self, runner_events: RunnerEvents) -> None:
-        callback_slot = lambda payload, source=runner_events: self._on_callback_from(
-            source, payload
-        )
-        telemetry_slot = (
-            lambda payload, source=runner_events: self._on_telemetry_event_from(
-                source, payload
-            )
-        )
-        self._runner_event_slots[runner_events] = (callback_slot, telemetry_slot)
-        runner_events.callback.connect(callback_slot)
-        runner_events.telemetry.connect(telemetry_slot)
-
-    def _disconnect_runner_events(self, runner_events: RunnerEvents) -> None:
-        slots = self._runner_event_slots.pop(runner_events, None)
-        if slots is None:
-            return
-        for signal, slot in (
-            (runner_events.callback, slots[0]),
-            (runner_events.telemetry, slots[1]),
-        ):
-            try:
-                signal.disconnect(slot)
-            except (RuntimeError, TypeError):
-                pass
-
-    def add_runner_events(self, runner_events: RunnerEvents) -> None:
-        """Subscribe to one runtime with an isolated transaction/span state."""
-        if any(source is runner_events for source in self._runner_event_sources):
-            return
-        self._runner_event_sources.append(runner_events)
-        self._trace_states[runner_events] = _TraceState(interface=dict(self._interface))
-        self._connect_runner_events(runner_events)
-
-    def remove_runner_events(self, runner_events: RunnerEvents) -> None:
-        """Remove one runtime event source and finish only its open trace."""
-        for index, source in enumerate(self._runner_event_sources):
-            if source is runner_events:
-                self._runner_event_sources.pop(index)
-                self._disconnect_runner_events(source)
-                state = self._trace_states.pop(source, None)
-                if state is not None:
-                    with self._lock:
-                        self._finish_run(state, cancelled=True)
-                break
-
-    def set_runner_events(self, runner_events: RunnerEvents) -> None:
-        """Compatibility API that replaces all currently subscribed sources."""
-        if (
-            len(self._runner_event_sources) == 1
-            and self._runner_event_sources[0] is runner_events
-        ):
-            self.runner_events = runner_events
-            return
-        for source in tuple(self._runner_event_sources):
-            self.remove_runner_events(source)
-        self.runner_events = runner_events
-        self.add_runner_events(runner_events)
+        self._failure_attachments_sample_rate = 0.0
+        self.want_attachments = False
+        try:
+            if enabled and not self.is_forced_disabled(interface, debug_override):
+                self._configure(channel)
+        except Exception as exc:
+            logger.warning("Telemetry disabled (%s)", type(exc).__name__)
 
     @property
     def is_active(self) -> bool:
         return self._active
 
-    def is_forced_disabled(self, interface: Mapping[str, Any] | None = None) -> bool:
+    @staticmethod
+    def is_forced_disabled(
+        interface: Mapping[str, Any], debug_override: bool | None = None
+    ) -> bool:
         if os.environ.get("MFW_TELEMETRY_FORCE") == "1":
             return False
-        if self._debug_override is not None:
-            return self._debug_override
-        current = interface or self._interface
+        if debug_override is not None:
+            return debug_override
+        current = interface
         resource_version = str(current.get("version", "") or "")
         if version_disallows_auto_update(resource_version):
             return True
         if version_disallows_auto_update(__version__) or "beta" in __version__.lower():
             return True
-        return not bool(getattr(sys, "frozen", False))
+        return not (getattr(sys, "frozen", False) or "__compiled__" in globals())
 
-    def configure_from_interface(self, interface: Mapping[str, Any]) -> None:
-        self._interface = dict(interface or {})
-        if self.runner_events in self._trace_states:
-            self._trace_states[self.runner_events].interface = dict(self._interface)
+    def _configure(self, channel: int) -> None:
         telemetry = self._interface.get("telemetry", {})
         sentry_config = (
-            telemetry.get("sentry", {})
-            if isinstance(telemetry, Mapping)
-            else {}
+            telemetry.get("sentry", {}) if isinstance(telemetry, Mapping) else {}
         )
         if not isinstance(sentry_config, Mapping):
             sentry_config = {}
         dsn = str(sentry_config.get("dsn", "") or "").strip()
-        enabled = bool(cfg.get(cfg.telemetry_enabled))
-        forced_disabled = self.is_forced_disabled(self._interface)
+        if not dsn:
+            return
         tracing = sentry_config.get("tracing", True) is not False
         sample_rate = parse_unit_interval(
             sentry_config.get("traces_sample_rate", 1.0), default=1.0
@@ -284,90 +234,45 @@ class TelemetryService(QObject):
         if not environment:
             channel_names = {0: "alpha", 1: "beta", 2: "stable"}
             try:
-                environment = channel_names.get(
-                    int(cfg.get(cfg.resource_update_channel)), "production"
-                )
+                environment = channel_names.get(int(channel), "production")
             except (TypeError, ValueError):
                 environment = "production"
 
         project_name = str(self._interface.get("name", "unknown") or "unknown")
         project_version = str(self._interface.get("version", "unknown") or "unknown")
-        configuration_key = (
-            dsn,
-            enabled,
-            forced_disabled,
-            tracing,
-            sample_rate,
-            self._failure_attachments_sample_rate,
-            environment,
-            project_name,
-            project_version,
+        self._tags = {
+            "app.name": project_name,
+            "app.version": project_version,
+            "client.version": __version__,
+        }
+        self._user = self._anonymous_machine_id()
+        self._sentry = importlib.import_module("sentry_sdk")
+        self.want_attachments = should_sample_attachments(
+            self._failure_attachments_sample_rate
         )
-        should_enable = bool(dsn and enabled and not forced_disabled)
-        if self._active:
-            # Sentry is process-global. Bundle/UI switches must not tear down
-            # transactions that belong to background RuntimeContexts. Keep the
-            # established SDK session and use per-source interface snapshots for
-            # task option metadata. User-driven disabling still calls shutdown().
-            self._configuration_key = configuration_key
-            return
-        if configuration_key == self._configuration_key and not should_enable:
-            return
-        self._configuration_key = configuration_key
-        if not should_enable:
-            return
+        self._client = self._sentry.Client(
+            dsn=dsn,
+            release=f"MFW@{__version__}+{project_name}@{project_version}",
+            environment=environment,
+            traces_sample_rate=sample_rate,
+            # With SDK 2.x, leaving both PII options unset keeps automatic
+            # collection disabled. Opting into data_collection={} enables it.
+            default_integrations=False,
+            auto_enabling_integrations=False,
+            shutdown_timeout=1,
+        )
+        self._tracing = tracing
+        self._active = True
 
-        try:
-            self._sentry = importlib.import_module("sentry_sdk")
-            self._init_guard = self._sentry.init(
-                dsn=dsn,
-                release=f"MFW@{__version__}+{project_name}@{project_version}",
-                environment=environment,
-                traces_sample_rate=sample_rate,
-                send_default_pii=False,
-                auto_session_tracking=True,
-                shutdown_timeout=1,
-            )
-            self._sentry.set_user({"id": self._anonymous_machine_id()})
-            self._sentry.set_tag("app.name", project_name)
-            self._sentry.set_tag("app.version", project_version)
-            self._sentry.set_tag("client.version", __version__)
-            start_session = getattr(self._sentry, "start_session", None)
-            if callable(start_session):
-                start_session()
-                self._session_started = True
-            self._tracing = tracing
-            self._active = True
-            logger.info(
-                "PI 匿名遥测已启用: project=%s environment=%s tracing=%s",
-                project_name,
-                environment,
-                tracing,
-            )
-        except Exception as exc:
-            self._active = False
-            self._tracing = False
-            self._sentry = None
-            self._init_guard = None
-            logger.warning("初始化 PI 匿名遥测失败，已禁用: %s", exc)
-
-    def set_user_enabled(self, enabled: bool) -> None:
-        cfg.set(cfg.telemetry_enabled, bool(enabled))
-        if not enabled:
-            self.shutdown()
-            return
-        self.configure_from_interface(self._interface)
-
+    @_scoped
     def on_run_start(
         self,
         task_names: list[str],
         controller: Mapping[str, Any] | None = None,
-        *,
-        _state: _TraceState | None = None,
     ) -> None:
         if not self._active or not self._tracing or self._sentry is None:
             return
-        state = _state or self._default_trace_state
+        state = self._state
         with self._lock:
             self._finish_run(state, cancelled=True)
             try:
@@ -387,17 +292,16 @@ class TelemetryService(QObject):
                 logger.debug("创建遥测事务失败: %s", exc)
                 state.transaction = None
 
+    @_scoped
     def prepare_task(
         self,
         entry: str,
         option_values: Mapping[str, Any],
         display_name: str | None = None,
-        *,
-        _state: _TraceState | None = None,
     ) -> None:
         if not self._active or not self._tracing:
             return
-        state = _state or self._default_trace_state
+        state = self._state
         interface = state.interface or self._interface
         options = interface.get("option", {})
         summary = build_task_option_summary(
@@ -408,10 +312,9 @@ class TelemetryService(QObject):
                 {"name": str(display_name or entry), "options": summary}
             )
 
-    def on_task_start(
-        self, task_id: int, entry: str, *, _state: _TraceState | None = None
-    ) -> None:
-        state = _state or self._default_trace_state
+    @_scoped
+    def on_task_start(self, task_id: int, entry: str) -> None:
+        state = self._state
         if not self._active or not self._tracing or state.transaction is None:
             return
         with self._lock:
@@ -421,9 +324,7 @@ class TelemetryService(QObject):
                 else {"name": str(entry), "options": {}}
             )
             try:
-                span = state.transaction.start_child(
-                    op="mfw.task", description=meta["name"]
-                )
+                span = state.transaction.start_child(op="mfw.task", name=meta["name"])
                 self._set_data(span, "task", meta["name"])
                 self._set_data(span, "task_id", task_id)
                 for key, value in meta["options"].items():
@@ -433,15 +334,15 @@ class TelemetryService(QObject):
             except Exception as exc:
                 logger.debug("创建任务遥测 Span 失败: %s", exc)
 
+    @_scoped
     def on_task_finished(
         self,
         task_id: int,
         failed: bool = False,
         *,
         status: str | None = None,
-        _state: _TraceState | None = None,
     ) -> None:
-        state = _state or self._default_trace_state
+        state = self._state
         with self._lock:
             span = state.task_spans.pop(task_id, None)
             if span is not None:
@@ -453,12 +354,11 @@ class TelemetryService(QObject):
             if state.active_task_id == task_id:
                 state.active_task_id = None
 
+    @_scoped
     def on_node_event(
         self,
         message: str,
         details: Mapping[str, Any],
-        *,
-        _state: _TraceState | None = None,
     ) -> None:
         if (
             not self._active
@@ -466,7 +366,7 @@ class TelemetryService(QObject):
             or not should_process_node(message, details)
         ):
             return
-        state = _state or self._default_trace_state
+        state = self._state
         if message == "Node.Transition":
             self._record_node_transition(state, details)
             return
@@ -503,7 +403,7 @@ class TelemetryService(QObject):
             if not node_name:
                 return
             try:
-                span = parent.start_child(op="mfw.node", description=node_name)
+                span = parent.start_child(op="mfw.node", name=node_name)
                 self._set_data(span, "message", message)
                 self._set_data(span, "task_id", task_id)
                 if node_id is not None:
@@ -571,180 +471,80 @@ class TelemetryService(QObject):
                 "" if transition_reason is None else str(transition_reason),
             )
 
-    def on_run_finished(self, *, _state: _TraceState | None = None) -> None:
-        state = _state or self._default_trace_state
+    @_scoped
+    def on_run_finished(self) -> None:
+        state = self._state
         with self._lock:
             self._finish_run(state, cancelled=False)
 
+    @_scoped
     def on_run_failed(
         self,
         *,
         attachments: list[Mapping[str, Any]] | None = None,
         error: str | None = None,
-        _state: _TraceState | None = None,
     ) -> None:
         """上报失败 Error Event，并按独立采样率附加诊断文件。"""
-        state = _state or self._default_trace_state
+        state = self._state
         if self._active and self._sentry is not None:
-            self._capture_failure_event(error, list(attachments or []))
+            try:
+                self._capture_failure_event(error, list(attachments or []))
+            except Exception:
+                logger.warning("Failed to report telemetry error")
         with self._lock:
             self._finish_run(state, failed=True)
 
-    def on_run_cancelled(self, *, _state: _TraceState | None = None) -> None:
-        state = _state or self._default_trace_state
+    @_scoped
+    def on_run_cancelled(self) -> None:
+        state = self._state
         with self._lock:
             self._finish_run(state, cancelled=True)
 
     def shutdown(self) -> None:
-        with self._lock:
-            for state in self._trace_states.values():
-                self._finish_run(state, cancelled=True)
-            sentry = self._sentry
-            guard = self._init_guard
-            self._active = False
-            self._tracing = False
-            self._sentry = None
-            self._init_guard = None
-        if sentry is not None:
-            try:
-                end_session = getattr(sentry, "end_session", None)
-                if self._session_started and callable(end_session):
-                    end_session()
-                sentry.flush(timeout=1)
-            except Exception:
-                pass
-        self._session_started = False
-        if guard is not None:
-            try:
-                guard.__exit__(None, None, None)
-            except Exception:
-                pass
-
-    def _on_telemetry_event_from(
-        self, source: RunnerEvents, payload: dict
-    ) -> None:
-        state = self._trace_states.get(source)
-        if state is None:
+        if not self._active:
             return
-        event = str(payload.get("event", ""))
-        if event == "configure":
-            interface = payload.get("interface", {}) or {}
-            state.interface = dict(interface) if isinstance(interface, Mapping) else {}
-            if source is self.runner_events or not self._active:
-                self.configure_from_interface(state.interface)
-        elif event == "run_start":
-            self.on_run_start(
-                list(payload.get("tasks", []) or []),
-                payload.get("controller"),
-                _state=state,
-            )
-        elif event == "prepare_task":
-            self.prepare_task(
-                str(payload.get("name", "")),
-                payload.get("options", {}) or {},
-                str(payload.get("display_name", "") or ""),
-                _state=state,
-            )
-        elif event == "run_finished":
-            self.on_run_finished(_state=state)
-        elif event == "run_failed":
-            raw_attachments = payload.get("attachments")
-            self.on_run_failed(
-                attachments=raw_attachments if isinstance(raw_attachments, list) else [],
-                error=str(payload.get("error") or "") or None,
-                _state=state,
-            )
-        elif event == "run_cancelled":
-            self.on_run_cancelled(_state=state)
+        if self._state.transaction is not None:
+            self.on_run_cancelled()
+        self._active = False
+        try:
+            self._client.close(timeout=1)
+        except Exception:
+            logger.warning("Telemetry flush failed")
 
-    def _on_callback_from(self, source: RunnerEvents, payload: dict) -> None:
-        state = self._trace_states.get(source)
-        if state is None:
+    def on_callback(self, payload: dict) -> None:
+        if not self._active or not self._tracing:
             return
         signal_name = payload.get("name")
         if signal_name == "node":
             details = payload.get("details", {})
-            if isinstance(details, Mapping):
-                self.on_node_event(
-                    str(payload.get("message", "")), details, _state=state
-                )
+            if isinstance(details, Mapping) and should_process_node(
+                str(payload.get("message", "")), details
+            ):
+                self.on_node_event(str(payload.get("message", "")), details)
         elif signal_name == "task":
             task_id = self._coerce_int(payload.get("task_id"))
             if task_id is None:
                 return
             status = self._coerce_int(payload.get("status"))
             if status == 1:
-                self.on_task_start(
-                    task_id, str(payload.get("task", "")), _state=state
-                )
+                self.on_task_start(task_id, str(payload.get("task", "")))
             elif status in (2, 3):
-                self.on_task_finished(
-                    task_id, failed=status == 3, _state=state
-                )
+                self.on_task_finished(task_id, failed=status == 3)
             elif status == 4:
                 # MaaFw 6.0：外部停止任务后终态为 Cancelled(6000)，通知状态为 4
-                self.on_task_finished(
-                    task_id, status="cancelled", _state=state
-                )
-
-    # Direct-slot compatibility for callers/tests that invoke the original slots.
-    @Slot(dict)
-    def _on_telemetry_event(self, payload: dict) -> None:
-        self._on_telemetry_event_from(self.runner_events, payload)
-
-    @Slot(dict)
-    def _on_callback(self, payload: dict) -> None:
-        self._on_callback_from(self.runner_events, payload)
+                self.on_task_finished(task_id, status="cancelled")
 
     def _capture_failure_event(
         self, error: str | None, extra_attachments: list[Any]
     ) -> None:
-        sentry = self._sentry
-        if sentry is None:
-            return
-        include_attachments = should_sample_attachments(
-            self._failure_attachments_sample_rate
-        )
-        attachments: list[dict[str, Any]] = []
-        if include_attachments:
-            attachments.extend(collect_failure_diagnostic_files())
+        # Shared debug/ is not attributable to a run. Accept only diagnostic
+        # bytes collected by this run, sampled before requesting a screenshot.
+        scope = self._sentry.get_current_scope()
+        if self.want_attachments:
             for item in extra_attachments:
                 if isinstance(item, Mapping):
-                    attachments.append(dict(item))
-
-        scope_cm = self._open_sentry_scope()
-        try:
-            scope = scope_cm.__enter__() if scope_cm is not None else None
-            if include_attachments and scope is not None:
-                for item in attachments:
                     self._add_scope_attachment(scope, item)
-            capture = getattr(sentry, "capture_message", None)
-            if callable(capture):
-                capture(
-                    error or "mfw.task_run.failed",
-                    level="error",
-                )
-        except Exception as exc:
-            logger.debug("上报失败遥测事件失败: %s", exc)
-        finally:
-            if scope_cm is not None:
-                try:
-                    scope_cm.__exit__(None, None, None)
-                except Exception:
-                    pass
-
-    def _open_sentry_scope(self) -> Any:
-        sentry = self._sentry
-        if sentry is None:
-            return None
-        for name in ("new_scope", "isolation_scope", "push_scope"):
-            factory = getattr(sentry, name, None)
-            if callable(factory):
-                try:
-                    return factory()
-                except Exception:
-                    continue
-        return None
+        self._sentry.capture_message(error or "mfw.task_run.failed", level="error")
 
     @staticmethod
     def _add_scope_attachment(scope: Any, item: Mapping[str, Any]) -> None:

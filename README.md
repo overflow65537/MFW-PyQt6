@@ -45,7 +45,7 @@ MFW-ChainFlow Assistant 旨在为 MaaFramework 用户提供开箱即用的可视
 - 外部通知：钉钉、飞书、SMTP、WxPusher、企业微信机器人、Gotify
 - 内置计划任务：单次 / 每日 / 每周 / 每月，多策略执行
 - 动态加载自定义动作与识别器的同时支持Agent，适配个性化流程
-- 嵌入式 Agent：在 `CFA_setting.json` 中启用内置模式，自动转换为 custom 加载方式，使用 UI 内部环境，更小更轻盈
+- 嵌入式 Agent 复用 MFW 自带的 Python 环境，每个条目独立运行原始脚本
 - 运行规则：按周期限制成功运行次数，或限定每天 / 每周 / 每月的允许运行时段
 - 热更新：资源仓库与本地 `CFA_setting.json` 的 `update_flag` 一致时自动启用，速度更快且无需重启
 
@@ -61,11 +61,27 @@ MFW-ChainFlow Assistant 旨在为 MaaFramework 用户提供开箱即用的可视
 
 ## 常用命令行参数
 
-MFW 开关写在分隔符 `--` 之前；之后仅传给 Qt。
+### 无界面运行
+
+用 `--cli` 列出已有配置，或运行其中一个配置。请将它放在所有参数之前。源码版用 `python main.py` 替换 `MFW.exe`，仅运行 CLI 时安装 `python -m pip install -r requirements-core.txt` 即可。
+
+```powershell
+.\MFW.exe --cli config list
+.\MFW.exe --cli run --config c_xxx
+.\MFW.exe --cli run --config c_xxx --task t_xxx --wait
+```
+
+`--task` 接受任务 ID。`--wait` 在交互终端中等按键再退出，此时配置已解锁。Ctrl+C 请求停止并等待清理。Windows 的图形程序在某些 Shell 中会立即归还提示符，在 PowerShell 脚本里可用 `.\MFW.exe --cli run --config c_xxx | Out-Host` 等待结果，随后读取 `$LASTEXITCODE`。
+
+默认输出 UTF-8 JSON。运行事件和最终结果各占一行，交互提示和诊断走标准错误。CLI 使用本地资源，跳过外部通知投递和桌面完成后操作。详见[执行约定与退出码](docs/core.md)。
+
+### 桌面启动
+
+下面的开关写在分隔符 `--` 之前，之后的参数仅传给 Qt。
 
 - `--config-id <ID>`：使用指定配置 ID 启动（可用 `--config-id=<ID>`）
 - `--direct-run`：启动后直接运行任务
-- `--force-restart`：强制启动，会关闭同目录下正在运行的其他 MFW 实例
+- `--force-restart`：强制启动，只重启同目录的桌面实例
 - `--reuse-existing`：优先复用已有实例；单独使用不会运行任务，只有同时指定 `--direct-run` 才会执行（已有实例忙时跳过；再与 `--force-restart` 同时使用时先停止当前任务再运行，不关闭进程）
 - `--dev`：启用调试模式（显示测试页）
 
@@ -104,53 +120,30 @@ MFW 开关写在分隔符 `--` 之前；之后仅传给 Qt。
 
 参考 MaaFramework 的[自定义动作/识别器说明](https://github.com/MaaXYZ/MaaFramework/blob/main/docs/zh_cn/1.1-%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B.md#%E4%BD%BF%E7%94%A8-json-%E4%BD%8E%E4%BB%A3%E7%A0%81%E7%BC%96%E7%A8%8B%E4%BD%86%E5%AF%B9%E5%A4%8D%E6%9D%82%E4%BB%BB%E5%8A%A1%E4%BD%BF%E7%94%A8%E8%87%AA%E5%AE%9A%E4%B9%89%E9%80%BB%E8%BE%91)：
 
-1. 自定义动作/识别器需使用 Python 3.12。
-2. 若包含第三方库，请在构建时将依赖纳入 MFW，或由独立 Agent 环境提供；macOS 上不要修改 `MFW.app` 内部文件。
-3. 在 `custom.json` 中声明自定义对象，并在 `interface.json` 的 `custom` 键指出 `custom.json` 路径（`{custom_path}` 默认为仓库根目录下的 `custom/`）。
-4. Pipeline 中通过名字引用自定义动作/识别器。
-
-示例 `custom.json` 片段：
-
-```json
-{
-  "动作名字1": {
-    "file_path": "{custom_path}/任意位置/任意名字_动作1.py",
-    "class": "动作对象1",
-    "type": "action"
-  },
-  "识别器名字1": {
-    "file_path": "{custom_path}/任意位置/任意名字_识别器1.py",
-    "class": "识别器对象1",
-    "type": "recognition"
-  }
-}
-```
-
-在 pipeline 中引用：
-
-```json
-"我的自定义任务": {
-  "recognition": "Custom",
-  "custom_recognition": "识别器名字1",
-  "action": "Custom",
-  "custom_action": "动作名字1"
-}
-```
-
-自定义类示例：
+在 Agent 入口中注册动作或识别器，Pipeline 通过注册名引用。下面的 `agent/main.py` 注册了一个总是返回成功的 `Check` 动作。普通 Agent 可以使用自己的解释器，需要和客户端的 MaaFramework 通信协议兼容。内置模式使用 MFW 的 Python 环境，第三方依赖需随 MFW 打包。
 
 ```python
-class 动作对象1(CustomAction):
-    def apply(self, context, ...):
-        image = context.tasker.controller.cached_image
-        # 在此处进行图像处理并返回结果
-```
+import sys
+from maa.agent.agent_server import AgentServer
+from maa.custom_action import CustomAction
 
-更多示例可参考仓库：[MAA_Punish/assets](https://github.com/overflow65537/MAA_Punish/tree/main/assets)。
+@AgentServer.custom_action("Check")
+class Check(CustomAction):
+    def run(self, context, argv):
+        return True
+
+if __name__ == "__main__":
+    if not AgentServer.start_up(sys.argv[-1]):
+        sys.exit(1)
+    try:
+        AgentServer.join()
+    finally:
+        AgentServer.shut_down()
+```
 
 ### 嵌入式 Agent
 
-在 `CFA_setting.json` 中设置 `"embedded": true`，系统会自动将 agent 转换为 custom 加载方式。这种方式使用 UI 内部环境运行，无需独立进程，资源占用更小、启动更快。热更新完成后，该值会同步写入 `interface.json` 的 `agent.embedded` 字段。
+在 `CFA_setting.json` 中设置 `"embedded": true`，或在 `interface.json` 的 Agent 条目中启用 `embedded`。发布版由同一可执行文件启动独立子进程，直接运行项目的 Python 入口。项目保留原有 `AgentServer` 装饰器和启动逻辑，文件内容不变。
 
 示例 `CFA_setting.json`：
 
@@ -171,11 +164,7 @@ class 动作对象1(CustomAction):
 }
 ```
 
-启用内置模式后，系统会自动：
-
-1. 复制 agent 入口目录
-2. 自动生成对应的 `custom.json` 配置
-3. 保留 `agent` 字段，并额外注入 `custom` 字段用于加载生成产物
+每个条目持有各自的连接和模块状态。控制器中显式保存的 `agent_embedded` 设置优先。多个条目混用时，可在每个条目中明确设置 `embedded`。脚本依赖需随 MFW 打包，也可指定普通 Agent 使用自己的解释器。如果旧版曾改写脚本，请通过正常资源更新或重新安装恢复原始文件。详见 [Agent 运行说明](docs/core.md#agent)。
 
 ## 使用 GitHub Action 自动构建
 

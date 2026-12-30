@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.utils.logger import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 HOTKEY_KEY_MAP: dict[str, dict[str, int]] = {

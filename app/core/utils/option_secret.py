@@ -61,7 +61,7 @@ def decrypt_secret_text(value: Any) -> Any:
     if value is None:
         return ""
     text = str(value)
-    if not text:
+    if not text or text == PASSWORD_MASK:
         return text
     return _crypto_manager().decrypt_text(text, fallback_to_plaintext=True)
 

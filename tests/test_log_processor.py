@@ -6,8 +6,8 @@ import unittest
 
 from PySide6.QtCore import QCoreApplication
 
-from app.core.item import RunnerEvents
-from app.core.log_processor import CallbackLogProcessor
+from app.desktop.signals import RuntimeSignals
+from app.desktop.log_processor import CallbackLogProcessor
 
 
 class CallbackLogProcessorTaskSignalTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class CallbackLogProcessorTaskSignalTests(unittest.TestCase):
         cls.app = QCoreApplication.instance() or QCoreApplication([])
 
     def setUp(self):
-        self.events = RunnerEvents()
+        self.events = RuntimeSignals()
         self.processor = CallbackLogProcessor(self.events)
         self.logs: list[tuple[str, str]] = []
         self.events.log_output.connect(
@@ -57,7 +57,7 @@ class CallbackLogProcessorResourceSignalTests(unittest.TestCase):
         cls.app = QCoreApplication.instance() or QCoreApplication([])
 
     def setUp(self):
-        self.events = RunnerEvents()
+        self.events = RuntimeSignals()
         self.processor = CallbackLogProcessor(self.events)
         self.logs: list[tuple[str, str]] = []
         self.events.log_output.connect(

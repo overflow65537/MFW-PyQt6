@@ -13,7 +13,7 @@ from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.utils.logger import logger
 from app.widget.path_line_edit import PathLineEdit
 
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 
 
 class PostActionSettingMixin:

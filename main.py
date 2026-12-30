@@ -17,6 +17,7 @@
 #   Copyright (C) 2024-2025  MFW-ChainFlow Assistant. All rights reserved.
 
 # nuitka-project: --include-package=app.builtin_tasks
+# nuitka-project: --include-package=sentry_sdk
 # nuitka-project: --include-module=app.resources.app_rc
 
 """
@@ -40,12 +41,7 @@ from app.utils.install_paths import (
 from app.utils.maafw_binary import configure_packed_maafw_binary_path
 
 
-# 设置工作目录为发行根（避免 Nuitka onefile 留在 Temp 解压目录）
 _install_root = resolve_install_root()
-os.chdir(_install_root)
-# 打包版：MaaFramework 等原生库放在发行根下的 maafw/
-if is_packed():
-    configure_packed_maafw_binary_path(_install_root)
 
 
 def _show_fatal_startup_error(exc_type, exc_value, exc_traceback) -> None:
@@ -319,7 +315,7 @@ def _run() -> int:
     loop.set_exception_handler(handle_async_exception)
     asyncio.set_event_loop(loop)
 
-    from app.core.service.app_command_dispatcher import AppCommandDispatcher
+    from app.desktop.app_command_dispatcher import AppCommandDispatcher
     from app.ipc.protocol import IpcCommand, IpcRequest
     from app.view.main_window.main_window import MainWindow
 
@@ -387,6 +383,11 @@ def _run() -> int:
         loop.run_forever()
         logger.debug("关闭异步任务完成")
         loop.run_until_complete(dispatcher.close())
+        # A direct Qt quit may bypass MainWindow.closeEvent. Release our devices
+        # and workers before cancelling unrelated desktop coroutines.
+        loop.run_until_complete(w.service_coordinator.close())
+        if not w._shutdown_cleanup_completed:
+            w.service_coordinator.runtime.stop_notification_thread()
 
         # Cancel all pending tasks before closing the loop
         try:
@@ -416,11 +417,29 @@ def _run() -> int:
     return 0
 
 
-if __name__ == "__main__":
+def main() -> int:
+    # Resolve the real standalone entry before a worker replaces argv[0].
+    if is_packed():
+        configure_packed_maafw_binary_path(_install_root)
+    role = sys.argv[1:2]
+    if role == ["--agent-worker"]:
+        # Keep the working directory supplied by the owning bundle.
+        from app.agent_worker import run_worker
+
+        return run_worker(sys.argv[2:])
+
+    os.chdir(_install_root)
+    if role == ["--cli"]:
+        from app.cli import run_cli
+
+        return run_cli(_install_root, sys.argv[2:])
+
     try:
-        sys.exit(_run())
-    except SystemExit:
-        raise
+        return _run()
     except Exception:
         _show_fatal_startup_error(*sys.exc_info())
-        sys.exit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
