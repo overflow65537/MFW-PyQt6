@@ -1,10 +1,11 @@
 """Real MaaFw tasks using a controller with no device or input access."""
 
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import json
 import os
+from pathlib import Path
 import sys
-import gc
 import threading
 
 import numpy as np
@@ -140,7 +141,12 @@ if __name__ == "__main__":
 """
 
 
-def test_agent_workers_run_original_scripts_in_isolation(tmp_path):
+def test_agent_workers_run_original_scripts_in_isolation(tmp_path, monkeypatch):
+    if executable := os.environ.get("MFW_TEST_EXECUTABLE"):
+        # Keep the native client and default IPC, run both servers in the built exe.
+        binary = str(Path(executable).resolve(strict=True))
+        monkeypatch.delenv("PYTHONPATH", raising=False)
+        monkeypatch.setattr("app.core.runner.agents.worker_launcher", lambda: [binary])
     labels = ["A", "B"]
     workers = []
     entries = (
@@ -165,7 +171,10 @@ def test_agent_workers_run_original_scripts_in_isolation(tmp_path):
             events = []
             fw = prepare(root, events.append)
             workers.append((fw, events))
-            fw.start_agents(entries, DeviceSpec(root, {}, {}, {}), "v1", "en_us")
+            try:
+                fw.start_agents(entries, DeviceSpec(root, {}, {}, {}), "v1", "en_us")
+            except CoreError as exc:
+                pytest.fail(f"{exc.code}: {exc.data}, worker events: {events!r}")
         with ThreadPoolExecutor(2) as pool:
             results = [pool.submit(f.run_task, "Probe") for f, _ in workers]
             assert all(r.result(timeout=10) is TaskRunResult.SUCCEEDED for r in results)
@@ -413,7 +422,6 @@ def test_stopping_agent_task_does_not_race_the_native_stop_dispatcher(tmp_path):
 
 def test_abrupt_owner_exit_does_not_leave_an_embedded_agent(tmp_path):
     import subprocess
-    from pathlib import Path
 
     # Exit without running Python finalizers or invoking the ordinary disconnect.
     owner = """

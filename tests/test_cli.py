@@ -42,11 +42,18 @@ def wait(seconds):
 
 
 def command(root, *args):
+    if os.environ.get("MFW_TEST_EXECUTABLE"):
+        return [str(root / "MFW.exe"), "--cli", *args]
     return [sys.executable, str(root / "main.py"), "--cli", *args]
 
 
 @pytest.fixture
 def env(tmp_path):
+    if executable := os.environ.get("MFW_TEST_EXECUTABLE"):
+        # CLI paths are relative to the executable. Keep test data out of the artifact.
+        package = Path(executable).resolve(strict=True).parent
+        shutil.copytree(package, tmp_path, dirs_exist_ok=True)
+        return {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     shutil.copyfile(ROOT / "main.py", tmp_path / "main.py")
     # Force imports to fail even when the desktop is installed in this interpreter.
     (tmp_path / "sitecustomize.py").write_text(

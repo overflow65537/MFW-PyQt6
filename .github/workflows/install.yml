@@ -411,6 +411,18 @@ jobs:
           }
           python tools/packaging/move_maa_bin_to_maafw.py $rel
 
+      - name: Test packaged CLI and embedded Agent (Windows)
+        if: matrix.platform == 'win'
+        timeout-minutes: 5
+        env:
+          MFW_TEST_EXECUTABLE: build/mfw-release/MFW.exe
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install pytest
+          python -m pytest -q `
+            tests/test_cli.py::test_noninteractive_wait_ignores_post_actions_and_reports_only_notification_intent `
+            tests/test_native_execution.py::test_agent_workers_run_original_scripts_in_isolation
+
       - name: Assemble mfw-release (Linux)
         if: matrix.platform == 'linux'
         shell: bash
