@@ -3,6 +3,8 @@
 python tests/desktop_probe.py build/probe --samples 5 [--large] [--scale 1.5]
 python tests/desktop_probe.py build/zh --images-only --language zh_CN --matrix [--long-labels]
 python tests/desktop_probe.py build/lifetime --cycles 50
+python tests/desktop_probe.py build/visual --visual --images-only --language zh_CN
+python tests/desktop_probe.py build/times --timeline --samples 5
 Each sample is a fresh process. Timing includes event delivery, not drag animation.
 """
 
@@ -145,19 +147,31 @@ def sample(args):
         return save(path, data)
 
     async def snapshot(page, theme, width):
-        setTheme(theme)
+        from qfluentwidgets import qconfig
+
+        if not args.visual or qconfig.theme != theme:
+            setTheme(theme)
         # Exercise the actual minimum, without overriding production constraints.
         window.resize(max(width, window.minimumWidth()), 760)
         window.routes.open(page)
         await asyncio.sleep(0.55)
         assert window.stackedWidget.currentWidget() is page
-        name = f"{type(page).__name__}-{theme.name}-{window.width()}.png"
-        assert window.grab().save(str(args.output / name))
+        name = f"{type(page).__name__}-{theme.name}-{window.width()}"
+        if args.visual:
+            from desktop_visual import save_layout
+
+            save_layout(window, page, args.output, name)
+        else:
+            assert window.grab().save(str(args.output / f"{name}.png"))
 
     async def ready():
         await asyncio.sleep(0)
         async with asyncio.timeout(20):
-            while not rows.count() or rows._loading_tasks or rows._pending_refresh:
+            while (
+                not rows.count()
+                or rows._loading_tasks
+                or getattr(rows, "_pending_refresh", False)
+            ):
                 await asyncio.sleep(0.005)
         await asyncio.sleep(0)
 
@@ -208,7 +222,8 @@ def sample(args):
             stamp("interactive", started)
             results["initial_writes"] = dict(counts)
             if args.images:
-                await snapshot(window.pages.home, Theme.LIGHT, 1280)
+                if not args.visual:
+                    await snapshot(window.pages.home, Theme.LIGHT, 1280)
                 buttons = window.navigationInterface.findChildren(
                     NavigationBarPushButton
                 )
@@ -238,19 +253,26 @@ def sample(args):
             results["refill_writes"] = dict(counts)
             assert repo.load_config("A") == before
             if args.images:
-                for theme, width in [(Theme.LIGHT, 1280), (Theme.DARK, 960)]:
-                    await snapshot(window.pages.tasks, theme, width)
-                await snapshot(window.pages.settings, Theme.DARK, 960)
+                if args.visual:
+                    from desktop_visual import capture_variants
+
+                    await capture_variants(window, args.output, snapshot)
+                else:
+                    for theme, width in [(Theme.LIGHT, 1280), (Theme.DARK, 960)]:
+                        await snapshot(window.pages.tasks, theme, width)
+                    await snapshot(window.pages.settings, Theme.DARK, 960)
                 if args.matrix:
-                    await snapshot(window.pages.schedule, Theme.LIGHT, 960)
+                    if not args.visual:
+                        await snapshot(window.pages.schedule, Theme.LIGHT, 960)
                     listing = window.pages.schedule.listing.schedule_table
                     assert listing.rowCount() == 1
                     assert listing.horizontalScrollBar().maximum() == 0
                     if args.long_labels:
                         assert window.pages.schedule.form.config_selector.toolTip()
-                    await snapshot(window.pages.bundles, Theme.LIGHT, 1280)
-                    await snapshot(window.pages.monitor, Theme.DARK, 960)
-                    await snapshot(window.pages.test, Theme.DARK, 1280)
+                    if not args.visual:
+                        await snapshot(window.pages.bundles, Theme.LIGHT, 1280)
+                        await snapshot(window.pages.monitor, Theme.DARK, 960)
+                        await snapshot(window.pages.test, Theme.DARK, 1280)
                 window.routes.open(window.pages.tasks)
                 await asyncio.sleep(0.5)
 
@@ -298,6 +320,10 @@ def sample(args):
                 await asyncio.sleep(4.0)  # transient InfoBars and page animations
                 results["settled"] = sample_resources()
             results["cycles"] = cycles
+            if args.timeline and not args.images:
+                from desktop_visual import measure_interaction
+
+                results.update(await measure_interaction(window, rows, c.select_config))
 
         finally:
             window.close()
@@ -380,10 +406,14 @@ def main():
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--images-only", action="store_true")
     parser.add_argument("--matrix", action="store_true")
+    parser.add_argument("--visual", action="store_true")
+    parser.add_argument("--timeline", action="store_true")
     parser.add_argument(
         "--language", choices=["en_US", "zh_CN", "zh_TW", "ja_JP"], default="en_US"
     )
     args = parser.parse_args()
+    if args.timeline and args.cycles != 1:
+        parser.error("--timeline requires a single switch cycle")
     if args.child:
         return sample(args)
     args.output = args.output.resolve()
@@ -402,8 +432,12 @@ def main():
         ]
         if not i:
             cmd.append("--images")
-            if args.matrix:
+            if args.matrix or args.visual:
                 cmd.append("--matrix")
+            if args.visual:
+                cmd.append("--visual")
+        elif args.timeline:
+            cmd.append("--timeline")
         if args.large:
             cmd.append("--large")
         if args.long_labels:
@@ -434,6 +468,19 @@ def main():
         k: median(s[k] for s in results)
         for k in ("interactive", "switch", "form", "reorder", "logs")
     }
+    if args.timeline:
+        for key in (
+            "switch_request",
+            "first_rows",
+            "all_rows",
+            "switch_paint",
+            "form_request",
+            "form_input",
+            "form_paint",
+            "form_settled",
+        ):
+            values = [s[key] for s in results if s[key] is not None]
+            stats[key] = median(values) if values else None
     print(stats)
     (args.output / "measurements.json").write_text(
         json.dumps({"median_ms": stats, "samples": results}, indent=2), encoding="utf8"
