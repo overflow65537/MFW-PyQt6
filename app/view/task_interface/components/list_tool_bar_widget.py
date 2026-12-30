@@ -5,14 +5,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel,
-    IconWidget,
-    ListWidget,
-    SimpleCardWidget,
-    ToolButton,
+    FluentIcon as FIF,
 )
 from qfluentwidgets import (
-    FluentIcon as FIF,
+    ListWidget,
 )
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
@@ -28,6 +24,7 @@ from app.view.task_interface.components.list_widget import (
     TaskDragListWidget,
 )
 from app.view.task_interface.components.panel_splitter import PANEL_SECTION_SPACING
+from app.widget.visual import ActionButton, PanelCard, SectionIcon, SectionTitle
 
 
 class BaseListToolBarWidget(QWidget):
@@ -53,9 +50,9 @@ class BaseListToolBarWidget(QWidget):
     def _init_title(self):
         """初始化标题栏"""
         # 标题（图标 + 文案）
-        self.selection_title_icon = IconWidget(self._title_icon, self)
+        self.selection_title_icon = SectionIcon(self._title_icon, self)
         self.selection_title_icon.setFixedSize(QSize(22, 22))
-        self.selection_title = BodyLabel()
+        self.selection_title = SectionTitle()
         self.selection_title.setStyleSheet("font-size: 20px;")
         self.selection_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.selection_title_row = QHBoxLayout()
@@ -69,19 +66,19 @@ class BaseListToolBarWidget(QWidget):
         )
 
         # 选择全部按钮
-        self.select_all_button = ToolButton(FIF.CHECKBOX)
+        self.select_all_button = ActionButton(FIF.CHECKBOX)
         apply_fluent_tooltip(self.select_all_button, self.tr("Select All"))
 
         # 取消选择全部
-        self.deselect_all_button = ToolButton(FIF.CLEAR_SELECTION)
+        self.deselect_all_button = ActionButton(FIF.CLEAR_SELECTION)
         apply_fluent_tooltip(self.deselect_all_button, self.tr("Deselect All"))
 
         # 添加
-        self.add_button = ToolButton(FIF.ADD)
+        self.add_button = ActionButton(FIF.ADD)
         apply_fluent_tooltip(self.add_button, self.tr("Add"))
 
         # 删除
-        self.delete_button = ToolButton(FIF.DELETE)
+        self.delete_button = ActionButton(FIF.DELETE)
         apply_fluent_tooltip(self.delete_button, self.tr("Delete"))
 
         self.title_bar = QWidget()
@@ -108,7 +105,7 @@ class BaseListToolBarWidget(QWidget):
         self._init_task_list()
 
         # 配置选择列表布局
-        self.selection_widget = SimpleCardWidget()
+        self.selection_widget = PanelCard()
         self.selection_widget.setClickEnabled(False)
         self.selection_widget.setBorderRadius(8)
         self.selection_layout = QVBoxLayout(self.selection_widget)

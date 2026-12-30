@@ -104,6 +104,10 @@ def sample(args):
         long_labels=args.long_labels,
     )
     app = QApplication([])
+    if args.static:
+        from app.widget.motion import preferences
+
+        preferences().set_static(True)
     if sys.platform == "win32":
         # Offscreen Qt on Windows has no system fonts by default.
         from PySide6.QtGui import QFont, QFontDatabase
@@ -408,6 +412,7 @@ def main():
     parser.add_argument("--matrix", action="store_true")
     parser.add_argument("--visual", action="store_true")
     parser.add_argument("--timeline", action="store_true")
+    parser.add_argument("--static", action="store_true")
     parser.add_argument(
         "--language", choices=["en_US", "zh_CN", "zh_TW", "ja_JP"], default="en_US"
     )
@@ -438,6 +443,8 @@ def main():
                 cmd.append("--visual")
         elif args.timeline:
             cmd.append("--timeline")
+        if args.static:
+            cmd.append("--static")
         if args.large:
             cmd.append("--large")
         if args.long_labels:

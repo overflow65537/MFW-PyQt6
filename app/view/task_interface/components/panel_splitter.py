@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QSplitter, QWidget
 from qfluentwidgets import isDarkTheme, qconfig
 
 from app.common.config import cfg
+from app.widget.visual import accent
 
 PANEL_UNIT_WIDTH = 344
 MAX_SIDE_PANEL_WIDTH = PANEL_UNIT_WIDTH * 2
@@ -41,13 +42,12 @@ def panel_column_margins(column: str) -> tuple[int, int, int, int]:
 
 def _splitter_line_color(*, prominent: bool = False) -> str:
     if isDarkTheme():
-        return "rgba(255, 255, 255, 0.42)" if prominent else "rgba(255, 255, 255, 0.25)"
-    return "rgba(0, 0, 0, 0.35)" if prominent else "rgba(0, 0, 0, 0.25)"
+        return "rgba(255, 255, 255, 0.20)" if prominent else "rgba(255, 255, 255, 0.16)"
+    return "rgba(26, 46, 64, 0.20)" if prominent else "rgba(26, 46, 64, 0.16)"
 
 
 def _splitter_hover_line_color(*, prominent: bool = False) -> str:
-    alpha = 0.72 if prominent else 0.55
-    return f"rgba(128, 128, 128, {alpha})"
+    return accent().name()
 
 
 def _centered_line_gradient(
@@ -137,6 +137,7 @@ class TaskInterfacePanelSplitter(QSplitter):
         self.setHandleWidth(MAIN_SPLITTER_HANDLE_WIDTH)
         self._apply_handle_style()
         qconfig.themeChanged.connect(self._apply_handle_style)
+        qconfig.themeColorChanged.connect(self._apply_handle_style)
         self._pending_save: str | None = None
         self._fixed_task_width: int | None = None
         self._fixed_log_width: int | None = None

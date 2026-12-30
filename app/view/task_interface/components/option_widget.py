@@ -10,10 +10,8 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import (
     BodyLabel,
-    IconWidget,
     ScrollArea,
     SegmentedWidget,
-    SimpleCardWidget,
     qconfig,
 )
 from qfluentwidgets import (
@@ -47,6 +45,7 @@ from app.view.task_interface.components.panel_splitter import (
     panel_column_margins,
     splitter_handle_stylesheet,
 )
+from app.widget.visual import PanelCard, SectionIcon, SectionTitle
 
 
 def setup_description_content_layout(layout: QVBoxLayout, content: BodyLabel) -> None:
@@ -101,9 +100,9 @@ class OptionWidget(QWidget):
         """初始化UI"""
         self.main_layout = QVBoxLayout(self)
 
-        self.title_icon = IconWidget(FIF.MENU, self)
+        self.title_icon = SectionIcon(FIF.MENU, self)
         self.title_icon.setFixedSize(QSize(22, 22))
-        self.title_widget = BodyLabel(self.tr("Options"))
+        self.title_widget = SectionTitle(self.tr("Options"))
         self.title_widget.setStyleSheet("font-size: 20px;")
         self.title_widget.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.title_row = QHBoxLayout()
@@ -114,7 +113,7 @@ class OptionWidget(QWidget):
 
         # ==================== 选项区域 ==================== #
         # 创建选项卡片
-        self.option_area_card = SimpleCardWidget()
+        self.option_area_card = PanelCard()
         self.option_area_card.setClickEnabled(False)
         self.option_area_card.setBorderRadius(8)
 
@@ -192,12 +191,12 @@ class OptionWidget(QWidget):
 
         # ==================== 描述区域 ==================== #
         # 创建描述标题（直接放在主布局中）
-        self.description_title = BodyLabel(self.tr("Function Description"))
+        self.description_title = SectionTitle(self.tr("Function Description"))
         self.description_title.setStyleSheet("font-size: 20px;")
         self.description_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         # 创建描述卡片
-        self.description_area_card = SimpleCardWidget()
+        self.description_area_card = PanelCard()
         self.description_area_card.setClickEnabled(False)
         self.description_area_card.setBorderRadius(8)
 
@@ -249,6 +248,7 @@ class OptionWidget(QWidget):
         self.splitter.setHandleWidth(6)
         self._apply_splitter_handle_style()
         qconfig.themeChanged.connect(self._apply_splitter_handle_style)
+        qconfig.themeColorChanged.connect(self._apply_splitter_handle_style)
 
         # 创建选项区域容器（仅用于分割器）
         self.option_splitter_widget = QWidget()

@@ -24,7 +24,6 @@ from qfluentwidgets import (
     SubtitleLabel,
     TransparentToolButton,
     qconfig,
-    themeColor,
 )
 from qfluentwidgets import (
     FluentIcon as FIF,
@@ -35,6 +34,7 @@ from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.presentation.task.config_list import ConfigRow
 from app.presentation.task.task_list import TaskRow
 from app.widget.marquee_label import OptionLabel
+from app.widget.visual import CAPTION, ERROR, TEXT, accent
 
 
 class ClickableLabel(BodyLabel):
@@ -59,9 +59,9 @@ class BaseListItem(QWidget):
 
     def _apply_name_color(self):
         if self._interface_allowed:
-            self.name_label.setTextColor("#202020", "#f5f5f5")
+            self.name_label.setTextColor(*TEXT)
         else:
-            self.name_label.setTextColor("#d32f2f", "#d32f2f")
+            self.name_label.setTextColor(*ERROR)
 
     def _init_ui(self):
         # 基础UI布局设置
@@ -207,17 +207,17 @@ class _NewOptionsDot(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         center = QPointF(8, 8)
-        color = themeColor()
+        color = accent()
         glow = QRadialGradient(center, 8)
         halo = QColor(color)
-        halo.setAlphaF(0.38)
+        halo.setAlphaF(0.18)
         glow.setColorAt(0.4, halo)
         halo.setAlpha(0)
         glow.setColorAt(1.0, halo)
         painter.setBrush(glow)
         painter.drawEllipse(center, 8, 8)
         painter.setBrush(color)
-        painter.drawEllipse(center, 3.5, 3.5)
+        painter.drawEllipse(center, 3, 3)
 
 
 class TaskListItem(BaseListItem):
@@ -385,7 +385,7 @@ class TaskListItem(BaseListItem):
         font = label.font()
         font.setPixelSize(11)
         label.setFont(font)
-        label.setTextColor("#808080", "#9a9a9a")
+        label.setTextColor(*CAPTION)
         # 禁用文本选择，让所有事件（点击、拖动等）直接作用于父组件 ListItem
         label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
 

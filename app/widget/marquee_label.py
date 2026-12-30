@@ -1,8 +1,10 @@
 """跑马灯文本标签：文本超出可视宽度时自动横向滚动。"""
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QPalette
 from qfluentwidgets import BodyLabel
+
+from app.widget.motion import preferences
 
 
 class OptionLabel(BodyLabel):
@@ -23,6 +25,7 @@ class OptionLabel(BodyLabel):
         self._speed_px_per_sec: float = 25.0
         self._step_px: float = self._speed_px_per_sec * (self._interval_ms / 1000.0)
 
+        preferences().changed.connect(self._update_timer_state)
         self._tick_timer = QTimer(self)
         self._tick_timer.timeout.connect(self._on_tick)
 
@@ -117,8 +120,12 @@ class OptionLabel(BodyLabel):
             self._offset_px = max_off
 
     def _update_timer_state(self) -> None:
-        if not self.isVisible():
+        if preferences().reduced or not self.isVisible():
             self._tick_timer.stop()
+            self._pause_timer.stop()
+            self._paused = False
+            self._offset_px = 0.0
+            self.update()
             return
         if self._needs_scroll():
             if not self._tick_timer.isActive():
@@ -131,7 +138,7 @@ class OptionLabel(BodyLabel):
             self._direction = 1
 
     def _start_pause(self, next_direction: int) -> None:
-        if self._pause_timer.isActive():
+        if preferences().reduced or not self.isVisible() or self._pause_timer.isActive():
             return
         self._paused = True
         self._pause_next_direction = next_direction
@@ -183,4 +190,7 @@ class OptionLabel(BodyLabel):
         fm = self.fontMetrics()
         baseline_y = rect.y() + (rect.height() + fm.ascent() - fm.descent()) // 2
         x = rect.x() - int(self._offset_px)
-        painter.drawText(x, baseline_y, self._marquee_text)
+        text = self._marquee_text
+        if preferences().reduced:
+            text = fm.elidedText(text, Qt.TextElideMode.ElideRight, rect.width())
+        painter.drawText(x, baseline_y, text)

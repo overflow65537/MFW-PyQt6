@@ -1,44 +1,47 @@
-from html import escape
 import math
 import re
 import time
+from html import escape
 from typing import Any
 
-from PySide6.QtCore import Qt, QSize, QTimer, QByteArray, QBuffer, QIODevice, QEvent
-from PySide6.QtGui import QFont, QPalette, QImage, QIcon, QColor, QResizeEvent
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPalette, QResizeEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QSizePolicy,
-    QWidget,
     QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
-    BodyLabel,
-    ScrollArea,
-    SimpleCardWidget,
-    PushButton,
-    IconWidget,
     FluentIcon as FIF,
+)
+from qfluentwidgets import (
+    PushButton,
+    ScrollArea,
     isDarkTheme,
     qconfig,
 )
 
-from app.common.signal_bus import signalBus
 from app.common.config import cfg
-from app.utils.logger import logger
+from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
 from app.desktop.log_archive import LiveImage
 from app.presentation.task.logs import RuntimeLogBinding
+from app.utils.logger import logger
+from app.utils.markdown_helper import render_markdown
+from app.view.task_interface.components.log_item_widget import (
+    LogItemData,
+    LogItemWidget,
+)
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
     panel_column_margins,
 )
-from app.utils.markdown_helper import render_markdown
-from app.view.task_interface.components.log_item_widget import LogItemWidget, LogItemData
+from app.widget.visual import PanelCard, SectionIcon, SectionTitle
 
 
 class LogoutputWidget(QWidget):
@@ -101,9 +104,9 @@ class LogoutputWidget(QWidget):
             monitor_title_layout.setContentsMargins(0, 0, 0, 0)
             monitor_title_layout.setSpacing(8)
 
-            self.monitor_title_icon = IconWidget(FIF.VIDEO, self)
+            self.monitor_title_icon = SectionIcon(FIF.VIDEO, self)
             self.monitor_title_icon.setFixedSize(QSize(22, 22))
-            self.monitor_title_label = BodyLabel(self.tr("Monitor"))
+            self.monitor_title_label = SectionTitle(self.tr("Monitor"))
             self.monitor_title_label.setStyleSheet("font-size: 20px;")
             monitor_title_layout.addWidget(
                 self.monitor_title_icon, 0, Qt.AlignmentFlag.AlignVCenter
@@ -119,7 +122,7 @@ class LogoutputWidget(QWidget):
             self._monitor_width = 344
             self._monitor_height = 194
 
-            self.monitor_card = SimpleCardWidget()
+            self.monitor_card = PanelCard()
             self.monitor_card.setClickEnabled(False)
             self.monitor_card.setBorderRadius(8)
             self.monitor_card.setSizePolicy(
@@ -268,7 +271,7 @@ class LogoutputWidget(QWidget):
             scroll_bar.rangeChanged.connect(self._on_log_scroll_range_changed)
 
         # 日志卡片
-        self.log_output_widget = SimpleCardWidget()
+        self.log_output_widget = PanelCard()
         self.log_output_widget.setClickEnabled(False)
         self.log_output_widget.setBorderRadius(8)
         self.log_output_widget.setSizePolicy(
@@ -297,9 +300,9 @@ class LogoutputWidget(QWidget):
         """初始化日志输出标题"""
 
         # 日志输出标题（图标 + 文案）
-        self.log_output_title_icon = IconWidget(FIF.COMMAND_PROMPT, self)
+        self.log_output_title_icon = SectionIcon(FIF.COMMAND_PROMPT, self)
         self.log_output_title_icon.setFixedSize(QSize(22, 22))
-        self.log_output_title = BodyLabel(self.tr("Log Output"))
+        self.log_output_title = SectionTitle(self.tr("Log Output"))
 
         # 设置字体大小
         self.log_output_title.setStyleSheet("font-size: 20px;")
