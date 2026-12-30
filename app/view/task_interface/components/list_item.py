@@ -41,7 +41,6 @@ from app.widget.dialogs import MessageBox, MessageBoxBase
 from app.widget.marquee_label import OptionLabel
 from app.widget.motion import Transition
 from app.widget.visual import (
-    CAPTION,
     ERROR,
     INFO,
     SECONDARY,
@@ -436,7 +435,7 @@ class TaskListItem(BaseListItem):
         font = label.font()
         font.setPixelSize(11)
         label.setFont(font)
-        label.setTextColor(*CAPTION)
+        label.setTextColor(*SECONDARY)
         # 禁用文本选择，让所有事件（点击、拖动等）直接作用于父组件 ListItem
         label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
 

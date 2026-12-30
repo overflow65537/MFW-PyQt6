@@ -3,13 +3,26 @@
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Slot
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect
 from qfluentwidgets import BodyLabel, Theme, isDarkTheme, qconfig
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.utils.logger import logger
+from app.widget.motion import preferences
+
+
+class _Wallpaper(BodyLabel):
+    """Keep the original pixmap. Temper only backgrounds that obscure window text."""
+
+    shade = None
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.shade:
+            with QPainter(self) as painter:
+                painter.fillRect(self.rect(), self.shade)
 
 
 class WindowBackground(QObject):
@@ -17,7 +30,10 @@ class WindowBackground(QObject):
         super().__init__(window)
         self.window = window
         self.original = None
-        self.label = BodyLabel(window)
+        self.label = _Wallpaper(window)
+        self._extremes = (0, 255)
+        qconfig.themeChanged.connect(self._refresh_shade)
+        preferences().changed.connect(self._refresh_shade)
         self.label.setObjectName("appBackgroundLabel")
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -34,6 +50,26 @@ class WindowBackground(QObject):
         except (TypeError, ValueError):
             opacity = 100
         self.opacity.setOpacity(max(0, min(100, opacity)) / 100)
+        self._refresh_shade()
+
+    @Slot()
+    def _refresh_shade(self):
+        # Bound the brightest channel (or distance from white). Include the
+        # user's opacity so low-opacity backgrounds need no further tint.
+        dark = isDarkTheme()
+        low, high = self._extremes
+        opacity = self.opacity.opacity()
+        source = (high if dark else 255 - low) * opacity
+        base = (38 if dark else 10) * (1 - opacity)
+        limit = 74 if dark else 42
+        shade = None
+        if preferences().high_contrast:
+            shade = self.window.palette().window().color()
+        elif source + base > limit:
+            shade = QColor("#000000" if dark else "#ffffff")
+            shade.setAlphaF(1 - (limit - base) / source)
+        self.label.shade = shade
+        self.label.update()
 
     def load(self, path):
         path = str(path or "").strip()
@@ -46,6 +82,13 @@ class WindowBackground(QObject):
             self.label.hide()
             return
         self.original = pixmap
+        # Sample once on load, never on each resize, animation or paint.
+        sample = (
+            pixmap.scaled(64, 40).toImage().convertToFormat(QImage.Format.Format_RGB888)
+        )
+        channels = bytes(sample.constBits())
+        self._extremes = min(channels), max(channels)
+        self._refresh_shade()
         self.resize()
         self.label.show()
 

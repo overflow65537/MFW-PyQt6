@@ -43,6 +43,8 @@ class BaseListWidget(ListWidget):
         self._hover = Transition(self)
         self._last_hover = -1
         qconfig.themeColorChanged.connect(self._refresh_color)
+        qconfig.themeChanged.connect(self._refresh_color)
+        self._refresh_color()
         # 调低滚动步幅，避免一次滚动移动过多
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(self._SCROLL_SINGLE_STEP)
@@ -54,6 +56,8 @@ class BaseListWidget(ListWidget):
         self.model().rowsMoved.connect(self.updateSelectedRows)
 
     def _refresh_color(self):
+        ink = accent()
+        self.setCheckedColor(ink, ink)
         self.viewport().update()
 
     def _on_item_selected(self, current, previous):
@@ -127,7 +131,9 @@ class BaseListWidget(ListWidget):
                 )
                 if not selected and not hover:
                     continue
-                painter.setBrush(alpha(ink, 0.08 * selected + 0.05 * hover))
+                # Fluent already darkens/lightens hovered selections. Avoid
+                # stacking two tints behind the small option summary.
+                painter.setBrush(alpha(ink, 0.04 if selected else 0.035 * hover))
                 if self.hasFocus() and selected:
                     painter.setPen(QPen(ink, 1.5))
                 else:
@@ -670,8 +676,10 @@ class TaskDragListWidget(BaseListWidget):
             for i in self._visible_rows():
                 rect = QRectF(self.visualItemRect(self.item(i))).adjusted(1, 2, -1, -2)
                 if self._highlight.value and i in self._changed_rows:
-                    painter.setBrush(alpha(accent(), 0.14 * self._highlight.value))
-                    painter.drawRoundedRect(rect, 6, 6)
+                    painter.setPen(QPen(alpha(accent(), self._highlight.value), 1.5))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 5, 5)
+                    painter.setPen(Qt.PenStyle.NoPen)
                 task = self._pending_tasks.get(i)
                 if not (task and self._loading.showing):
                     continue
