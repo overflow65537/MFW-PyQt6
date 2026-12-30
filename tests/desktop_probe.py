@@ -1,7 +1,7 @@
 """Measure the same disposable, offline desktop before and after a UI change.
 
 python tests/desktop_probe.py build/probe --samples 5 [--large] [--scale 1.5]
-python tests/desktop_probe.py build/zh --images-only --language zh_CN --matrix
+python tests/desktop_probe.py build/zh --images-only --language zh_CN --matrix [--long-labels]
 python tests/desktop_probe.py build/lifetime --cycles 50
 Each sample is a fresh process. Timing includes event delivery, not drag animation.
 """
@@ -20,7 +20,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 
-def scenario(root, large, *, preview=False, matrix=False):
+def scenario(root, large, *, preview=False, matrix=False, long_labels=False):
     from core_case import write_case
 
     from app.core.item import TaskItem
@@ -43,6 +43,10 @@ def scenario(root, large, *, preview=False, matrix=False):
         "task": [{"name": "Daily", "entry": "Start", "option": ["mode", *flags[1:]]}],
         "option": options,
     }
+    if long_labels:
+        label = "很长的活动名称・イベント名・A very long option name " * 5
+        spec["task"][0]["label"] = label + "Daily"
+        options["flag1"]["label"] = label + "Switch"
     for key in "AB":
         tasks = [
             TaskItem(
@@ -53,6 +57,10 @@ def scenario(root, large, *, preview=False, matrix=False):
         repo = write_case(
             root, key, tasks=tasks, trusted=preview or key == "A", interface=spec
         )
+        if long_labels:
+            config = repo.load_config(key)
+            config["name"] = f"{key} {label}配置"
+            repo.save_config(key, config)
     data = repo.load_main_config()
     data["curr_config_id"] = "A"
     repo.save_main_config(data)
@@ -86,7 +94,13 @@ def sample(args):
     from PySide6.QtCore import SIGNAL, QTimer
     from PySide6.QtWidgets import QApplication
 
-    repo = scenario(Path.cwd(), args.large, preview=args.cycles > 1, matrix=args.matrix)
+    repo = scenario(
+        Path.cwd(),
+        args.large,
+        preview=args.cycles > 1,
+        matrix=args.matrix,
+        long_labels=args.long_labels,
+    )
     app = QApplication([])
     if sys.platform == "win32":
         # Offscreen Qt on Windows has no system fonts by default.
@@ -229,6 +243,11 @@ def sample(args):
                 await snapshot(window.pages.settings, Theme.DARK, 960)
                 if args.matrix:
                     await snapshot(window.pages.schedule, Theme.LIGHT, 960)
+                    listing = window.pages.schedule.listing.schedule_table
+                    assert listing.rowCount() == 1
+                    assert listing.horizontalScrollBar().maximum() == 0
+                    if args.long_labels:
+                        assert window.pages.schedule.form.config_selector.toolTip()
                     await snapshot(window.pages.bundles, Theme.LIGHT, 1280)
                     await snapshot(window.pages.monitor, Theme.DARK, 960)
                     await snapshot(window.pages.test, Theme.DARK, 1280)
@@ -283,12 +302,35 @@ def sample(args):
         finally:
             window.close()
 
+    def test_schedules():
+        if not args.matrix:
+            return []
+        from datetime import datetime
+
+        from app.desktop.schedule_service import ScheduleEntry
+
+        return [
+            ScheduleEntry(
+                entry_id="schedule-A",
+                config_id="A",
+                name="A",
+                enabled=True,
+                schedule_type="daily",
+                params={"hour": 8, "minute": 30},
+                created_at=datetime(2030, 1, 1),  # noqa: DTZ001 - local time
+                force_start=False,
+                reuse_existing=True,
+            )
+        ]
+
     with (
         patch.object(GlobalHotkeyManager, "setup"),
         patch(
             "app.desktop.schedule_service.get_system_scheduler_backend",
             return_value=SimpleNamespace(
-                supports_disabled=True, is_supported=True, list_all_entries=list
+                supports_disabled=True,
+                is_supported=True,
+                list_all_entries=test_schedules,
             ),
         ),
         patch("app.utils.update.Update.check_update", return_value=False),
@@ -332,6 +374,7 @@ def main():
     parser.add_argument("--samples", type=int, default=1)
     parser.add_argument("--scale", default="1")
     parser.add_argument("--large", action="store_true")
+    parser.add_argument("--long-labels", action="store_true")
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--child", action="store_true")
     parser.add_argument("--images", action="store_true")
@@ -363,6 +406,8 @@ def main():
                 cmd.append("--matrix")
         if args.large:
             cmd.append("--large")
+        if args.long_labels:
+            cmd.append("--long-labels")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             run = subprocess.run(
                 cmd,

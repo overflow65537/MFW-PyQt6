@@ -38,6 +38,7 @@ from app.desktop.facade.schedule_facade import (
 )
 from app.presentation.schedule import ScheduleDraft
 from app.utils.admin_check import is_admin
+from app.widget.elided_combo_box import ElidedComboBox
 
 
 class ScheduleDateTimeInput(QWidget):
@@ -182,7 +183,7 @@ class ScheduleForm(SimpleCardWidget):
         card_layout.addWidget(info_label)
 
         config_form = self._make_form_layout()
-        self.config_selector = ComboBox()
+        self.config_selector = ElidedComboBox()
         self.config_selector.setPlaceholderText(
             QCoreApplication.translate("ScheduleInterface", "Select configuration")
         )

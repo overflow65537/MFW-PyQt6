@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 from PySide6.QtCore import QDateTime, QEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from qfluentwidgets import CheckBox, TransparentToolButton
 
 from app.desktop.facade.schedule_facade import ScheduleFacade
@@ -165,6 +165,39 @@ def test_add_failure_preserves_draft_and_config_selection(schedules):
         form.add_button.click()
         await service.wait_idle()
         assert backend.install.call_count == 2
+
+    try:
+        asyncio.run(run())
+    finally:
+        dispose(page)
+
+
+def test_long_configuration_keeps_selection_and_actions_visible(schedules):
+    services, backend, _, _, configs = schedules
+    name = "Long description and a distinct configuration suffix " * 8
+    configs[0]["name"] = name
+    backend.list_all_entries.return_value = [entry()]
+    page = ScheduleInterface(services)
+    selector = page.form.config_selector
+    table = page.listing.schedule_table
+
+    async def run():
+        await services.schedules.ensure_loaded()
+        page.resize(1098, 735)
+        page.show()
+        QApplication.processEvents()
+        assert selector.currentData() == "A"
+        assert selector.currentText() == name == selector.toolTip()
+        assert "…" in QPushButton.text(selector)
+        assert table.item(0, 0).text() == name == table.item(0, 0).toolTip()
+        assert table.columnWidth(2) >= table.columnWidth(0) - 1
+        assert table.horizontalScrollBar().maximum() == 0
+        action = table.cellWidget(0, 8)
+        assert (
+            action.isVisible() and action.geometry().right() < table.viewport().width()
+        )
+        selector.setCurrentIndex(1)
+        assert selector.currentData() == "B" and not selector.toolTip()
 
     try:
         asyncio.run(run())

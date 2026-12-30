@@ -3,7 +3,7 @@ from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import ToolButton
 
-from app.view.task_interface.components.elided_combo_box import ElidedComboBox
+from app.widget.elided_combo_box import ElidedComboBox
 
 
 class DeviceFinderWidget(QWidget):

@@ -45,6 +45,7 @@ class ScheduleList(SimpleCardWidget):
 
         self.schedule_table = TableWidget(self)
         self.schedule_table.setColumnCount(9)
+        self.schedule_table.setWordWrap(False)
         self.schedule_table.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
@@ -67,19 +68,18 @@ class ScheduleList(SimpleCardWidget):
                 )
             self.schedule_table.setHorizontalHeaderItem(col, header_item)
         header = self.schedule_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        # Automatic sizing to a long configuration can push all actions off screen.
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
         header.setStretchLastSection(False)
-        self.schedule_table.setColumnWidth(6, 48)
-        self.schedule_table.setColumnWidth(7, 56)
-        self.schedule_table.setColumnWidth(8, 56)
+        for column in (6, 7, 8):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+            width = header.fontMetrics().horizontalAdvance(header_labels[column]) + 24
+            self.schedule_table.setColumnWidth(column, max(56, width))
         if not supports_disabled:
             self.schedule_table.setColumnHidden(7, True)
         self.schedule_table.verticalHeader().setDefaultSectionSize(40)
@@ -154,6 +154,8 @@ class ScheduleList(SimpleCardWidget):
         for col, value in enumerate(text):
             item = QTableWidgetItem(value)
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            if col in (0, 2):
+                item.setToolTip(value)
             if col >= 4:
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.schedule_table.setItem(row, col, item)

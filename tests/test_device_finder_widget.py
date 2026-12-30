@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from app.view.task_interface.components.elided_combo_box import ElidedComboBox
+from app.widget.elided_combo_box import ElidedComboBox
 from app.view.task_interface.components.option_widget_mixin.device_finder_widget import (
     DeviceFinderWidget,
 )
