@@ -10,6 +10,23 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 LAYERS = ("core", "desktop", "presentation", "view", "widget")
 
+# Also catch service access through an injected object without an explicit import.
+PRIVATE_DESKTOP_MEMBERS = {
+    "_service",
+    "_config_repo",
+    "_task_service",
+    "_config_service",
+    "_option_service",
+    "_schedule_service",
+    "_active_runtime_context",
+    "_instances",
+    "_interface_path",
+    "_interface_manager",
+    "_core_signals",
+    "_core_ui_bridge",
+    "_context_provider",
+}
+
 
 def imports(tree, package):
     for node in ast.walk(tree):
@@ -110,6 +127,19 @@ def violations(layer, package, source):
     for line, name in imports(tree, package):
         if forbidden(layer, name):
             yield line, name
+    if layer in {"view", "presentation", "widget"}:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in PRIVATE_DESKTOP_MEMBERS:
+                yield node.lineno, node.attr
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in {"getattr", "setattr", "hasattr", "delattr"}
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in PRIVATE_DESKTOP_MEMBERS
+            ):
+                yield node.lineno, node.args[1].value
     if layer == "presentation":
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -153,6 +183,9 @@ def violations(layer, package, source):
         ("view/home", "import app.desktop.task_service as tasks"),
         ("view/home", "importlib.import_module('app.core.runner')"),
         ("view/home", "from ...desktop.coordinator import _CoreUiSignalBridge"),
+        ("view/home", 'getattr(services, "_interface_path", None)'),
+        ("view/home", "services._instances.get(config_id)"),
+        ("presentation/task", "tasks._service.save()"),
         ("widget", "from ..view import MainWindow"),
         ("desktop/facade", "from ...presentation import DashboardViewModel"),
         ("core/runner", "from ...common import signal_bus"),
