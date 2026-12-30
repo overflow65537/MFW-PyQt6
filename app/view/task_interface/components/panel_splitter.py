@@ -1,4 +1,6 @@
-from PySide6.QtCore import Qt, QTimer, Signal
+from math import isfinite
+
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QSplitter, QWidget
 from qfluentwidgets import isDarkTheme, qconfig
@@ -39,14 +41,8 @@ def panel_column_margins(column: str) -> tuple[int, int, int, int]:
 
 def _splitter_line_color(*, prominent: bool = False) -> str:
     if isDarkTheme():
-        return (
-            "rgba(255, 255, 255, 0.42)"
-            if prominent
-            else "rgba(255, 255, 255, 0.25)"
-        )
-    return (
-        "rgba(0, 0, 0, 0.35)" if prominent else "rgba(0, 0, 0, 0.25)"
-    )
+        return "rgba(255, 255, 255, 0.42)" if prominent else "rgba(255, 255, 255, 0.25)"
+    return "rgba(0, 0, 0, 0.35)" if prominent else "rgba(0, 0, 0, 0.25)"
 
 
 def _splitter_hover_line_color(*, prominent: bool = False) -> str:
@@ -135,23 +131,20 @@ class TaskInterfacePanelSplitter(QSplitter):
     任务/日志最多占 2/3 宽度，选项区至少 1/3，拖动时可连续调整。
     """
 
-    panel_geometry_changed = Signal()
-
     def __init__(self, parent: QWidget | None = None):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self.setChildrenCollapsible(True)
         self.setHandleWidth(MAIN_SPLITTER_HANDLE_WIDTH)
         self._apply_handle_style()
         qconfig.themeChanged.connect(self._apply_handle_style)
-        self._layout_ratios = list(DEFAULT_PANEL_RATIOS)
+        self._pending_save: str | None = None
         self._fixed_task_width: int | None = None
         self._fixed_log_width: int | None = None
         self._applying_layout = False
         self._pending_ratios: list[float] | None = None
-        self._layout_restored = False
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
-        self._save_timer.timeout.connect(self._save_layout_to_config)
+        self._save_timer.timeout.connect(self.save_layout_to_config)
         self.splitterMoved.connect(self._on_splitter_moved)
 
     def _apply_handle_style(self) -> None:
@@ -164,85 +157,57 @@ class TaskInterfacePanelSplitter(QSplitter):
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
         self._clamp_panel_sizes()
-        self._sync_layout_ratios_from_sizes()
-        self._schedule_save_layout()
-        self.panel_geometry_changed.emit()
-
-    def _schedule_save_layout(self) -> None:
-        self._save_timer.start(300)
-
-    def save_layout_to_config(self) -> None:
-        self._save_timer.stop()
-        self._save_layout_to_config()
-
-    def _save_layout_to_config(self) -> None:
+        # Capture only a user gesture. Window resizes and page changes must not
+        # gradually rewrite the preferred proportions.
         sizes = self.sizes()
         total = sum(sizes)
-        if total <= 0:
-            return
-        ratios = [size / total for size in sizes]
-        cfg.set(
-            cfg.task_interface_panel_layout,
-            f"{ratios[0]:.6f},{ratios[1]:.6f},{ratios[2]:.6f}",
-        )
+        if total > 0 and len(sizes) == 3:
+            self._pending_save = ",".join(f"{size / total:.6f}" for size in sizes)
+            self._save_timer.start(300)
 
-    def apply_default_layout(self) -> None:
-        self._layout_ratios = list(DEFAULT_PANEL_RATIOS)
+    def save_layout_to_config(self) -> None:
+        """Flush a debounced gesture when leaving the page."""
+        self._save_timer.stop()
+        if self._pending_save is not None:
+            cfg.set(cfg.task_interface_panel_layout, self._pending_save)
+            self._pending_save = None
+
+    def _restore_ratios(self, ratios: list[float]) -> None:
         total = sum(self.sizes())
         if total <= 0:
-            self._pending_ratios = list(self._layout_ratios)
-            self._layout_restored = False
+            self._pending_ratios = ratios
             return
-        self._apply_ratio_sizes(self._layout_ratios, total)
-        self._layout_restored = True
-        self.panel_geometry_changed.emit()
+        self._pending_ratios = None
+        self._apply_ratio_sizes(ratios, total)
+
+    def apply_default_layout(self) -> None:
+        self._restore_ratios(DEFAULT_PANEL_RATIOS)
 
     def reset_saved_layout(self) -> None:
         """清除已保存布局并恢复默认三等分。"""
+        self._save_timer.stop()
+        self._pending_save = None
         cfg.set(cfg.task_interface_panel_layout, "")
-        self._pending_ratios = None
-        self._fixed_task_width = None
-        self._fixed_log_width = None
-        self._layout_restored = False
         self.apply_default_layout()
 
     def restore_layout_from_config(self) -> bool:
         value = cfg.get(cfg.task_interface_panel_layout)
-        if not value:
+        if not isinstance(value, str) or not value:
             return False
         try:
-            ratios = [float(part.strip()) for part in value.split(",")]
+            ratios = [float(part) for part in value.split(",")]
         except ValueError:
             return False
-        if len(ratios) != 3 or sum(ratios) <= 0:
+        total = sum(ratios)
+        if len(ratios) != 3 or not isfinite(total) or total <= 0 or min(ratios) < 0:
             return False
-
-        ratio_sum = sum(ratios)
-        self._layout_ratios = [ratio / ratio_sum for ratio in ratios]
-
-        total = sum(self.sizes())
-        if total <= 0:
-            self._pending_ratios = list(self._layout_ratios)
-            return False
-
-        self._apply_ratio_sizes(self._layout_ratios, total)
-        self._layout_restored = True
+        self._restore_ratios([ratio / total for ratio in ratios])
         return True
-
-    def _sync_layout_ratios_from_sizes(self) -> None:
-        sizes = self.sizes()
-        total = sum(sizes)
-        if total <= 0:
-            return
-        self._layout_ratios = [size / total for size in sizes]
 
     def _is_equal_ratios(self, ratios: list[float]) -> bool:
         if len(ratios) != 3:
             return False
-        return (
-            abs(ratios[0] - ratios[1]) < 1e-6
-            and abs(ratios[1] - ratios[2]) < 1e-6
-        )
+        return abs(ratios[0] - ratios[1]) < 1e-6 and abs(ratios[1] - ratios[2]) < 1e-6
 
     def _equal_panel_sizes(self, total: int) -> list[int]:
         base = total // 3
@@ -257,18 +222,15 @@ class TaskInterfacePanelSplitter(QSplitter):
         if self._is_equal_ratios(ratios):
             sizes = self._equal_panel_sizes(total)
         else:
-            sizes = [int(total * ratio / ratio_sum) for ratio in ratios]
+            sizes = [round(total * ratio / ratio_sum) for ratio in ratios]
             sizes[1] += total - sum(sizes)
 
         self._applying_layout = True
-        self.blockSignals(True)
         try:
-            self.setSizes(sizes)
-            self._clamp_panel_sizes()
-            self._sync_layout_ratios_from_sizes()
-            self._sync_fixed_side_widths_from_sizes()
+            with QSignalBlocker(self):
+                self.setSizes(sizes)
+                self._clamp_panel_sizes()
         finally:
-            self.blockSignals(False)
             self._applying_layout = False
 
     def _sync_fixed_side_widths_from_sizes(self) -> None:
@@ -313,11 +275,8 @@ class TaskInterfacePanelSplitter(QSplitter):
         sizes = self.sizes()
         if new_sizes == sizes:
             return
-        self.blockSignals(True)
-        try:
+        with QSignalBlocker(self):
             self.setSizes(new_sizes)
-        finally:
-            self.blockSignals(False)
 
     def _clamp_panel_sizes(self) -> None:
         sizes = list(self.sizes())
@@ -353,7 +312,6 @@ class TaskInterfacePanelSplitter(QSplitter):
         self._applying_layout = True
         try:
             self._set_panel_sizes(new_sizes)
-            self._sync_layout_ratios_from_sizes()
         finally:
             self._applying_layout = False
 
@@ -362,19 +320,11 @@ class TaskInterfacePanelSplitter(QSplitter):
         if self._applying_layout:
             return
 
-        if self._pending_ratios is not None and not self._layout_restored:
-            total = sum(self.sizes())
-            if total <= 0:
-                return
-            self._layout_ratios = list(self._pending_ratios)
-            self._apply_ratio_sizes(self._layout_ratios, total)
-            self._pending_ratios = None
-            self._layout_restored = True
-            self.panel_geometry_changed.emit()
+        if self._pending_ratios is not None:
+            self._restore_ratios(self._pending_ratios)
             return
 
         total = sum(self.sizes())
         if total <= 0:
             return
         self._apply_side_fixed_layout(total)
-        self.panel_geometry_changed.emit()

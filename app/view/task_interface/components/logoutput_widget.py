@@ -175,10 +175,6 @@ class LogoutputWidget(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self.sync_panel_geometry()
-
-    def sync_panel_geometry(self) -> None:
-        """在分割条拖动或窗口尺寸变化后，同步监控与日志区域布局。"""
         self._sync_monitor_card_size()
 
     def _content_available_width(self) -> int:

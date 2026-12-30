@@ -36,11 +36,8 @@ class TaskInterface(UI_TaskInterface, QWidget):
         self._restore_layout_timer.setSingleShot(True)
         self._restore_layout_timer.timeout.connect(self._restore_panel_layout)
 
-        self.main_splitter.panel_geometry_changed.connect(
-            self._on_panel_geometry_changed
-        )
         signalBus.task_interface_layout_reset_requested.connect(
-            self._reset_panel_layout
+            self.main_splitter.reset_saved_layout
         )
 
     def _restore_panel_layout(self) -> None:
@@ -48,21 +45,6 @@ class TaskInterface(UI_TaskInterface, QWidget):
             return
         if not self.main_splitter.restore_layout_from_config():
             self.main_splitter.apply_default_layout()
-        QTimer.singleShot(0, self, self._sync_log_panel_geometry)
-
-    def _reset_panel_layout(self) -> None:
-        if not hasattr(self, "main_splitter"):
-            return
-        self.main_splitter.reset_saved_layout()
-        QTimer.singleShot(0, self, self._sync_log_panel_geometry)
-
-    def _on_panel_geometry_changed(self) -> None:
-        QTimer.singleShot(0, self, self._sync_log_panel_geometry)
-
-    def _sync_log_panel_geometry(self) -> None:
-        log_panel = getattr(self, "log_output_widget", None)
-        if log_panel is not None and hasattr(log_panel, "sync_panel_geometry"):
-            log_panel.sync_panel_geometry()
 
     def _run_reason(self, reason: str) -> str:
         if reason == "restart_required":
