@@ -5,6 +5,7 @@ python tests/desktop_probe.py build/zh --images-only --language zh_CN --matrix [
 python tests/desktop_probe.py build/lifetime --cycles 50
 python tests/desktop_probe.py build/visual --visual --images-only --language zh_CN
 python tests/desktop_probe.py build/times --timeline --samples 5
+python tests/desktop_probe.py build/windows --native
 Each sample is a fresh process. Timing includes event delivery, not drag animation.
 """
 
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -93,13 +95,14 @@ def sample(args):
     import psutil
     import qasync
     from core_case import fake_native
-    from PySide6.QtCore import SIGNAL, QTimer
+    from PySide6.QtCore import SIGNAL, QAbstractAnimation, QTimer
     from PySide6.QtWidgets import QApplication
 
+    native = getattr(args, "native", False)
     repo = scenario(
         Path.cwd(),
         args.large,
-        preview=args.cycles > 1,
+        preview=args.cycles > 1 or native,
         matrix=args.matrix,
         long_labels=args.long_labels,
     )
@@ -108,7 +111,9 @@ def sample(args):
         from app.widget.motion import preferences
 
         preferences().set_static(True)
-    if sys.platform == "win32":
+    if native:
+        from desktop_native import exercise, native_window
+    elif sys.platform == "win32":
         # Offscreen Qt on Windows has no system fonts by default.
         from PySide6.QtGui import QFont, QFontDatabase
 
@@ -195,7 +200,20 @@ def sample(args):
 
     def sample_resources():
         gc.collect()
+        animations = window.findChildren(QAbstractAnimation)
+        active = [
+            a for a in animations if a.state() == QAbstractAnimation.State.Running
+        ]
         return {
+            "animations": len(animations),
+            "active_animations": dict(Counter(type(a).__name__ for a in active)),
+            "archive_filters": int(
+                getattr(
+                    window.pages.tasks.log_output_widget,
+                    "_user_event_filter_installed",
+                    False,
+                )
+            ),
             "timers": sum(t.isActive() for t in window.findChildren(QTimer)),
             "widgets": len(app.allWidgets()),
             "tasks": len(asyncio.all_tasks()),
@@ -221,6 +239,9 @@ def sample(args):
             await ready()
             stamp("interactive", started)
             results["initial_writes"] = dict(counts)
+            if native:
+                results.update(await exercise(app, window, rows))
+                return
             if args.images:
                 if not args.visual:
                     await snapshot(window.pages.home, Theme.LIGHT, 1280)
@@ -319,6 +340,8 @@ def sample(args):
             if cycles:
                 await asyncio.sleep(4.0)  # transient InfoBars and page animations
                 results["settled"] = sample_resources()
+                assert results["settled"]["preview_subscriptions"] == 0
+                assert not results["settled"]["archive_filters"]
             results["cycles"] = cycles
             if args.timeline and not args.images:
                 from desktop_visual import measure_interaction
@@ -363,6 +386,7 @@ def sample(args):
         patch("app.utils.update.Update.check_ui_update", return_value=False),
         patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
         patch.object(type(repo), "_save_json", staticmethod(track)),
+        native_window(app) if native else nullcontext(),
         loop,
     ):
         started = perf_counter()
@@ -386,11 +410,14 @@ def sample(args):
         loop.run_until_complete(dispatcher.close())
     dispose_window(window)
     if contexts:
-        assert not any(ctx.monitoring for ctx in contexts.values())
         assert not any(
-            ctx.logs.receivers(SIGNAL("entry_added(PyObject)"))
-            for ctx in contexts.values()
+            ctx.monitoring or ctx._subscriptions for ctx in contexts.values()
         )
+        results["disposed_log_receivers"] = {
+            k: ctx.logs.receivers(SIGNAL("entry_added(PyObject)"))
+            for k, ctx in contexts.items()
+        }
+        assert not any(results["disposed_log_receivers"].values())
     print("RESULT", json.dumps(results), flush=True)
 
 
@@ -410,17 +437,26 @@ def main():
     parser.add_argument("--timeline", action="store_true")
     parser.add_argument("--static", action="store_true")
     parser.add_argument(
+        "--native",
+        action="store_true",
+        help="Use a transparent, non-interactive Windows surface",
+    )
+    parser.add_argument(
         "--language", choices=["en_US", "zh_CN", "zh_TW", "ja_JP"], default="en_US"
     )
     args = parser.parse_args()
     if args.timeline and args.cycles != 1:
         parser.error("--timeline requires a single switch cycle")
+    if args.native and (sys.platform != "win32" or args.timeline or args.cycles != 1):
+        parser.error(
+            "--native requires Windows and runs separately from --timeline and --cycles"
+        )
     if args.child:
         return sample(args)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     results = []
-    for i in range(1 if args.images_only else args.samples + 1):
+    for i in range(1 if args.images_only or args.native else args.samples + 1):
         cmd = [
             sys.executable,
             str(Path(__file__).resolve()),
@@ -431,7 +467,9 @@ def main():
             "--cycles",
             str(args.cycles if i else 1),
         ]
-        if not i:
+        if args.native:
+            cmd.extend(["--native", "--matrix"])
+        elif not i:
             cmd.append("--images")
             if args.matrix or args.visual:
                 cmd.append("--matrix")
@@ -455,14 +493,24 @@ def main():
                 errors="replace",
                 env={
                     **os.environ,
-                    "QT_QPA_PLATFORM": "offscreen",
+                    "QT_QPA_PLATFORM": "windows" if args.native else "offscreen",
                     "QT_SCALE_FACTOR": args.scale,
                     "PYTHONUTF8": "1",
                 },
                 timeout=90 + args.cycles * 10,
             )
         if run.returncode or "RESULT " not in run.stdout:
-            raise RuntimeError((run.stdout + run.stderr)[-4000:])
+            raise RuntimeError(
+                f"Desktop probe sample {i} exited with {run.returncode}\n"
+                f"{run.stdout[-2000:]}\n{run.stderr[-4000:]}"
+            )
+        if args.native:
+            result = json.loads(run.stdout.split("RESULT ")[-1].splitlines()[0])
+            (args.output / "native.json").write_text(
+                json.dumps(result, indent=2), encoding="utf8"
+            )
+            print({k: v["p95"] for k, v in result["timing"].items()})
+            return
         if i:
             results.append(json.loads(run.stdout.split("RESULT ")[-1].splitlines()[0]))
     if args.images_only:
@@ -481,6 +529,9 @@ def main():
             "form_input",
             "form_paint",
             "form_settled",
+            "all_fields",
+            "target_paint",
+            "field_paint",
         ):
             values = [s[key] for s in results if s[key] is not None]
             stats[key] = median(values) if values else None

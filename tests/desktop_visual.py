@@ -20,10 +20,17 @@ _ANCHORS = {
         "log_output_widget.monitor_card log_output_widget.log_scroll_area "
         "log_output_widget.generate_log_zip_button"
     ),
-    "settings": "scroll_area header groups startup tasks appearance compatibility",
+    "settings": (
+        "scroll_area header groups startup tasks appearance compatibility "
+        "header.resource_name_label header.license_button header.github_button "
+        "header.update_button header.update_log_button header.progress_container"
+    ),
     "schedule": "form.config_selector form.add_button form.enabled_checkbox listing.schedule_table",
     "monitor": "preview_label preview_card control_card monitor_control_button save_button",
-    "bundles": "list_widget add_bundle_button update_all_button license_button detail_card scroll_area",
+    "bundles": (
+        "list_widget add_bundle_button update_all_button license_button welcome_button "
+        "detail_card scroll_area auto_update_switch"
+    ),
     "test": "header switch_button run_button restart_button replay_button log_view",
 }
 
@@ -47,6 +54,21 @@ def geometry(window, page, dialog=None):
         )
         fields = page.option_panel.option_form_widget.option_items
         widgets["mode"] = fields["mode"].control_widget
+    if page is window.pages.bundles:
+        for key, entry in page.rows.items():
+            for part in (
+                "icon_label",
+                "update_button",
+                "update_log_button",
+                "delete_button",
+            ):
+                widgets[f"bundle.{key}.{part}"] = getattr(entry, part)
+    if page is window.pages.schedule:
+        table = page.listing.schedule_table
+        if table.rowCount():
+            widgets["remove_schedule"] = table.cellWidget(0, 8)
+        for i in range(4):
+            widgets[f"trigger.{i}"] = page.form.trigger_group.button(i)
     if dialog:
         widgets.update(
             dialog=dialog.widget,
@@ -117,6 +139,39 @@ async def capture_variants(window, output, snapshot):
     await asyncio.sleep(0.3)
     dialog.deleteLater()
 
+    for index, name in ((0, "LeftCollapsed"), (2, "RightCollapsed")):
+        sizes = splitter.sizes()
+        sizes[1] += sizes[index]
+        sizes[index] = 0
+        splitter.setSizes(sizes)
+        await asyncio.sleep(0.15)
+        assert splitter.sizes()[index] == 0
+        save_layout(window, task, output, name)
+        splitter.reset_saved_layout()
+        await asyncio.sleep(0.15)
+
+    # QPA offscreen has no HWND. Exercise true maximization in --native.
+    previous_size = window.size()
+    window.resize(1920, 1080)
+    await asyncio.sleep(0.25)
+    save_layout(window, task, output, "FullHD")
+    window.resize(previous_size)
+    await asyncio.sleep(0.3)
+    save_layout(window, task, output, "Restored")
+
+    mode = task.option_panel.option_form_widget.option_items["mode"].control_widget
+    mode.setCurrentIndex(1)
+    await asyncio.sleep(0.4)
+    save_layout(window, task, output, "Expanded")
+    mode.setCurrentIndex(0)
+    bundles = window.pages.bundles
+    if bundles is not None:
+        window.routes.open(bundles)
+        bundles.list_widget.setCurrentRow(0)
+        await asyncio.sleep(0.45)
+        assert bundles.detail is not None
+        save_layout(window, bundles, output, "BundleSelected")
+
 
 def save_layout(window, page, output, name, dialog=None):
     data = geometry(window, page, dialog)
@@ -127,8 +182,10 @@ def save_layout(window, page, output, name, dialog=None):
 class PaintSample(QObject):
     """Observe Qt paint delivery, not display presentation or compositor FPS."""
 
-    def __init__(self, target):
+    def __init__(self, target, ready=None):
         super().__init__()
+        self.ready = ready
+        self.content = None
         self.paints = []
         self.target = target
         target.installEventFilter(self)
@@ -137,6 +194,8 @@ class PaintSample(QObject):
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Paint:
             self.paints.append(self.elapsed())
+            if self.content is None and self.ready is not None and self.ready():
+                self.content = self.paints[-1]
         return False
 
     def elapsed(self):
@@ -151,7 +210,16 @@ async def measure_interaction(window, rows, select):
     """Run separately after the legacy measurements, starting on B."""
     page = window.pages.tasks
     async with asyncio.timeout(15):
-        probe = PaintSample(rows.viewport())
+
+        def showing_target():
+            index = rows.indexAt(QPoint(5, 5)).row()
+            item = rows.item(max(0, index))
+            return rows.rows.current and (
+                getattr(getattr(rows, "_loading", None), "showing", False)
+                or (item is not None and rows.itemWidget(item) is not None)
+            )
+
+        probe = PaintSample(rows.viewport(), showing_target)
         assert select("A")
         result = {"switch_request": probe.elapsed()}
         await asyncio.sleep(0)
@@ -175,19 +243,27 @@ async def measure_interaction(window, rows, select):
             await asyncio.sleep(0.003)
         result["all_rows"] = probe.elapsed()
         result["switch_paint"] = probe.finish()
+        result["target_paint"] = probe.content
 
         panel = page.option_panel
-        probe = PaintSample(panel.option_area_widget.viewport())
+
+        def usable():
+            mode = panel.option_form_widget.option_items.get("mode")
+            return (
+                mode
+                and mode.control_widget.isVisible()
+                and mode.control_widget.isEnabled()
+            )
+
+        probe = PaintSample(panel.option_area_widget.viewport(), usable)
         assert rows.select_item("T0")
         result["form_request"] = probe.elapsed()
-        fields = panel.option_form_widget.option_items
-        while not (
-            fields.get("mode")
-            and fields["mode"].control_widget.isVisible()
-            and fields["mode"].control_widget.isEnabled()
-        ):
+        while not usable():
             await asyncio.sleep(0.003)
         result["form_input"] = probe.elapsed()
+        while panel._displayed_task_id != "T0":
+            await asyncio.sleep(0.003)
+        result["all_fields"] = probe.elapsed()
         await asyncio.sleep(0.01)
         # The baseline keeps its fade group on a separate QObject.
         owners = [panel]
@@ -201,30 +277,37 @@ async def measure_interaction(window, rows, select):
             await asyncio.sleep(0.005)
         result["form_settled"] = probe.elapsed()
         result["form_paint"] = probe.finish()
+        result["field_paint"] = probe.content
         return result
 
 
 def compare_layouts(before: Path, after: Path):
     """Compare only named layout snapshots, even for a whole language matrix."""
-    files = [
-        p.relative_to(before)
-        for p in before.rglob("*.json")
-        if p.with_suffix(".png").is_file()
-    ]
+
+    def snapshots(root):
+        return {
+            p.relative_to(root)
+            for p in root.rglob("*.json")
+            if p.with_suffix(".png").is_file()
+        }
+
+    files = snapshots(before)
     if not files:
         raise ValueError(f"No layout snapshots in {before}")
-    failures = []
-    for path in sorted(files):
-        if not (after / path).is_file():
-            failures.append(f"Missing {path}")
-            continue
+    current = snapshots(after)
+    failures = [f"Missing snapshot {path}" for path in sorted(files - current)]
+    failures.extend(f"Unexpected snapshot {path}" for path in sorted(current - files))
+    for path in sorted(files & current):
         a, b = (
             json.loads((root / path).read_text(encoding="utf8"))
             for root in (before, after)
         )
         for key in sorted(a.keys() | b.keys()):
-            if a.get(key) != b.get(key):
-                failures.append(f"{path} {key}: {a.get(key)} -> {b.get(key)}")
+            if key not in a or key not in b:
+                side = "baseline" if key not in a else "current"
+                failures.append(f"{path} {key}: missing from {side}")
+            elif a[key] != b[key]:
+                failures.append(f"{path} {key}: {a[key]} -> {b[key]}")
     if failures:
         raise AssertionError("\n".join(failures))
     return len(files)
