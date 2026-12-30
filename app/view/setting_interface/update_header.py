@@ -296,8 +296,8 @@ class UpdateHeader(QFrame):
         layout.addWidget(button_box)
 
         dialog.resize(480, 280)
-        dialog.exec()
-        dialog.deleteLater()
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
 
     def _open_github_home(self):
         """
@@ -348,14 +348,14 @@ class UpdateHeader(QFrame):
 
         # 使用 NoticeMessageBox 显示更新日志
         dialog = NoticeMessageBox(
-            parent=self,
+            parent=self.window(),
             title=QCoreApplication.translate("SettingInterface", "Update Log"),
             content=release_notes,
         )
         # 隐藏"确认且不再显示"按钮，只保留确认按钮
         dialog.button_yes.hide()
-        dialog.exec()
-        dialog.deleteLater()
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
 
     def _show_progress_bar(self):
         """显示下载进度条"""

@@ -65,7 +65,8 @@ class Announcements(QObject):
         self.dialog = dialog = box(
             parent=self.window,
             title=self.tr("Announcement"),
-            content=dict(bulletin.sections),
+            content=bulletin.sections,
+            base_path=Path.cwd() / "resource" / "announcement",
         )
         self._record = bulletin.record() if changed else None
         dialog.button_yes.hide()

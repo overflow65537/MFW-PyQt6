@@ -176,7 +176,7 @@ class PostActionPanel(QWidget):
             self.configs.setCurrentIndex(max(0, index))
         self.configs.setEnabled(state["run_other"])
         with (
-            QSignalBlocker(self.program_path.line_edit),
+            QSignalBlocker(self.program_path),
             QSignalBlocker(self.program_args),
         ):
             self.program_path.setText(state["program_path"])

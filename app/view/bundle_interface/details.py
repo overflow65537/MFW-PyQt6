@@ -134,7 +134,7 @@ class BundleDialogs:
                 )
             }
         dialog = NoticeMessageBox(
-            parent=self.parent,
+            parent=self.parent.window(),
             title=QCoreApplication.translate("BundleInterface", "Update Log")
             + f" - {entry.title}",
             content=notes,
