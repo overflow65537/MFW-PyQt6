@@ -17,6 +17,7 @@ from app.view.test_interface.test_interface import TestInterface
 class DesktopPages(QObject):
     def __init__(self, window, services, *, developer, hotkeys):
         super().__init__(window)
+        self.services = services
         routes = self.routes = window.routes
         self.home = DashboardInterface(
             services,
@@ -55,6 +56,20 @@ class DesktopPages(QObject):
     def enable_bundles(self):
         self.routes.show_bundles(self.bundles, self.tr("Bundle"))
 
-    def start(self):
-        if self.tasks.run_controls.start() is not None:
-            self.routes.on_task_start()
+    def start(self, target):
+        controls = self.tasks.run_controls
+        command = controls.start(target)
+        if command is None:
+            return
+
+        def accepted(done):
+            if done.cancelled() or done.exception():
+                return
+            if (
+                done.result().accepted
+                and self.services.tasks.target == target
+                and self.services.runtime.snapshot().unavailable != "closing"
+            ):
+                self.routes.on_task_start()
+
+        command.add_done_callback(accepted)

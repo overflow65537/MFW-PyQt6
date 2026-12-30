@@ -170,7 +170,7 @@ def _exercise_window():
             for theme in (Theme.DARK, Theme.LIGHT):
                 setTheme(theme)
                 await asyncio.sleep(0)
-                title = dashboard._hero_title_label
+                title = dashboard.title_label
                 ink = title.palette().color(QPalette.ColorRole.WindowText)
                 assert ink.lightness() > 200
                 summary = rows.itemWidget(rows.item(0)).option_label
@@ -238,7 +238,7 @@ def _exercise_window():
             settings_page = w.pages.settings.header
             await wait_for(
                 lambda: (
-                    w.pages.home._hero_title_label.text() == "project B"
+                    w.pages.home.title_label.text() == "project B"
                     and settings_page.resource_name_label.text() == "project B"
                 ),
                 "dashboard and settings B",
