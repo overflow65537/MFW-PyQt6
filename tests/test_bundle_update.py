@@ -15,6 +15,7 @@ from core_case import CoreCase
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
+from app.utils.local_update import pending_update, stage_local_update_package
 from app.utils.update import MultiResourceUpdate, Update
 
 
@@ -39,9 +40,11 @@ class BundleOwnershipTests(CoreCase):
         finally:
             release.set()
         self.assertTrue((await task).ok)
-        with bundle_lock(bundle, update=True):
-            with self.assertRaisesRegex(CoreError, "BUNDLE_BUSY"):
-                await self.core.monitor()
+        with (
+            bundle_lock(bundle, update=True),
+            self.assertRaisesRegex(CoreError, "BUNDLE_BUSY"),
+        ):
+            await self.core.monitor()
         preview = await self.core.monitor()
         self.assertTrue((await self.core.run()).ok)
         with self.assertRaises(ConfigBusy), bundle_lock(bundle, update=True):
@@ -82,6 +85,7 @@ def hotfix(tmp_path, monkeypatch, request):
         "name": "demo",
         "version": "v1",
         "mirrorchyan_multiplatform": True,
+        "github": "https://github.com/test/demo",
         "resource": [{"name": "main", "path": ["res"]}],
         "controller": [{"name": "device", "attach_resource_path": ["extra"]}],
     }
@@ -108,7 +112,7 @@ def hotfix(tmp_path, monkeypatch, request):
     def create():
         target = UpdateTarget(
             uuid4().hex,
-            UpdateSource.RESET,
+            UpdateSource.MANUAL,
             UpdateKind.PROJECT if request.param is Update else UpdateKind.BUNDLE,
             "A",
             "demo",
@@ -126,7 +130,13 @@ def hotfix(tmp_path, monkeypatch, request):
                 "update_type": "incremental",
             }
         )
-        updater.download_file = Mock(return_value=(archive, None))
+        updater.check_for_hotfix = Mock(return_value=True)
+
+        def download(_, directory, *_args, **_kwargs):
+            assert directory == tmp_path / "update/staging" / target.operation_id
+            return Path(shutil.copy2(archive, directory / "update.zip")), None
+
+        updater.download_file = Mock(side_effect=download)
         updater.get_proxy_data = Mock(return_value=None)
         return updater
 
@@ -212,5 +222,61 @@ def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch)
         pytest.raises(RuntimeError, match="sync hotfix"),
     ):
         updater._install_hotfix(bundle, staged, backup)
-    assert (tmp_path / "work-recovery/interface.json").read_bytes() == original
+    assert updater.recovery == backup
+    assert (updater.recovery / "interface.json").read_bytes() == original
     assert (bundle / "res/pipeline/old.json").read_text() == "old"
+
+
+@pytest.mark.parametrize(
+    "outcome", [UpdateOutcome.APPLIED, UpdateOutcome.CANCELLED, UpdateOutcome.FAILED]
+)
+def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, outcome):
+    create, _, _ = hotfix
+    with ZipFile(tmp_path / "waiting.zip", "w") as archive:
+        archive.writestr("app.exe", "old")
+    pending = stage_local_update_package(tmp_path / "waiting.zip", version="v10")
+    original = files(pending.parent)
+    other = tmp_path / "update/staging/unrelated/keep"
+    other.parent.mkdir()
+    other.write_text("keep")
+    updater = create()
+    if outcome == UpdateOutcome.CANCELLED:
+        download = updater.download_file.side_effect
+
+        def cancel(*args, **kwargs):
+            result = download(*args, **kwargs)
+            updater.stop()
+            return result
+
+        updater.download_file.side_effect = cancel
+    with patch(
+        "app.utils.update.sync_interface_after_hotfix",
+        return_value=outcome != UpdateOutcome.FAILED,
+    ):
+        updater.run()
+    assert updater.result.outcome == outcome
+    assert updater.files_released
+    assert pending_update().metadata["version"] == "v10"
+    assert files(pending.parent) == original
+    assert other.read_text() == "keep"
+    assert not (other.parent.parent / updater.target.operation_id).exists()
+
+
+def test_incomplete_rollback_returns_real_recovery_path(hotfix, monkeypatch):
+    create, bundle, _ = hotfix
+    updater = create()
+    original = (bundle / "interface.json").read_bytes()
+    copy = shutil.copy2
+
+    def fail_restore(src, dst, *args, **kwargs):
+        if Path(src).parent.name == "backup" and Path(src).name == "interface.json":
+            raise PermissionError("locked")
+        return copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", fail_restore)
+    with patch("app.utils.update.sync_interface_after_hotfix", return_value=False):
+        updater.run()
+    result = updater.result
+    assert result.outcome == UpdateOutcome.FAILED
+    assert str(result.recovery) in result.message
+    assert (result.recovery / "interface.json").read_bytes() == original

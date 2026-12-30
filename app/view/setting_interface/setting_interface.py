@@ -7,94 +7,107 @@ MFW-ChainFlow Assistant 设置界面
 import json
 import os
 import re
-from time import perf_counter
+import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from time import perf_counter
+from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QSize, QUrl, QTimer, QPropertyAnimation, QEasingCurve, QSignalBlocker
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPropertyAnimation,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    QUrl,
+)
 from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
-    QFrame,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-    QHBoxLayout,
-    QProgressBar,
     QDialog,
     QDialogButtonBox,
-    QStackedLayout,
-    QGraphicsOpacityEffect,
     QFileDialog,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QProgressBar,
+    QSizePolicy,
+    QStackedLayout,
+    QVBoxLayout,
+    QWidget,
 )
 from qfluentwidgets import (
     BodyLabel,
     ComboBoxSettingCard,
     CustomColorSettingCard,
     ExpandLayout,
-    FluentIcon as FIF,
     MessageBoxBase,
     OptionsSettingCard,
     PrimaryPushSettingCard,
     ScrollArea,
     SettingCardGroup,
     SwitchSettingCard,
-    TransparentPushButton,
     ToolButton,
+    TransparentPushButton,
+)
+from qfluentwidgets import (
+    FluentIcon as FIF,
 )
 
-from mfw_cli import FLAG_DIRECT_RUN
-
-from app.utils.markdown_helper import render_markdown
-from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
-from app.common.fluent_tooltip import apply_fluent_tooltip
-from app.common.theme_manager import apply_theme_from_config, bind_setting_interface_theme
-from app.widget.notice_message import NoticeMessageBox
-from app.common.config import cfg, isWin11
 from app.common import __version__ as version_meta
+from app.common.config import cfg, isWin11
+from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
+from app.common.theme_manager import (
+    apply_theme_from_config,
+    bind_setting_interface_theme,
+)
+from app.desktop.contracts import UpdateOutcome, UpdateSource
 from app.desktop.coordinator import ServiceCoordinator
-from app.utils.crypto import crypto_manager
 from app.utils.asset_paths import (
     DEFAULT_APP_LOGO_FILE,
     load_app_logo_pixmap,
 )
+from app.utils.crypto import crypto_manager
+from app.utils.hotkey_manager import GlobalHotkeyManager
 from app.utils.install_paths import (
     prepare_updater_runtime_copy,
     resolve_install_anchor,
     resolve_install_root,
     resolve_updater_paths,
 )
-from app.utils.logger import logger
-from app.desktop.contracts import UpdateOutcome, UpdateSource
 from app.utils.local_update import (
-    path_is_update_archive_readable,
+    AttemptsExceeded,
+    pending_update,
     stage_local_update_package,
 )
-from app.view.setting_interface.widget.proxy_setting_card import ProxySettingCard
-from app.utils.hotkey_manager import GlobalHotkeyManager
+from app.utils.logger import logger
+from app.utils.markdown_helper import render_markdown
 from app.utils.release_notes import (
     load_release_notes,
     resolve_project_name,
     save_release_note,
 )
-from app.view.setting_interface.widget.slider_setting_card import SliderSettingCard
-from app.view.task_interface.components.list_item import OptionLabel
-import sys
+from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
 from app.view.setting_interface.widget.line_edit_card import (
     LineEditCard,
     MirrorCdkLineEditCard,
 )
 from app.view.setting_interface.widget.notice_type import (
-    QYWXNoticeType,
     DingTalkNoticeType,
-    LarkNoticeType,
-    SMTPNoticeType,
-    WxPusherNoticeType,
     GotifyNoticeType,
-    WebhookNoticeType,
-    OneBotNoticeType,
+    LarkNoticeType,
     NoticeTimingDialog,
+    OneBotNoticeType,
+    QYWXNoticeType,
+    SMTPNoticeType,
+    WebhookNoticeType,
+    WxPusherNoticeType,
 )
+from app.view.setting_interface.widget.proxy_setting_card import ProxySettingCard
+from app.view.setting_interface.widget.slider_setting_card import SliderSettingCard
+from app.view.task_interface.components.list_item import OptionLabel
+from app.widget.notice_message import NoticeMessageBox
+from mfw_cli import FLAG_DIRECT_RUN
 
 _CONTACT_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s，,]+")
 # 检测已经是 Markdown 链接格式的文本： [text](url)
@@ -191,9 +204,9 @@ def _start_windows_process_with_admin(
 
 def launch_updater_process(*extra_args: str) -> None:
     """启动更新器进程的底层实现，由调用方负责异常处理/提示。"""
-    import sys
-    import subprocess
     import os
+    import subprocess
+    import sys
 
     extra_arg_list = list(extra_args)
     install_root = resolve_install_root()
@@ -324,7 +337,6 @@ class SettingInterface(QWidget):
         self._latest_versions = {}
         self._updater_started = False
         self._local_update_package: Path | None = None
-        self._local_update_metadata: Dict[str, Any] | None = None
         self._restart_update_required: bool = False
         self._update_button_handler: Callable | None = None
         self._last_progress_time: float | None = None
@@ -2792,21 +2804,6 @@ class SettingInterface(QWidget):
             else self.tr("Automatically download and apply updates once available")
         )
 
-    def _detect_local_update_package(self) -> Path | None:
-        """检查 update/new_version 是否已有更新包。"""
-        target_dir = Path.cwd() / "update" / "new_version"
-        if not target_dir.exists() or not target_dir.is_dir():
-            return None
-        files = [p for p in target_dir.iterdir() if p.is_file()]
-        logger.info("本地更新包检测: 路径=%s, 文件数=%s", target_dir, len(files))
-        if len(files) != 1:
-            return None
-        candidate = files[0]
-        if path_is_update_archive_readable(candidate):
-            logger.info("发现本地更新包: %s", candidate)
-            return candidate
-        return None
-
     def apply_dropped_update_package(self, source_path: Path | str) -> bool:
         """将拖入的更新压缩包暂存为全量包并启动外部更新器。"""
         if self._updater_started:
@@ -2857,118 +2854,21 @@ class SettingInterface(QWidget):
         self._handle_instant_update()
         return True
 
-    def _load_local_update_metadata(self) -> Dict[str, Any] | None:
-        metadata_path = Path.cwd() / "update" / "new_version" / "update_metadata.json"
-        if not metadata_path.exists():
-            return None
-        try:
-            with open(metadata_path, "r", encoding="utf-8") as stream:
-                metadata = json.load(stream)
-            logger.info("本地更新元数据: %s", metadata_path)
-            return metadata
-        except Exception as exc:
-            logger.warning("加载本地更新元数据失败: %s", exc)
-            return None
-
-    def _refresh_local_update_package(
-        self, restart_required: bool = True
-    ) -> Path | None:
-        """刷新本地更新包缓存，基于本地元数据决定是否提示更新。
-
-        逻辑调整：
-        - 仅依赖 update/new_version/update_metadata.json 判断是否存在可用更新
-        - 不再区分热更新 / 全量更新，本地包一律视为需重启安装
-        - 如果元数据中声明的包文件不存在，则删除元数据
-        - 如果 attempts >= 2，则通过 InfoBar 提示并删除更新包与元数据（更新器已启动过或失败后
-          元数据仍为 ≥2 时，主界面刷新即清理以强制重新下载）
-        """
-        target_dir = Path.cwd() / "update" / "new_version"
-        metadata_path = target_dir / "update_metadata.json"
-
-        # 默认清空缓存
+    def _refresh_local_update_package(self, restart_required: bool = True) -> Path | None:
         self._local_update_package = None
-        self._local_update_metadata = None
-
-        if not metadata_path.exists():
-            logger.info("本地更新元数据不存在，跳过本地包刷新")
-            return None
-
-        metadata = self._load_local_update_metadata()
-        if not metadata:
-            # 元数据损坏或加载失败，尝试清理
-            try:
-                metadata_path.unlink()
-                logger.info("已删除损坏的本地更新元数据: %s", metadata_path)
-            except Exception as exc:
-                logger.warning("删除损坏的本地更新元数据失败: %s", exc)
-            return None
-
-        attempts = int(metadata.get("attempts", 0) or 0)
-        package_name = metadata.get("package_name") or "update.zip"
-        package_path = target_dir / package_name
-
-        # 与 updater 一致：进入更新器会先自增 attempts，失败路径会删包；若进程异常退出
-        # 可能残留 attempts>=2，此处刷新即清理。
-        if attempts >= 2:
-            logger.warning(
-                "本地更新尝试次数超过限制(%s)，清理更新包与元数据: %s",
-                attempts,
-                package_path,
+        try:
+            pending = pending_update()
+        except AttemptsExceeded:
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Update failed too many times, local update package has been cleared.")
             )
-            try:
-                from app.common.signal_bus import signalBus
-
-                signalBus.info_bar_requested.emit(
-                    "warning",
-                    self.tr(
-                        "Update failed too many times, local update package has been cleared."
-                    ),
-                )
-            except Exception as exc:  # 信号发送失败不应中断清理
-                logger.warning("发送 InfoBar 提示失败: %s", exc)
-
-            # 删除更新包与元数据
-            try:
-                if package_path.exists():
-                    package_path.unlink()
-                    logger.info("已删除本地更新包: %s", package_path)
-            except Exception as exc:
-                logger.warning("删除本地更新包失败: %s", exc)
-
-            try:
-                if metadata_path.exists():
-                    metadata_path.unlink()
-                    logger.info("已删除本地更新元数据: %s", metadata_path)
-            except Exception as exc:
-                logger.warning("删除本地更新元数据失败: %s", exc)
-
             return None
-
-        # 检查元数据中声明的更新包是否存在
-        if not package_path.exists():
-            logger.warning(
-                "本地更新元数据存在但文件缺失，删除元数据: %s（期望文件: %s）",
-                metadata_path,
-                package_path,
-            )
-            try:
-                metadata_path.unlink()
-                logger.info("已删除失效的本地更新元数据: %s", metadata_path)
-            except Exception as exc:
-                logger.warning("删除失效的本地更新元数据失败: %s", exc)
+        except OSError as exc:
+            signalBus.info_bar_requested.emit("error", str(exc))
             return None
-
-        # 元数据与更新包均有效，准备立即更新状态（统一视为需重启安装）
-        self._local_update_package = package_path
-        self._local_update_metadata = metadata
-        self._prepare_instant_update_state(restart_required=True)
-        logger.info(
-            "检测到本地更新包（基于元数据）: %s, attempts=%s, mode=%s, source=%s",
-            package_path,
-            attempts,
-            metadata.get("mode"),
-            metadata.get("source"),
-        )
+        if pending:
+            self._local_update_package = pending.package
+            self._prepare_instant_update_state(restart_required)
         return self._local_update_package
 
     def _prepare_instant_update_state(self, restart_required: bool = True) -> None:
@@ -2979,13 +2879,6 @@ class SettingInterface(QWidget):
         if latest_version:
             # 刷新头部版本展示行
             self._refresh_update_header()
-
-    def _is_local_update_hotfix(self) -> bool:
-        return bool(
-            self._local_update_metadata
-            and self._local_update_metadata.get("mode") == "hotfix"
-            and self._local_update_metadata.get("source") != "mirror"
-        )
 
     def start_auto_update(self) -> bool:
         """供主窗口调用的自动更新入口，复用设置页的更新器。"""
@@ -3006,11 +2899,6 @@ class SettingInterface(QWidget):
             return True
 
         if self._refresh_local_update_package(restart_required=True):
-            if self._is_local_update_hotfix():
-                logger.info(
-                    "自动更新检测到热更新包，直接启动热更新流程（auto_accept=True）"
-                )
-                return self._start_resource_update(UpdateSource.STARTUP)
             logger.info(
                 "自动更新检测到本地更新包，直接进入立即更新确认（auto_accept=True）"
             )
