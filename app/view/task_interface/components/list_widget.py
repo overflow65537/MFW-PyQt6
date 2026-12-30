@@ -15,7 +15,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QTimer,
     QSize,
-    QEvent,
+    QSignalBlocker,
     QPoint,
 )
 from qfluentwidgets import ListWidget, IndeterminateProgressRing, SimpleCardWidget
@@ -1038,16 +1038,8 @@ class ConfigListWidget(BaseListWidget):
     _CONFIG_ITEM_HEIGHT = 44
 
     def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
-        # 注意：Qt 可能在构造期间触发 eventFilter，因此必须在 super().__init__ 前初始化 _locked
-        self._locked: bool = False
+        self._permissions = None
         super().__init__(service_coordinator, parent)
-        # 运行中需要屏蔽用户点击/键盘切换，但保留滚轮滚动查看
-        self.installEventFilter(self)
-        try:
-            self.viewport().installEventFilter(self)
-        except Exception:
-            pass
-
         self.item_selected.connect(self._on_item_selected_to_service)
 
         self.service_coordinator.view_signals.config_added.connect(self.add_config)
@@ -1062,78 +1054,33 @@ class ConfigListWidget(BaseListWidget):
         )
         self.update_list()
 
-    def set_locked(self, locked: bool):
-        """锁定后禁止用户通过点击/键盘切换配置，同时禁用配置项右键编辑入口。"""
-        locked = bool(locked)
-        if self._locked == locked:
-            return
-        self._locked = locked
-        # 同步每个 ConfigListItem 的锁定状态（用于禁用右键重命名等）
+    def render_permissions(self, state):
+        self._permissions = state
         for i in range(self.count()):
             item = self.item(i)
-            widget = self.itemWidget(item)
-            if isinstance(widget, ConfigListItem) and hasattr(widget, "set_locked"):
-                try:
-                    widget.set_locked(locked)
-                except Exception:
-                    pass
+            self._apply_permissions(item, self.itemWidget(item))
 
-    def eventFilter(self, obj, event):
-        if not self._locked:
-            return super().eventFilter(obj, event)
-
-        et = event.type()
-
-        # 屏蔽“切换配置”的交互：仅拦截左键（保留右键菜单与滚轮）
-        if et in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
-            try:
-                btn = event.button()
-            except Exception:
-                btn = None
-            if btn in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
-                return True
-        if et == QEvent.Type.MouseButtonDblClick:
-            try:
-                btn = event.button()
-            except Exception:
-                btn = None
-            if btn == Qt.MouseButton.LeftButton:
-                return True
-
-        # 屏蔽键盘切换与删除类按键
-        if et in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
-            try:
-                key = event.key()
-            except Exception:
-                key = None
-            if key in (
-                Qt.Key.Key_Up,
-                Qt.Key.Key_Down,
-                Qt.Key.Key_PageUp,
-                Qt.Key.Key_PageDown,
-                Qt.Key.Key_Home,
-                Qt.Key.Key_End,
-                Qt.Key.Key_Delete,
-                Qt.Key.Key_Backspace,
-                Qt.Key.Key_Return,
-                Qt.Key.Key_Enter,
-                Qt.Key.Key_Space,
-            ):
-                return True
-
-        return super().eventFilter(obj, event)
+    def _apply_permissions(self, item, widget):
+        if self._permissions is None or not isinstance(widget, ConfigListItem):
+            return
+        allowed = self._permissions.can_select(widget.item.item_id)
+        widget.set_locked(not self._permissions.can_manage_configs)
+        flags = item.flags()
+        if allowed:
+            flags |= Qt.ItemFlag.ItemIsSelectable
+        else:
+            flags &= ~Qt.ItemFlag.ItemIsSelectable
+        if flags != item.flags():
+            with QSignalBlocker(self):
+                item.setFlags(flags)
 
     def _on_item_selected_to_service(self, item_id: str):
-        if self._locked:
-            # Multi-instance off: ignore user clicks; keep the current highlight.
-            current_config_id = self.service_coordinator.configs.current_config_id
-            if current_config_id and current_config_id != item_id:
-                self._select_config_by_id(current_config_id)
+        current = self.service_coordinator.configs.current_config_id
+        if current == item_id:
             return
-        if not self.service_coordinator.select_config(item_id):
-            current_config_id = self.service_coordinator.configs.current_config_id
-            if current_config_id:
-                self._select_config_by_id(current_config_id)
+        allowed = self._permissions is None or self._permissions.can_select(item_id)
+        if not allowed or not self.service_coordinator.select_config(item_id):
+            self._select_config_by_id(current)
 
     def update_list(self):
         """刷新配置列表UI"""
@@ -1168,6 +1115,7 @@ class ConfigListWidget(BaseListWidget):
         )
         self.addItem(list_item)
         self.setItemWidget(list_item, config_widget)
+        self._apply_permissions(list_item, config_widget)
 
     def _on_runtime_state_changed(self, config_id: str, state: str) -> None:
         for i in range(self.count()):
@@ -1186,7 +1134,9 @@ class ConfigListWidget(BaseListWidget):
             item = self.item(i)
             widget = self.itemWidget(item)
             if isinstance(widget, ConfigListItem) and widget.item.item_id == config_id:
-                self.setCurrentRow(i)
+                with QSignalBlocker(self):
+                    self.setCurrentRow(i)
+                self.updateSelectedRows()
                 break
 
     def _on_config_changed(self, config_id: str):

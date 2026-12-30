@@ -3,7 +3,6 @@ import inspect
 import unittest
 from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.common.signal_bus import signalBus
@@ -20,35 +19,20 @@ class RunnerUiSignalBridgeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_start_button_status_is_forwarded_once_with_payload_unchanged(self):
-        runner_events = RuntimeSignals()
-        bridge = _RunnerUiSignalBridge()
-        received: list[dict] = []
+    def test_ready_is_scoped_to_the_bound_monitor(self):
+        from app.desktop.runtime_context import RuntimeMonitorState
 
-        def collect(payload: dict) -> None:
-            received.append(payload)
-
-        signalBus.start_button_status.connect(collect)
-        runner_events.start_button_status.connect(
-            bridge.forward_start_button_status,
-            Qt.ConnectionType.QueuedConnection,
-        )
-        try:
-            connecting = {"text": "STOP", "status": "enabled"}
-            runner_events.start_button_status.emit(connecting)
-            self.app.processEvents()
-            self.assertEqual([connecting], received)
-
-            ready = {
-                "text": "STOP",
-                "status": "enabled",
-                "device_ready": True,
-            }
-            runner_events.start_button_status.emit(ready)
-            self.app.processEvents()
-            self.assertEqual([connecting, ready], received)
-        finally:
-            signalBus.start_button_status.disconnect(collect)
+        a, b = RuntimeMonitorState(), RuntimeMonitorState()
+        received = []
+        b.ready_changed.connect(received.append)
+        a.set_ready(True)
+        self.assertEqual([], received)
+        b.set_ready(True)
+        b.set_ready(True)
+        b.set_ready(False)
+        self.assertEqual([True, False], received)
+        self.assertFalse(hasattr(RuntimeSignals, "start_" + "button_status"))
+        self.assertFalse(hasattr(signalBus, "start_" + "button_status"))
 
 
 class RunnerArchitectureTests(unittest.TestCase):

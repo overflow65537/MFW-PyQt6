@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 
 from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.task.run_controls import RunControlsViewModel
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.list_tool_bar_widget import (
     TaskListToolBarWidget,
@@ -33,6 +34,11 @@ class UI_TaskInterface(object):
 
     def setupUi(self, TaskInterface):
         TaskInterface.setObjectName("TaskInterface")
+        self.run_controls = RunControlsViewModel(
+            self.service_coordinator.runtime,
+            self.service_coordinator.view_signals,
+            TaskInterface,
+        )
         self.main_layout = QHBoxLayout()
         self.main_layout.setContentsMargins(*panel_outer_margins())
         self.main_layout.setSpacing(0)

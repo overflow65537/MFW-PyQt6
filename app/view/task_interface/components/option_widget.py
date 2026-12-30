@@ -47,7 +47,6 @@ from app.view.task_interface.components.panel_splitter import (
     panel_column_margins,
     splitter_handle_stylesheet,
 )
-from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
 
 
@@ -149,10 +148,8 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         service_coordinator.view_signals.options_loaded.connect(self._on_options_loaded)
         service_coordinator.view_signals.config_changed.connect(self._on_config_changed)
         
-        # 监听运行状态变化，禁用/启用选项编辑
-        signalBus.task_status_changed.connect(self._on_task_status_changed)
-        signalBus.start_button_status.connect(self._on_run_status_changed)
-        
+        self._editable = True
+
         # 初始化时隐藏描述区域
         self._toggle_description(visible=False, animate=False)
         
@@ -1058,20 +1055,15 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             elif item.layout():
                 self._set_layout_visibility(item.layout(), visible)
 
-    def _on_task_status_changed(self, task_id: str, status: str):
-        """监听任务状态变化，更新选项的启用/禁用状态"""
-        self._update_options_enabled()
-
-    def _on_run_status_changed(self, status: dict):
-        """监听任务流启停，同步选项区域的启用/禁用状态"""
+    def set_editable(self, editable: bool):
+        self._editable = editable
         self._update_options_enabled()
 
     def _update_options_enabled(self):
-        """根据运行状态更新所有选项的启用/禁用状态"""
-        # 检查是否有任务正在运行
-        is_running = self.service_coordinator.runtime.is_running
-        self._set_options_enabled(not is_running)
-        if not is_running:
+        # Qt preserves each child's own disabled flag when its parent is locked.
+        # Keep scrolling and reading the description available during a run.
+        self.option_stack.setEnabled(self._editable)
+        if self._editable:
             self._reapply_contextual_disable_rules()
 
     def _reapply_contextual_disable_rules(self) -> None:
@@ -1083,92 +1075,3 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
                 update_combo()
             if callable(update_program):
                 update_program()
-
-    def _set_options_enabled(self, enabled: bool):
-        """设置所有选项控件的启用/禁用状态
-        
-        :param enabled: True 启用，False 禁用
-        """
-        # 禁用/启用控制器设置组件中的控件
-        if hasattr(self, 'controller_setting_widget'):
-            # 先设置整个组件的启用状态（这会递归处理布局中的所有子控件）
-            self._set_widget_enabled(self.controller_setting_widget, enabled)
-            # 同时确保 resource_setting_widgets 字典中的所有控件都被处理
-            # （有些控件可能不在布局中，需要单独处理）
-            if hasattr(self.controller_setting_widget, 'resource_setting_widgets'):
-                for widget in self.controller_setting_widget.resource_setting_widgets.values():
-                    if widget and hasattr(widget, 'setEnabled'):
-                        widget.setEnabled(enabled)
-        
-        # 禁用/启用资源设置组件中的控件
-        if hasattr(self, 'resource_setting_widgets'):
-            for widget in self.resource_setting_widgets.values():
-                if widget:
-                    self._set_widget_enabled(widget, enabled)
-        
-        # 禁用/启用完成后操作设置组件中的控件
-        if hasattr(self, 'post_action_widgets'):
-            for widget in self.post_action_widgets.values():
-                if widget:
-                    self._set_widget_enabled(widget, enabled)
-        
-        # 禁用/启用普通任务的选项表单控件
-        if hasattr(self, 'option_form_widget'):
-            self._set_widget_enabled(self.option_form_widget, enabled)
-        
-        # 禁用/启用资源页中的资源专属选项表单
-        if getattr(self, 'resource_option_form_widget', None):
-            self._set_widget_enabled(self.resource_option_form_widget, enabled)
-
-        # 禁用/启用资源页中的全局选项表单
-        for form_widget in getattr(self, "global_option_form_widgets", []):
-            self._set_widget_enabled(form_widget, enabled)
-        
-        # 禁用/启用运行规则配置控件
-        if hasattr(self, 'run_rule_widget'):
-            self._set_widget_enabled(self.run_rule_widget, enabled)
-
-    def _set_widget_enabled(self, widget, enabled: bool):
-        """递归设置控件及其子控件的启用/禁用状态
-        
-        :param widget: 要设置的控件
-        :param enabled: True 启用，False 禁用
-        """
-        if widget is None:
-            return
-        
-        # 设置控件本身的启用状态
-        if hasattr(widget, 'setEnabled'):
-            widget.setEnabled(enabled)
-        
-        # 如果控件有布局，处理布局中的控件（这会递归处理所有子控件）
-        if hasattr(widget, 'layout') and widget.layout():
-            self._set_layout_enabled(widget.layout(), enabled)
-        # 如果没有布局，直接处理子控件
-        elif hasattr(widget, 'children'):
-            for child in widget.children():
-                self._set_widget_enabled(child, enabled)
-
-    def _set_layout_enabled(self, layout, enabled: bool):
-        """递归设置布局中所有控件的启用/禁用状态
-        
-        :param layout: 要设置的布局
-        :param enabled: True 启用，False 禁用
-        """
-        if layout is None:
-            return
-        
-        for i in range(layout.count()):
-            item = layout.itemAt(i)
-            if item is None:
-                continue
-            
-            if item.widget():
-                widget = item.widget()
-                if widget and hasattr(widget, 'setEnabled'):
-                    widget.setEnabled(enabled)
-                # 递归处理子控件
-                self._set_widget_enabled(widget, enabled)
-            elif item.layout():
-                # 递归处理子布局
-                self._set_layout_enabled(item.layout(), enabled)

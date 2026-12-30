@@ -154,8 +154,22 @@ def _exercise_window():
             assert rows.delegate.selectedRows == {rows.currentRow()}
             assert c.delete_task("extra")
             assert rows.delegate.selectedRows == {rows.currentRow()}
-            assert await c.runtime.run()
+            task_page = w.TaskInterface
+            start = task_page.start_bar.run_button
+            modes = (w.SettingInterface.multi_instance_card,
+                     w.SettingInterface.multi_resource_adaptation_card)
+            assert all(card.isEnabled() for card in modes)
+            with patch.object(c.runtime, "request_start", wraps=c.runtime.request_start) as submit:
+                start.click()
+                submit.assert_called_once_with("A", clear_logs=True)
             await wait_for(a[1].is_set, "A task")
+            assert start.text() == task_page.tr("Stop") and start.isEnabled()
+            assert not task_page.option_panel.option_stack.isEnabled()
+            assert not any(card.isEnabled() for card in modes)
+            preferences = config.read_bytes()
+            assert not c.runtime.set_multi_instance(False)
+            assert cfg.get(cfg.multi_instance_enabled)
+            assert config.read_bytes() == preferences
             await wait_for(
                 lambda: (
                     w.MonitorInterface.is_monitoring
@@ -170,6 +184,8 @@ def _exercise_window():
             assert not mini.preview_label.pixmap().isNull()
             print("A PREVIEW OK", flush=True)
             assert c.select_config("B")
+            assert start.text() == task_page.tr("Start") and start.isEnabled()
+            assert not any(card.isEnabled() for card in modes)
             await wait_for(
                 lambda: monitor._runtime_monitor_state is c.runtime.monitor, "idle B"
             )
@@ -275,6 +291,7 @@ def _exercise_window():
             assert await c.runtime.stop()
             await wait_for(lambda: not c.runtime.is_running, "B stopped")
             assert c.get_running_config_ids() == ["A"]
+            assert not any(card.isEnabled() for card in modes)
             await wait_for(lambda: not monitor.is_monitoring, "B preview stopped")
             await wait_for(
                 lambda: (
@@ -303,6 +320,9 @@ def _exercise_window():
             )
             a[2].set()
             await wait_for(lambda: not c.runtime.is_running, "A complete")
+            assert all(card.isEnabled() for card in modes)
+            assert task_page.option_panel.option_stack.isEnabled()
+            assert start.text() == task_page.tr("Start") and start.isEnabled()
             print(
                 "GUI RUNS OK",
                 c.get_runtime_context("B").last_result.outcome,

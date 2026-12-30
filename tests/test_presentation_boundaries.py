@@ -61,8 +61,7 @@ def test_forbidden_dependency_examples(source):
 
 def test_presentation_uses_only_public_desktop_contracts():
     files = list(PRESENTATION.rglob("*.py"))
-    if not files:
-        pytest.skip("No presentation modules on the pre-migration baseline")
+    assert PRESENTATION / "task/run_controls.py" in files
     violations = []
     for path in files:
         package = ".".join(path.parent.relative_to(ROOT).parts)

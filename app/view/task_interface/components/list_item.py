@@ -1223,6 +1223,7 @@ class ConfigListItem(BaseListItem):
 
         # 添加更改配置名选项
         rename_action = Action(FIF.EDIT, self.tr("Rename config"))
+        rename_action.setEnabled(not self._locked)
         rename_action.triggered.connect(self._rename_config)
         menu.addAction(rename_action)
 
@@ -1241,7 +1242,7 @@ class ConfigListItem(BaseListItem):
 
     def _rename_config(self):
         """更改配置名称"""
-        if not self.service_coordinator:
+        if self._locked or not self.service_coordinator:
             return
 
         # 确保 item 是 ConfigItem 类型

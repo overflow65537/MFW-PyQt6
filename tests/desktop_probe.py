@@ -6,20 +6,21 @@ Each sample is a fresh process. Timing includes event delivery, not drag animati
 
 import argparse
 import asyncio
-from collections import Counter
 import json
 import os
-from pathlib import Path
-from statistics import median
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from pathlib import Path
+from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 
 
 def scenario(root, large):
     from core_case import write_case
+
     from app.core.item import TaskItem
 
     flags = [f"flag{i}" for i in range(30 if large else 2)]
@@ -67,16 +68,16 @@ def scenario(root, large):
 
 def sample(args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import qasync
     from core_case import fake_native
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
-    import qasync
 
     repo = scenario(Path.cwd(), args.large)
     app = QApplication([])
     if sys.platform == "win32":
         # Offscreen Qt on Windows has no system fonts by default.
-        from PySide6.QtGui import QFontDatabase, QFont
+        from PySide6.QtGui import QFont, QFontDatabase
 
         for font in ("segoeui.ttf", "seguisb.ttf", "msyh.ttc", "msyhbd.ttc"):
             QFontDatabase.addApplicationFont(
@@ -86,9 +87,10 @@ def sample(args):
     loop = qasync.QEventLoop(app)
     asyncio.set_event_loop(loop)
     from qfluentwidgets import Theme, setTheme
+
+    from app.utils.hotkey_manager import GlobalHotkeyManager
     from app.view.main_window.main_window import MainWindow
     from app.view.task_interface.components.list_widget import TaskDragListWidget
-    from app.utils.hotkey_manager import GlobalHotkeyManager
 
     counts = Counter()
     results = {}
@@ -251,6 +253,7 @@ def main():
             run = subprocess.run(
                 cmd,
                 cwd=tmp,
+                check=False,
                 capture_output=True,
                 encoding="utf8",
                 errors="replace",

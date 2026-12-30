@@ -6,7 +6,6 @@ import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 import time
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -16,6 +15,7 @@ from app.common.constants import POST_ACTION
 from app.common.signal_bus import signalBus
 from app.core.core import Core
 from app.core.model import CoreError, Event, Outcome, Phase, RunMode, RunResult
+from app.desktop.contracts import RuntimeState, StartResult
 from app.desktop.holiday import emit_holiday_startup_logs
 from app.desktop.log_processor import CallbackLogProcessor
 from app.desktop.notifications import RunNotifications, tr
@@ -147,17 +147,6 @@ class RuntimeMonitorState(QObject):
         self.clear_roi()
 
 
-class RuntimeState(StrEnum):
-    """Lifecycle state of one configuration runtime."""
-
-    IDLE = "idle"
-    STARTING = "starting"
-    RUNNING = "running"
-    STOPPING = "stopping"
-    FINISHING = "finishing"
-    FAILED = "failed"
-
-
 class RuntimeContext(QObject):
     """Present one Core. The desktop never infers lifecycle from button text."""
 
@@ -188,6 +177,7 @@ class RuntimeContext(QObject):
         self.events.monitor_recognition_roi.connect(self.monitor.update_roi)
         self.state = RuntimeState.IDLE
         self.retired = False
+        self.reusable = True
         self.closed = False
         self.run_task: asyncio.Task | None = None
         self._accepted: asyncio.Future | None = None
@@ -215,7 +205,9 @@ class RuntimeContext(QObject):
         )
 
     async def subscribe(self, *, auto: bool):
-        if self.retired or self.manager.closing:
+        if not self.reusable:
+            raise CoreError("RESTART_REQUIRED")
+        if self.retired or self.manager.closing or self.manager.migrating:
             raise CoreError("CLOSED")
         connection_id = self.core.connection_id
         if auto and not (self.device_ready and connection_id):
@@ -243,22 +235,10 @@ class RuntimeContext(QObject):
     def is_running(self):
         return self.run_task is not None
 
-    @property
-    def button_status(self):
-        if self.state in (RuntimeState.STARTING, RuntimeState.RUNNING):
-            status = {"text": "STOP", "status": "enabled"}
-            if self.device_ready:
-                status["device_ready"] = True
-            return status
-        if self.state in (RuntimeState.STOPPING, RuntimeState.FINISHING):
-            return {"text": "STOP", "status": "disabled"}
-        return {"text": "START", "status": "enabled"}
-
     def _state(self, state):
         if state != self.state:
             self.state = state
             self.state_changed.emit(state.value)
-            self.events.start_button_status.emit(self.button_status)
 
     def _status(self, task_id, value):
         if value:
@@ -292,7 +272,7 @@ class RuntimeContext(QObject):
             if self._clear:
                 self.events.log_clear_requested.emit()
             if not self._accepted.done():
-                self._accepted.set_result(True)
+                self._accepted.set_result(StartResult(self.config_id, True))
             self._holiday = asyncio.create_task(
                 emit_holiday_startup_logs(self._log, self.events.set_window_title.emit)
             )
@@ -352,7 +332,6 @@ class RuntimeContext(QObject):
         elif event.kind == "device_ready":
             self.device_ready = True
             self.monitor.set_ready(True)
-            self.events.start_button_status.emit(self.button_status)
             self._log("INFO", tr("Device connected successfully"))
         elif event.kind == "device_disconnected":
             self.device_ready = False
@@ -431,8 +410,8 @@ class RuntimeContext(QObject):
 
     async def start(self, task_id=None, *, start_task_id=None, clear_logs=False):
         """Reserve this slot immediately. Report acceptance after the OS lock."""
-        if self.is_running or self.retired or self.manager.closing:
-            return False
+        if self.is_running or self.retired or self.manager.closing or not self.reusable:
+            return StartResult(self.config_id, False, "unavailable")
         mode = RunMode(task_id=task_id, start_from=start_task_id)
         self._clear = clear_logs
         self._saved = self._manual = self.device_ready = False
@@ -459,6 +438,9 @@ class RuntimeContext(QObject):
                 mode, images=notices.images, on_snapshot=self._snapshot
             )
             self.last_result = result
+            if result.cleanup_errors:
+                # A poisoned Core permanently rejects both runs and new previews.
+                self.reusable = False
             failed = not result.ok and result.outcome != Outcome.CANCELLED
             if not self._run_id:
                 message = (
@@ -467,6 +449,10 @@ class RuntimeContext(QObject):
                     else result.code
                 )
                 self._warning(message)
+                if not self._accepted.done():
+                    self._accepted.set_result(
+                        StartResult(self.config_id, False, result.code, notified=True)
+                    )
                 return
             self.current_task = None
             self.monitor.clear_roi()
@@ -475,7 +461,7 @@ class RuntimeContext(QObject):
                     await self.unsubscribe(subscription)
             self.manager.awake(self.config_id, False)
             if result.cleanup_errors:
-                self._warning(", ".join(result.cleanup_errors))
+                self._warning(tr("Cleanup failed. Restart the application to use this configuration again."))
             if result.started:
                 title = {
                     Outcome.SUCCEEDED: tr("Task Flow Completed"),
@@ -517,7 +503,10 @@ class RuntimeContext(QObject):
             self._log("ERROR", f"{self.config_id} · {type(exc).__name__}")
         finally:
             if not self._accepted.done():
-                self._accepted.set_result(False)
+                self._accepted.set_result(
+                    StartResult(self.config_id, False, "failed" if failed else "cancelled",
+                                notified=not failed)
+                )
             if self._holiday:
                 self._holiday.cancel()
                 await asyncio.gather(self._holiday, return_exceptions=True)

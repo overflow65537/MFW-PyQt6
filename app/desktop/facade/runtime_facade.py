@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.desktop.contracts import RuntimeSnapshot, StartResult
 from app.desktop.instances import InstanceManager
 from app.desktop.runtime_context import RuntimeContext
 from app.desktop.signals import RuntimeSignals
@@ -64,6 +65,30 @@ class RuntimeFacade:
 
     def task_status(self, task_id: str) -> str | None:
         return self.context.statuses.get(task_id)
+
+    def snapshot(self) -> RuntimeSnapshot:
+        return self._manager.snapshot(self.config_id)
+
+    def can_change_modes(self) -> bool:
+        return self._manager.can_change_modes()
+
+    def set_multi_instance(self, enabled: bool) -> bool:
+        return self._manager.set_multi_instance(enabled)
+
+    def enable_multi_resource(self, migrate: Callable[[], None]) -> bool:
+        return self._manager.enable_multi_resource(migrate)
+
+    def request_start(
+        self, config_id: str, task_id: str | None = None, *,
+        start_task_id: str | None = None, clear_logs: bool = False,
+    ):
+        if not config_id or config_id != self.config_id:
+            async def rejected():
+                return StartResult(config_id, False, "missing")
+            return rejected()
+        return self._manager.start_result(
+            config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
+        )
 
     def run(
         self,

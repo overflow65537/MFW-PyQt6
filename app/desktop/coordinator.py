@@ -53,10 +53,6 @@ class _RunnerUiSignalBridge(QObject):
     def forward_task_flow_finished(self, payload: dict):
         signalBus.task_flow_finished.emit(payload)
 
-    @Slot(dict)
-    def forward_start_button_status(self, payload: dict):
-        signalBus.start_button_status.emit(payload)
-
     @Slot()
     def forward_log_clear_requested(self):
         signalBus.log_clear_requested.emit()
@@ -789,7 +785,6 @@ class ServiceCoordinator:
             (events.set_window_title, bridge.forward_set_window_title),
             (events.task_status_changed, bridge.forward_task_status_changed),
             (events.task_flow_finished, bridge.forward_task_flow_finished),
-            (events.start_button_status, bridge.forward_start_button_status),
             (events.log_clear_requested, bridge.forward_log_clear_requested),
             (events.info_bar_requested, bridge.forward_info_bar_requested),
             (events.focus_toast, bridge.forward_focus_toast),
@@ -823,19 +818,20 @@ class ServiceCoordinator:
         context = self._instances.get(config_id)
         previous = getattr(self, "_active_runtime_context", None)
         if previous is context:
-            if hasattr(self, "_runner_ui_bridge"):
-                self._runner_ui_bridge.forward_start_button_status(context.button_status)
             return context
         if previous is not None and hasattr(self, "_runner_ui_bridge"):
             self._disconnect_runtime_context(previous)
         self._active_runtime_context = context
         if hasattr(self, "_runner_ui_bridge"):
             self._connect_runtime_context(context)
-            self._runner_ui_bridge.forward_start_button_status(context.button_status)
+        self._view_signals.active_runtime_changed.emit(config_id)
         return context
 
     def _connect_signals(self):
         """Connect stable domain signals and the active runtime UI bridge."""
+        from app.common.config import cfg
+
+        cfg.multi_instance_enabled.valueChanged.connect(self._view_signals.notify_mode_changed)
         signalBus.coordinator_reinit_requested.connect(self.reinit)
         self._core_signals.config_changed.connect(
             self._core_ui_bridge.forward_config_changed,

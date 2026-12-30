@@ -122,27 +122,28 @@ class RuntimeContextIsolationTests(DesktopCase):
         self.assertEqual("NEEDS_CONFIRMATION", (await self.drain(self.a)).code)
         self.native.run_task.assert_not_called()
 
-    async def test_activation_forwards_only_bound_events_and_replays_button(self):
+    async def test_activation_forwards_only_bound_events_and_replays_target_state(self):
         coordinator = ServiceCoordinator.__new__(ServiceCoordinator)
         coordinator._instances = self.manager
         coordinator._runner_ui_bridge = _RunnerUiSignalBridge()
+        coordinator._view_signals = self.signals
         self.a._state(RuntimeState.RUNNING)
         self.b._state(RuntimeState.STOPPING)
-        buttons, logs = [], []
+        states, logs = [], []
         collect = lambda level, text: logs.append(text)
-        signalBus.start_button_status.connect(buttons.append)
         signalBus.log_output.connect(collect)
         try:
             coordinator._activate_runtime_context("A")
+            states.append(self.manager.snapshot("A").phase)
             self.a.events.log_output.emit("INFO", "a")
             coordinator._activate_runtime_context("B")
+            states.append(self.manager.snapshot("B").phase)
             self.a.events.log_output.emit("INFO", "hidden")
             self.b.events.log_output.emit("INFO", "b")
             self.app.processEvents()
         finally:
-            signalBus.start_button_status.disconnect(buttons.append)
             signalBus.log_output.disconnect(collect)
-        self.assertEqual([self.a.button_status, self.b.button_status], buttons)
+        self.assertEqual([RuntimeState.RUNNING, RuntimeState.STOPPING], states)
         self.assertEqual(["a", "b"], logs)
         self.assertEqual("hidden", self.a.logs.entries[-1].text)
 
@@ -232,29 +233,29 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.assertEqual("CONFIG_BUSY", self.a.last_result.code)
 
     async def test_run_button_binds_at_click_and_clears_only_after_acceptance(self):
-        from types import SimpleNamespace
-
         from app.desktop.facade.runtime_facade import RuntimeFacade
-        from app.view.task_interface.task_interface_logic import TaskInterface
+        from app.presentation.task.run_controls import RunControlsViewModel
 
         self.trust_both()
         current = self.a
         runtime = RuntimeFacade(lambda: current, self.manager)
-        view = SimpleNamespace(service_coordinator=SimpleNamespace(runtime=runtime))
+        controls = RunControlsViewModel(runtime, self.signals)
+        controls.bind()
         self.a.logs.append("INFO", "old")
         self.b.logs.append("INFO", "untouched")
         with self.repo.execution("A"):
-            self.assertFalse(await TaskInterface._on_run_button_clicked(view))
+            self.assertFalse(await controls.click())
             self.assertIn("old", [entry.text for entry in self.a.logs.entries])
 
         entered, _ = self.block(self.native)
-        start = TaskInterface._on_run_button_clicked(view)
+        start = controls.click()
         current = self.b
         self.assertTrue(await start)
         await self.wait_for(entered)
         self.assertNotIn("old", [entry.text for entry in self.a.logs.entries])
         current = self.a
-        stop = TaskInterface._on_run_button_clicked(view)
+        self.signals.config_changed.emit("A")
+        stop = controls.click()
         current = self.b
         self.assertTrue(await stop)
         self.assertEqual(Outcome.CANCELLED, (await self.drain(self.a)).outcome)
@@ -269,7 +270,9 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.assertFalse(result.ok)
         self.assertEqual(RuntimeState.FAILED, self.a.state)
         self.assertEqual(1, sum(result.code in x.text for x in self.a.logs.entries))
-        self.assertEqual("START", self.a.button_status["text"])
+        self.assertTrue(self.a.reusable)
+        self.assertTrue(await self.manager.start("A"))
+        await self.drain(self.a)
 
     async def test_stop_during_controller_initialization_is_idempotent(self):
         self.trust_both()
@@ -285,7 +288,7 @@ class RuntimeContextLifecycleTests(DesktopCase):
         await self.wait_for(entered)
         await asyncio.wait_for(asyncio.gather(self.a.stop(), self.a.stop()), 0.5)
         self.native.release.assert_not_called()
-        self.assertEqual(self.a.button_status, {"text": "STOP", "status": "disabled"})
+        self.assertEqual(RuntimeState.STOPPING, self.manager.snapshot("A").phase)
         release.set()
         self.assertEqual(Outcome.CANCELLED, (await self.drain(self.a)).outcome)
         self.native.run_task.assert_not_called()
@@ -499,7 +502,35 @@ class RuntimePreviewTests(DesktopCase):
         self.assertNotIn("old", [item.text for item in self.a.logs.entries])
         self.assertEqual("untouched", self.b.logs.entries[0].text)
 
-    async def test_buttons_and_foreign_events_do_not_control_state(self):
-        self.a.events.start_button_status.emit({"text": "STOP", "status": "enabled"})
+    async def test_snapshot_does_not_create_foreign_context_or_change_state(self):
+        self.manager.snapshot("unknown")
+        self.assertNotIn("unknown", self.manager._contexts)
         self.assertEqual(RuntimeState.IDLE, self.a.state)
         self.assertFalse(self.a.is_running)
+
+    async def test_rejections_preserve_reason_and_do_not_duplicate_notifications(self):
+        self.assertEqual("missing", (await self.manager.start_result("missing")).reason)
+        with self.repo.execution("A"):
+            result = await self.manager.start_result("A")
+        self.assertEqual("CONFIG_BUSY", result.reason)
+        self.assertTrue(result.notified)
+        await self.drain(self.a)
+        self.assertTrue(await self.manager.start("A"))
+        self.multi = False
+        self.assertEqual("running", (await self.manager.start_result("A")).reason)
+        self.assertEqual("single_instance", (await self.manager.start_result("B")).reason)
+        await self.manager.close()
+        self.assertEqual("closing", (await self.manager.start_result("B")).reason)
+
+    async def test_native_cleanup_failure_blocks_only_this_instance(self):
+        self.trust_both()
+        self.native.release.side_effect = RuntimeError("release failed")
+        self.assertTrue(await self.manager.start("A"))
+        result = await self.drain(self.a)
+        self.assertTrue(result.cleanup_errors)
+        self.assertEqual("restart_required", self.manager.snapshot("A").unavailable)
+        self.assertFalse(await self.manager.start("A"))
+        with self.assertRaises(CoreError):
+            await self.a.subscribe(auto=False)
+        self.assertTrue(await self.manager.start("B"))
+        await self.drain(self.b)

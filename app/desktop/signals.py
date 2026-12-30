@@ -1,6 +1,6 @@
 """Signals are local to the desktop process."""
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Signal, Slot
 
 
 class EditorSignals(QObject):
@@ -26,10 +26,18 @@ class ViewSignalBus(QObject):
     config_added = Signal(object)  # ConfigItem
     config_removed = Signal(str)  # config_id
     config_changed = Signal(str)
+    # Synchronous invalidation before a queued editor repaint can run.
+    active_runtime_changed = Signal(str)
+    mode_changed = Signal()
     runtime_state_changed = Signal(str, str)  # config_id, runtime state
     options_loaded = Signal()
     option_updated = Signal(object)
     schedules_changed = Signal(list)
+
+
+    @Slot()
+    def notify_mode_changed(self):
+        self.mode_changed.emit()
 
 
 class RuntimeSignals(QObject):
@@ -40,8 +48,6 @@ class RuntimeSignals(QObject):
     set_window_title = Signal(str)
     task_status_changed = Signal(str, str)
     task_flow_finished = Signal(dict)
-    # {"text": "START"|"STOP", "status": "enabled"|"disabled", "device_ready"?: bool}
-    start_button_status = Signal(dict)
     log_clear_requested = Signal()
     info_bar_requested = Signal(str, str)
     focus_toast = Signal(str)

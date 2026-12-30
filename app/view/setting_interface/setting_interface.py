@@ -11,7 +11,7 @@ from time import perf_counter
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from PySide6.QtCore import Qt, QSize, QUrl, QTimer, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QSize, QUrl, QTimer, QPropertyAnimation, QEasingCurve, QSignalBlocker
 from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -312,7 +312,6 @@ class SettingInterface(QWidget):
         self.setObjectName("settingInterface")
         self._service_coordinator = service_coordinator
         self.interface_data = self._service_coordinator.tasks.interface
-        self._suppress_multi_resource_signal = False
         self._propagate_direct_run_arg = bool(propagate_direct_run_arg)
 
         self._license_content = self.interface_data.get("license", "")
@@ -1676,8 +1675,7 @@ class SettingInterface(QWidget):
             self.tr(
                 "Allow switching configurations while tasks are running so multiple configurations can run at the same time."
             ),
-            cfg.multi_instance_enabled,
-            self.compatibility_group,
+            parent=self.compatibility_group,
         )
         self.multi_resource_adaptation_card = SwitchSettingCard(
             FIF.SETTING,
@@ -1685,8 +1683,7 @@ class SettingInterface(QWidget):
             self.tr(
                 "Experimental. Enable loading multiple resource bundles; may impact stability."
             ),
-            cfg.multi_resource_adaptation,
-            self.compatibility_group,
+            parent=self.compatibility_group,
         )
 
         self.save_screenshot_card = SwitchSettingCard(
@@ -2433,12 +2430,12 @@ class SettingInterface(QWidget):
 
             if remaining > 0:
                 confirm_dialog.yesButton.setText(f"{base_yes_text} ({remaining}s)")
-                QTimer.singleShot(1000, lambda: _unlock_yes_button(remaining - 1))
+                QTimer.singleShot(1000, confirm_dialog, lambda: _unlock_yes_button(remaining - 1))
             else:
                 confirm_dialog.yesButton.setText(base_yes_text)
                 confirm_dialog.yesButton.setEnabled(True)
 
-        QTimer.singleShot(0, lambda: _unlock_yes_button(wait_seconds - 1))
+        QTimer.singleShot(1000, confirm_dialog, lambda: _unlock_yes_button(wait_seconds - 1))
 
         return confirm_dialog.exec() == QDialog.DialogCode.Accepted
 
@@ -2508,32 +2505,44 @@ class SettingInterface(QWidget):
         value_int = max(0, min(100, value_int))
         signalBus.background_opacity_changed.emit(value_int)
 
+    def _render_modes(self, *_):
+        available = self._service_coordinator.runtime.can_change_modes()
+        enabled = bool(cfg.get(cfg.multi_resource_adaptation))
+        for card, item, allowed in (
+            (self.multi_instance_card, cfg.multi_instance_enabled, available),
+            (self.multi_resource_adaptation_card, cfg.multi_resource_adaptation, available and not enabled),
+        ):
+            with QSignalBlocker(card):
+                card.setChecked(bool(cfg.get(item)))
+            card.setEnabled(allowed)
+            card.setToolTip("" if available else self.tr("Please stop all tasks first."))
+
+    def _mode_busy(self):
+        signalBus.info_bar_requested.emit("warning", self.tr("Please stop all tasks first."))
+
+    def _on_multi_instance_changed(self, checked):
+        if not self._service_coordinator.runtime.set_multi_instance(checked):
+            self._mode_busy()
+        self._render_modes()
+
     def _on_multi_resource_adaptation_changed(self, checked: bool):
-        """处理多资源适配开关状态变更，开启前给出二次确认。"""
-        if self._suppress_multi_resource_signal:
+        # Restore the saved state while waiting for a decision in a nested Qt loop.
+        self._render_modes()
+        if not checked or cfg.get(cfg.multi_resource_adaptation):
             return
-
-        if checked:
-            if not self._confirm_enable_multi_resource():
-                self._suppress_multi_resource_signal = True
-                self.multi_resource_adaptation_card.setChecked(False)
-                self._suppress_multi_resource_signal = False
-                cfg.set(cfg.multi_resource_adaptation, False)
-                return
-            # 先写入配置，确保其他组件在收到信号时能立即读取到最新状态（例如主窗口立刻关闭公告功能）
-            cfg.set(cfg.multi_resource_adaptation, True)
-            # 二次确认通过后，执行多资源适配启用后的后续操作
-            self.run_multi_resource_post_enable_tasks()
-            # 通知主界面等组件：多资源适配已启用，可初始化相关界面
-            try:
-                signalBus.multi_resource_adaptation_enabled.emit()
-            except Exception as exc:
-                logger.warning(
-                    f"发射 multi_resource_adaptation_enabled 信号失败: {exc}"
-                )
+        runtime = self._service_coordinator.runtime
+        if not runtime.can_change_modes():
+            self._mode_busy()
             return
-
-        cfg.set(cfg.multi_resource_adaptation, bool(checked))
+        if not self._confirm_enable_multi_resource():
+            return
+        if not runtime.enable_multi_resource(self.run_multi_resource_post_enable_tasks):
+            self._mode_busy()
+            return
+        self._render_modes()
+        self._refresh_update_header()
+        signalBus.title_changed.emit()
+        signalBus.multi_resource_adaptation_enabled.emit()
 
     def _on_save_screenshot_changed(self, checked: bool):
         """保存截图开关，无需二次确认。"""
@@ -2698,6 +2707,10 @@ class SettingInterface(QWidget):
 
         bind_setting_interface_theme(self)
         self.micaCard.checkedChanged.connect(signalBus.micaEnableChanged)
+        self._service_coordinator.view_signals.runtime_state_changed.connect(self._render_modes)
+        self._service_coordinator.view_signals.mode_changed.connect(self._render_modes)
+        self._render_modes()
+        self.multi_instance_card.checkedChanged.connect(self._on_multi_instance_changed)
         self.multi_resource_adaptation_card.checkedChanged.connect(
             self._on_multi_resource_adaptation_changed
         )
