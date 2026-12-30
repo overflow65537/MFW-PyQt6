@@ -11,7 +11,6 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from app.common.config import cfg
-from app.common.signal_bus import signalBus
 from app.core.model import Event, Outcome, Phase, RunResult
 from app.core.run_rule.evaluator import RunRuleDecision, format_decision_zh
 from app.utils import notice
@@ -27,10 +26,11 @@ def tr(text: str) -> str:
 class RunNotifications:
     """Only live events reach this consumer. Replaying history has no side effects."""
 
-    def __init__(self, config_id, single, log):
+    def __init__(self, config_id, single, log, *, notify=None):
         self.name = config_id
         self.single = single
         self.log = log
+        self.notify = notify or (lambda message: log("INFO", message))
         self.history = deque(maxlen=500)
         self.channels = tuple(
             key for key, item in notice.NOTICE_CHANNEL_STATUS.items() if cfg.get(item)
@@ -157,7 +157,7 @@ class RunNotifications:
         elif event.kind == "run_summary":
             self.summary_image = event.image
         elif event.kind == "system_notification":
-            signalBus.focus_notification.emit(d["text"])
+            self.notify(d["text"])
         elif event.kind == "sound_requested":
             if isinstance(QApplication.instance(), QApplication):
                 QApplication.beep()
@@ -167,7 +167,7 @@ class RunNotifications:
             )
             self.log("INFO", message)
             if d.get("system"):
-                signalBus.focus_notification.emit(message)
+                self.notify(message)
             if d.get("external"):
                 self._send(None, tr("Run rule notification"), message)
 

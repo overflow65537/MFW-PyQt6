@@ -52,6 +52,9 @@ class InstanceManager:
                 raise RuntimeError("Desktop is closing")
             context = RuntimeContext(config_id, self)
             self._contexts[config_id] = context
+            context.events.display.connect(
+                lambda channel, text: self._signals.runtime_message.emit(config_id, channel, text)
+            )
             context.state_changed.connect(
                 lambda state: self._signals.runtime_state_changed.emit(config_id, state)
             )

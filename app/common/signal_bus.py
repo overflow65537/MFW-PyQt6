@@ -35,7 +35,6 @@ class SignalBus(QObject):
     show_option = Signal(dict)  # 显示选项
     agent_info = Signal(dict)  # 智能体信息
     title_changed = Signal()  # 窗口标题改变
-    set_window_title = Signal(str)  # 直接设置窗口标题字符串
     background_image_changed = Signal(str)
     home_cover_image_changed = Signal(str)
     background_opacity_changed = Signal(int)
@@ -43,11 +42,8 @@ class SignalBus(QObject):
     # 显示 InfoBar 的请求
     info_bar_requested = Signal(str, str)  # (level, message)
 
-    # focus display 渠道信号
-    focus_toast = Signal(str)  # 应用内轻提示（message）
-    focus_notification = Signal(str)  # 系统级通知（message）
-    focus_dialog = Signal(str)  # 非阻塞式对话框（message）
-    focus_modal = Signal(str)  # 阻塞式弹窗（message）
+    # Immediate update prompt from the legacy updater until Desktop takes over.
+    focus_modal = Signal(str)
     log_zip_started = Signal()  # 日志打包开始
     log_zip_finished = Signal()  # 日志打包结束
 

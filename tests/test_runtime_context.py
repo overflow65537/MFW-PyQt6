@@ -12,7 +12,7 @@ from app.desktop.facade.runtime_facade import RuntimeFacade
 from app.presentation.task.logs import RuntimeLogBinding
 from app.core.model import CoreError, Event, Outcome
 from app.core.runner.maafw import TaskRunResult
-from app.desktop.coordinator import ServiceCoordinator, _RunnerUiSignalBridge
+from app.desktop.coordinator import ServiceCoordinator
 from app.desktop.instances import InstanceManager
 from app.desktop.runtime_context import RuntimeState
 from app.desktop.signals import ViewSignalBus
@@ -126,7 +126,6 @@ class RuntimeContextIsolationTests(DesktopCase):
     async def test_activation_forwards_only_bound_events_and_replays_target_state(self):
         coordinator = ServiceCoordinator.__new__(ServiceCoordinator)
         coordinator._instances = self.manager
-        coordinator._runner_ui_bridge = _RunnerUiSignalBridge()
         coordinator._view_signals = self.signals
         self.a._state(RuntimeState.RUNNING)
         self.b._state(RuntimeState.STOPPING)

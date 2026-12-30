@@ -31,34 +31,6 @@ from app.utils.logger import logger
 from app.common.signal_bus import signalBus
 
 
-class _RunnerUiSignalBridge(QObject):
-    """只转发当前桌面配置的展示信号。"""
-
-    @Slot(str)
-    def forward_set_window_title(self, title: str):
-        signalBus.set_window_title.emit(title)
-
-    @Slot(str, str)
-    def forward_info_bar_requested(self, level: str, message: str):
-        signalBus.info_bar_requested.emit(level, message)
-
-    @Slot(str)
-    def forward_focus_toast(self, message: str):
-        signalBus.focus_toast.emit(message)
-
-    @Slot(str)
-    def forward_focus_notification(self, message: str):
-        signalBus.focus_notification.emit(message)
-
-    @Slot(str)
-    def forward_focus_dialog(self, message: str):
-        signalBus.focus_dialog.emit(message)
-
-    @Slot(str)
-    def forward_focus_modal(self, message: str):
-        signalBus.focus_modal.emit(message)
-
-
 class _CoreUiSignalBridge(QObject):
     """将编辑器的状态转发给视图。"""
 
@@ -195,7 +167,6 @@ class ServiceCoordinator:
             self._find_interface_file_in_dir,
         )
 
-        self._runner_ui_bridge = _RunnerUiSignalBridge()
         self._core_ui_bridge = _CoreUiSignalBridge(
             self._view_signals, lambda: (self.tasks.target, self.options.binding)
         )
@@ -769,53 +740,17 @@ class ServiceCoordinator:
     def get_runtime_context(self, config_id: str | None = None) -> RuntimeContext:
         return self._instances.get(config_id or self._config_service.current_config_id)
 
-    @staticmethod
-    def _runtime_signal_bindings(context: RuntimeContext, bridge: _RunnerUiSignalBridge):
-        events = context.events
-        return (
-            (events.set_window_title, bridge.forward_set_window_title),
-            (events.info_bar_requested, bridge.forward_info_bar_requested),
-            (events.focus_toast, bridge.forward_focus_toast),
-            (events.focus_notification, bridge.forward_focus_notification),
-            (events.focus_dialog, bridge.forward_focus_dialog),
-            (events.focus_modal, bridge.forward_focus_modal),
-        )
-
-    def _connect_runtime_context(self, context: RuntimeContext) -> None:
-        """Bridge only the active configuration's runner events to the UI."""
-        for signal, slot in self._runtime_signal_bindings(
-            context, self._runner_ui_bridge
-        ):
-            signal.connect(slot)  # Native callbacks have already returned to qasync.
-
-    def _disconnect_runtime_context(self, context: RuntimeContext) -> None:
-        for signal, slot in self._runtime_signal_bindings(
-            context, self._runner_ui_bridge
-        ):
-            try:
-                signal.disconnect(slot)
-            except (RuntimeError, TypeError):
-                pass
-
     def _activate_runtime_context(self, config_id: str) -> RuntimeContext:
         context = self._instances.get(config_id)
         previous = getattr(self, "_active_runtime_context", None)
         if previous is context:
             return context
-        if hasattr(self, "_runner_ui_bridge"):
-            try:
-                self._connect_runtime_context(context)
-            except Exception:
-                self._disconnect_runtime_context(context)
-                raise
-            if previous is not None:
-                self._disconnect_runtime_context(previous)
         self._active_runtime_context = context
         self._view_signals.active_runtime_changed.emit(config_id)
         return context
 
     def _connect_signals(self):
-        """Connect stable domain signals and the active runtime UI bridge."""
+        """Connect stable editor and scheduler signals."""
         from app.common.config import cfg
 
         cfg.multi_instance_enabled.valueChanged.connect(self._view_signals.notify_mode_changed)
@@ -839,10 +774,9 @@ class ServiceCoordinator:
             Qt.ConnectionType.QueuedConnection,
         )
         self._schedule_service.notification_requested.connect(
-            self._runner_ui_bridge.forward_info_bar_requested,
+            signalBus.info_bar_requested,
             Qt.ConnectionType.QueuedConnection,
         )
-        self._connect_runtime_context(self._active_runtime_context)
 
     def _on_task_removed(self, task_id: str):
         self.options.forget(self.tasks.target.config_id, task_id)

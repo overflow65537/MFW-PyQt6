@@ -31,11 +31,11 @@ class ViewSignalBus(QObject):
     # Synchronous invalidation before a queued editor repaint can run.
     active_runtime_changed = Signal(str)
     mode_changed = Signal()
+    runtime_message = Signal(str, str, str)  # config_id, channel, message
     runtime_state_changed = Signal(str, str)  # config_id, runtime state
     options_loaded = Signal()
     option_updated = Signal(object)
     schedules_changed = Signal(list)
-
 
     @Slot()
     def notify_mode_changed(self):
@@ -47,15 +47,9 @@ class RuntimeSignals(QObject):
 
     callback = Signal(dict)
     log_output = Signal(str, str)
-    set_window_title = Signal(str)
+    display = Signal(str, str)
     task_status_changed = Signal(str, str)
-    task_flow_finished = Signal(dict)
     log_clear_requested = Signal()
-    info_bar_requested = Signal(str, str)
-    focus_toast = Signal(str)
-    focus_notification = Signal(str)
-    focus_dialog = Signal(str)
-    focus_modal = Signal(str)
     monitor_recognition_roi = Signal(dict)
     # 控制器配置不完整时请求主界面遮罩引导；载荷包含当前控制器和资源支持控制器列表
     controller_setup_hint_requested = Signal(dict)

@@ -6,7 +6,8 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from app.common.signal_bus import signalBus
-from app.desktop.coordinator import _RunnerUiSignalBridge, ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
+from app.desktop.signals import ViewSignalBus
 from app.desktop.signals import RuntimeSignals
 
 
@@ -39,7 +40,8 @@ class RunnerArchitectureTests(unittest.TestCase):
     def test_telemetry_stays_on_core_private_path(self):
         source = inspect.getsource(ServiceCoordinator._connect_signals)
         self.assertNotIn("runner_events.telemetry.connect", source)
-        self.assertFalse(hasattr(_RunnerUiSignalBridge, "forward_telemetry"))
+        self.assertFalse(hasattr(ViewSignalBus, "telemetry"))
+        self.assertFalse(hasattr(RuntimeSignals, "telemetry"))
 
     def test_runner_does_not_depend_on_ui_signal_buses(self):
         violations: list[str] = []

@@ -51,7 +51,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QWidget,
     QVBoxLayout,
 )
@@ -60,8 +59,6 @@ from qfluentwidgets import (
     BodyLabel,
     NavigationItemPosition,
     SplashScreen,
-    InfoBar,
-    InfoBarPosition,
     MSFluentWindow,
     IndeterminateProgressRing,
 )
@@ -94,6 +91,7 @@ from app.view.main_window.archive import ArchiveDialogController
 
 from app.view.main_window.announcements import Announcements
 from app.view.main_window.tutorial import Tutorial
+from app.view.main_window.prompts import WindowPrompts
 
 
 ENABLE_TEST_INTERFACE_PAGE = cfg.get(cfg.enable_test_interface_page)
@@ -151,6 +149,9 @@ class MainWindow(MSFluentWindow):
         multi_config_path = Path.cwd() / "config" / "multi_config.json"
         self.service_coordinator = ServiceCoordinator(multi_config_path)
 
+        self.prompts = WindowPrompts(
+            self, self.service_coordinator.runtime, self.service_coordinator.view_signals, self.tray
+        )
         self.announcements = Announcements(self, self.service_coordinator.interface_api)
         self.tutorial = Tutorial(
             self, self.routes, self.service_coordinator.runtime, self.service_coordinator.view_signals
@@ -236,14 +237,7 @@ class MainWindow(MSFluentWindow):
         self.connectSignalToSlot()
 
         # 检查是否有待显示的错误信息（配置加载错误等）
-        pending_error = self.service_coordinator.get_pending_error_message()
-        if pending_error:
-            level, message = pending_error
-            # 处理国际化：将英文消息转换为可翻译的格式
-            translated_message = self._translate_config_error(message)
-            signalBus.info_bar_requested.emit(level, translated_message)
-
-        # 检查更新器错误文件（更新器进程写入的单向错误信息）
+        self.prompts.show_pending(self.service_coordinator.get_pending_error_message())
         self._check_updater_error_file()
         try:
             event_loop = self._loop or asyncio.get_event_loop()
@@ -352,50 +346,6 @@ class MainWindow(MSFluentWindow):
         if self.run_controls.start() is not None:
             self.routes.on_task_start()
 
-    def _translate_config_error(self, message: str) -> str:
-        """翻译配置错误消息
-
-        Args:
-            message: 英文错误消息
-
-        Returns:
-            str: 翻译后的消息
-        """
-        if "Config load failed, automatically reset to default" in message:
-            if "Backup of corrupted config file completed" in message:
-                # 提取错误详情
-                if "Error details:" in message:
-                    error_detail = message.split("Error details:")[-1].strip()
-                    base_msg = self.tr(
-                        "Config load failed, automatically reset to default. Backup of corrupted config file completed. Error details:"
-                    )
-                    return f"{base_msg} {error_detail}"
-                return self.tr(
-                    "Config load failed, automatically reset to default. Backup of corrupted config file completed."
-                )
-            elif "Failed to backup corrupted config file" in message:
-                # 提取错误详情
-                if "Error details:" in message:
-                    error_detail = message.split("Error details:")[-1].strip()
-                    base_msg = self.tr(
-                        "Config load failed, automatically reset to default. Failed to backup corrupted config file. Error details:"
-                    )
-                    return f"{base_msg} {error_detail}"
-                return self.tr(
-                    "Config load failed, automatically reset to default. Failed to backup corrupted config file."
-                )
-        elif "Config load failed and error occurred while resetting config" in message:
-            error_detail = message.split(":")[-1].strip() if ":" in message else ""
-            if error_detail:
-                base_msg = self.tr(
-                    "Config load failed and error occurred while resetting config:"
-                )
-                return f"{base_msg} {error_detail}"
-            return self.tr(
-                "Config load failed and error occurred while resetting config."
-            )
-        return message
-
     def _check_updater_error_file(self) -> None:
         """检查并展示更新器进程写入的单向错误信息。"""
         error_path = Path.cwd() / "update" / "update_error.json"
@@ -419,24 +369,13 @@ class MainWindow(MSFluentWindow):
     def connectSignalToSlot(self):
         """连接信号到槽函数。"""
         signalBus.title_changed.connect(self.set_title)
-        signalBus.set_window_title.connect(self.setWindowTitle)
-        signalBus.info_bar_requested.connect(self.show_info_bar)
         signalBus.update_stopped.connect(self._on_update_stopped_main)
         signalBus.check_auto_run_after_update_cancel.connect(
             self._on_check_auto_run_after_update_cancel
         )
         signalBus.all_updates_completed.connect(self._on_all_updates_completed)
-        # focus display 渠道信号
-        signalBus.focus_toast.connect(self._on_focus_toast)
-        signalBus.focus_notification.connect(self._on_focus_notification)
-        signalBus.focus_dialog.connect(self._on_focus_dialog)
-        signalBus.focus_modal.connect(self._on_focus_modal)
         self.MonitorInterface.feed.open_requested.connect(self.routes.open_monitor)
         signalBus.desktop_exit_requested.connect(self.close, Qt.ConnectionType.QueuedConnection)
-        self.service_coordinator.runtime.set_confirmation_handler(
-            self._on_resource_run_confirmation_requested
-        )
-        # 多资源适配启用后，将 BundleInterface 添加到导航栏
         signalBus.multi_resource_adaptation_enabled.connect(
             self._on_multi_resource_adaptation_enabled
         )
@@ -757,108 +696,6 @@ class MainWindow(MSFluentWindow):
             return
         QTimer.singleShot(0, self.showMinimized)
 
-    def show_info_bar(self, level: str, message: str, position: int | None = None):
-        """根据等级显示 InfoBar 提示。"""
-        level_name = (level or "").lower()
-        show_method = {
-            "info": InfoBar.info,
-            "warning": InfoBar.warning,
-            "error": InfoBar.error,
-        }.get(level_name, InfoBar.info)
-        level_title = {
-            "info": self.tr("Info"),
-            "warning": self.tr("Warning"),
-            "error": self.tr("Error"),
-        }.get(level_name, self.tr("Info"))
-
-        if position is None:
-            position = InfoBarPosition.TOP_RIGHT.value
-
-        show_method(
-            title=level_title,
-            content=message,
-            orient=Qt.Orientation.Horizontal,
-            isClosable=True,
-            position=InfoBarPosition(position),
-            duration=(
-                -1
-                if level_name == "error"
-                else self._calculate_info_bar_duration(message)
-            ),
-            parent=self,
-        )
-        logger.info(f" 显示 InfoBar 提示：{message}")
-
-    def _calculate_info_bar_duration(self, message: str) -> int:
-        """根据消息长度计算 InfoBar 显示时长，最少 1.5s。"""
-        if not message:
-            return 1500
-        duration = len(message) * 150
-        return max(1500, duration)
-
-    def _on_focus_toast(self, message: str):
-        """处理 focus toast 渠道：应用内轻提示，短暂浮现后自动消失"""
-        InfoBar.info(
-            title="",
-            content=message,
-            orient=Qt.Orientation.Horizontal,
-            isClosable=True,
-            position=InfoBarPosition.TOP_RIGHT,
-            duration=self._calculate_info_bar_duration(message),
-            parent=self,
-        )
-
-    def _on_focus_notification(self, message: str):
-        """处理 focus notification 渠道：推送到 OS 通知中心"""
-        if not self.tray.notify(message):
-            self._on_focus_toast(message)
-
-    def _on_focus_dialog(self, message: str):
-        """处理 focus dialog 渠道：非阻塞式对话框，任务在后台继续执行"""
-        from qfluentwidgets import MessageBox
-
-        dialog = MessageBox(self.tr("Info"), message, self)
-        dialog.cancelButton.hide()
-        dialog.show()
-
-    def _on_focus_modal(self, message: str):
-        """Show a modal window without entering a nested qasync event loop."""
-        from qfluentwidgets import MessageBox
-
-        dialog = MessageBox(self.tr("Confirm"), message, self)
-        dialog.cancelButton.hide()
-        dialog.finished.connect(dialog.deleteLater)
-        dialog.open()
-
-    def _on_resource_run_confirmation_requested(self, payload: dict):
-        """首次运行资源包前弹窗确认名称 / 联系方式 / GitHub。"""
-        from app.widget.resource_run_confirm_dialog import ResourceRunConfirmDialog
-
-        info = payload if isinstance(payload, dict) else {}
-        dialog = ResourceRunConfirmDialog(
-            self,
-            resource_name=str(info.get("name") or ""),
-            contact=str(info.get("contact") or ""),
-            github=str(info.get("github") or ""),
-            github_owner=str(info.get("github_owner") or ""),
-            github_repo=str(info.get("github_repo") or ""),
-        )
-        def finish(code):
-            self.service_coordinator.runtime.submit_resource_run_confirmation(
-                info, code == QDialog.DialogCode.Accepted
-            )
-            dialog.deleteLater()
-
-        dialog.finished.connect(finish)
-        dialog.open()
-        # The dialog may be deleted before qasync dispatches the answer.
-        def dismiss():
-            from shiboken6 import isValid
-            if isValid(dialog) and dialog.isVisible():
-                dialog.reject()
-
-        return dismiss
-
     def is_admin(self):
         """判断是否为管理员权限"""
         if not sys.platform.startswith("win32"):
@@ -973,6 +810,7 @@ class MainWindow(MSFluentWindow):
         self._shutdown_ui_cleanup_completed = True
 
         cleanup_steps: list[tuple[str, Callable[[], None]]] = [
+            ("提示", self.prompts.shutdown),
             ("公告", self.announcements.shutdown),
             ("引导", self.tutorial.shutdown),
             ("日志打包", self.archive_dialog.shutdown),

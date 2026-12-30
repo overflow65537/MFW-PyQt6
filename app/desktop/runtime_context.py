@@ -12,7 +12,6 @@ from typing import Any, Callable, TYPE_CHECKING
 from PySide6.QtCore import QByteArray, QObject, Signal, Slot
 
 from app.common.constants import POST_ACTION
-from app.common.signal_bus import signalBus
 from app.core.core import Core
 from app.core.model import CoreError, Event, Outcome, Phase, RunMode, RunResult
 from app.desktop.contracts import RuntimeState, StartResult
@@ -266,7 +265,7 @@ class RuntimeContext(QObject):
 
     def _warning(self, message):
         self._log("WARNING", message)
-        signalBus.info_bar_requested.emit("warning", f"[{self.config_id}] {message}")
+        self.events.display.emit("warning", message)
 
     def _snapshot(self, run_id, config):
         if self._run_id == run_id:
@@ -288,7 +287,7 @@ class RuntimeContext(QObject):
             if not self._accepted.done():
                 self._accepted.set_result(StartResult(self.config_id, True))
             self._holiday = asyncio.create_task(
-                emit_holiday_startup_logs(self._log, self.events.set_window_title.emit)
+                emit_holiday_startup_logs(self._log, lambda title: self.events.display.emit("title", title))
             )
         if phase in (Phase.STOPPING, Phase.FINISHING):
             self.device_ready = False
@@ -420,7 +419,7 @@ class RuntimeContext(QObject):
             text += f" · {detail}"
         self._log("INFO" if code == "RESOURCE_REJECTED" else event.kind.upper(), text)
         if event.kind == "error" and code not in ("RESOURCE_REJECTED", "DEVICE_SETUP"):
-            signalBus.info_bar_requested.emit("error", f"[{self.config_id}] {text}")
+            self.events.display.emit("error", text)
 
     async def start(self, task_id=None, *, start_task_id=None, clear_logs=False):
         """Reserve this slot immediately. Report acceptance after the OS lock."""
@@ -445,7 +444,10 @@ class RuntimeContext(QObject):
         try:
             if self._stopping.is_set():
                 return
-            notices = RunNotifications(self.config_id, bool(mode.task_id), self._log)
+            notices = RunNotifications(
+                self.config_id, bool(mode.task_id), self._log,
+                notify=lambda message: self.events.display.emit("notification", message),
+            )
             self._notifications = notices
             self.events.log_output.connect(notices.collect)
             result = await self.core.run(
@@ -485,17 +487,6 @@ class RuntimeContext(QObject):
                 }[result.outcome]
                 self._log("ERROR" if failed else "INFO", title)
             notices.finish(result)
-            self.events.task_flow_finished.emit(
-                {
-                    "config_id": self.config_id,
-                    "run_id": result.run_id,
-                    "manual_stop": self._manual,
-                    "need_stop": result.stop_requested,
-                    "single_task_mode": bool(mode.task_id),
-                    "tasks_started": bool(result.tasks),
-                    "outcome": result.outcome.value,
-                }
-            )
             if self.inputs.changed or self._saved:
                 try:
                     self.manager.refresh(self.config_id)

@@ -162,14 +162,8 @@ class CallbackLogProcessor(QObject):
             channel = channel.strip().lower() if isinstance(channel, str) else ""
             if channel == "log":
                 self.runner_events.log_output.emit("INFO", message)
-            elif channel == "toast":
-                self.runner_events.focus_toast.emit(message)
-            elif channel == "notification":
-                self.runner_events.focus_notification.emit(message)
-            elif channel == "dialog":
-                self.runner_events.focus_dialog.emit(message)
-            elif channel == "modal":
-                self.runner_events.focus_modal.emit(message)
+            elif channel in {"toast", "notification", "dialog", "modal"}:
+                self.runner_events.display.emit(channel, message)
             else:
                 # 未知渠道，默认走日志
                 self.runner_events.log_output.emit("INFO", message)
