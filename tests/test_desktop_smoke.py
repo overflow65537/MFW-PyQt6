@@ -439,7 +439,7 @@ def _exercise_window():
         patch(
             "app.desktop.schedule_service.get_system_scheduler_backend",
             return_value=SimpleNamespace(
-                supports_disabled=True, is_supported=True, list_all_entries=lambda: []
+                supports_disabled=True, is_supported=True, list_all_entries=list
             ),
         ),
         patch.object(Update, "check_update", offline_check),

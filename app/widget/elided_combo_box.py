@@ -8,8 +8,6 @@ qfluentwidgets 的 ``ComboBox`` 会按当前文本宽度决定最小宽度，在
 
 from __future__ import annotations
 
-from typing import Optional
-
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QPushButton, QWidget
 from qfluentwidgets import ComboBox
@@ -21,7 +19,7 @@ class ElidedComboBox(ComboBox):
     TEXT_RIGHT_GAP = 34  # 右侧箭头与内边距
     MINIMUM_WIDTH = 100
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._full_text = ""
         self._eliding = False

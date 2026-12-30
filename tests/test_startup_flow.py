@@ -297,6 +297,7 @@ def test_failure_creating_worker_continues_only_the_reserved_batch(
 
 def test_restart_dialog_cancel_stops_timer_and_retains_the_retry(session):
     from PySide6.QtWidgets import QDialog, QWidget
+
     from app.view.main_window.restart import RestartDialog
 
     s = session
