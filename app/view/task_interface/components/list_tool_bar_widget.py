@@ -1,39 +1,36 @@
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
     QHBoxLayout,
+    QVBoxLayout,
+    QWidget,
 )
-
-
 from qfluentwidgets import (
-    SimpleCardWidget,
     BodyLabel,
-    ListWidget,
-    ToolButton,
     IconWidget,
+    ListWidget,
+    SimpleCardWidget,
+    ToolButton,
+)
+from qfluentwidgets import (
     FluentIcon as FIF,
 )
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
-
-from app.view.task_interface.components.list_widget import (
-    TaskDragListWidget,
-    ConfigListWidget,
-)
+from app.common.signal_bus import signalBus
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.task_interface.components.add_task_message_box import (
     AddConfigDialog,
     AddTaskDialog,
 )
-from app.desktop.coordinator import ServiceCoordinator
+from app.view.task_interface.components.list_item import ConfigListItem, TaskListItem
+from app.view.task_interface.components.list_widget import (
+    ConfigListWidget,
+    TaskDragListWidget,
+)
 from app.view.task_interface.components.panel_splitter import PANEL_SECTION_SPACING
-from app.view.task_interface.components.list_item import TaskListItem, ConfigListItem
-from app.common.signal_bus import signalBus
-from app.common.constants import _RESOURCE_, _CONTROLLER_
 
 
 class BaseListToolBarWidget(QWidget):
-
     def __init__(
         self,
         service_coordinator: ServiceCoordinator,
@@ -64,8 +61,12 @@ class BaseListToolBarWidget(QWidget):
         self.selection_title_row = QHBoxLayout()
         self.selection_title_row.setSpacing(8)
         self.selection_title_row.setContentsMargins(0, 0, 0, 0)
-        self.selection_title_row.addWidget(self.selection_title_icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.selection_title_row.addWidget(self.selection_title, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.selection_title_row.addWidget(
+            self.selection_title_icon, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+        self.selection_title_row.addWidget(
+            self.selection_title, 1, Qt.AlignmentFlag.AlignVCenter
+        )
 
         # 选择全部按钮
         self.select_all_button = ToolButton(FIF.CHECKBOX)
@@ -141,7 +142,9 @@ class ConfigListToolBarWidget(BaseListToolBarWidget):
     def render_permissions(self, state):
         self._locked = not state.can_manage_configs
         self.add_button.setEnabled(state.can_manage_configs)
-        self.delete_button.setEnabled(state.can_manage_configs and bool(state.config_id))
+        self.delete_button.setEnabled(
+            state.can_manage_configs and bool(state.config_id)
+        )
         self.task_list.render_permissions(state)
 
     def _init_task_list(self):
@@ -173,7 +176,7 @@ class ConfigListToolBarWidget(BaseListToolBarWidget):
                     "path": str(info.get("path", "")),
                 }
                 bundles.append(bundle_info)
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError):
             bundles = []
 
         dlg = AddConfigDialog(
@@ -187,9 +190,11 @@ class ConfigListToolBarWidget(BaseListToolBarWidget):
             if cfg:
                 preset_name = dlg.get_selected_preset_name()
                 shared_tasks = dlg.get_shared_tasks()
-                self.service_coordinator.add_config(
-                    cfg, preset_name=preset_name, shared_tasks=shared_tasks
-                )
+                if not self.task_list.configs.add(cfg, preset_name, shared_tasks):
+                    signalBus.info_bar_requested.emit(
+                        "error", self.tr("Failed to create configuration")
+                    )
+                    return
                 version_mismatch = dlg.get_share_version_mismatch()
                 if version_mismatch is not None:
                     shared_ver, target_ver = version_mismatch
@@ -215,9 +220,6 @@ class ConfigListToolBarWidget(BaseListToolBarWidget):
             signalBus.info_bar_requested.emit(
                 "warning", self.tr("Cannot delete the last configuration!")
             )
-            signalBus.info_bar_requested.emit(
-                "warning", self.tr("Cannot delete the last configuration!")
-            )
             return False
         cur = self.task_list.currentItem()
         if not cur:
@@ -232,11 +234,13 @@ class ConfigListToolBarWidget(BaseListToolBarWidget):
         if not cfg_id:
             return
         # 调用服务删除即可,视图通过信号刷新
-        self.service_coordinator.delete_config(cfg_id)
+        if not self.task_list.configs.delete(cfg_id):
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Failed to delete configuration")
+            )
 
 
 class TaskListToolBarWidget(BaseListToolBarWidget):
-
     def __init__(
         self,
         service_coordinator: ServiceCoordinator,
@@ -253,7 +257,10 @@ class TaskListToolBarWidget(BaseListToolBarWidget):
         # 取消选择全部按钮
         self.deselect_all_button.clicked.connect(self.deselect_all)
         # 添加按钮（使用 lambda 确保 idx 参数使用默认值 -2）
-        self.add_button.clicked.connect(lambda: self.add_task(-2))
+        self.add_button.clicked.connect(
+            lambda: self.add_task(self.task_list.rows.target)
+        )
+        self.task_list.insert_requested.connect(self.add_task)
         # 删除按钮
         self.delete_button.clicked.connect(self.remove_selected_task)
 
@@ -278,123 +285,31 @@ class TaskListToolBarWidget(BaseListToolBarWidget):
         """取消选择全部"""
         self.task_list.deselect_all()
 
-    def add_task(self, idx: int = -2):
-        """添加任务
-
-        Args:
-            idx: 插入位置索引，默认为-2（倒数第二个位置）
-        """
-        # 打开添加任务对话框
-        task_map = self.service_coordinator.tasks.default_option
-        interface = self.service_coordinator.tasks.interface
-        filtered_task_map = self._filter_task_map(task_map, interface)
-        if not filtered_task_map:
+    def add_task(self, target, after: str | None = None):
+        rows = self.task_list.rows
+        if target != rows.target or not rows.current:
+            return
+        available = rows.additions()
+        if not available:
             signalBus.info_bar_requested.emit(
                 "warning", self.tr("No available tasks to add.")
             )
             return
-        dlg = AddTaskDialog(
-            task_map=filtered_task_map,
-            interface=interface,
+        dialog = AddTaskDialog(
+            task_map=available,
+            interface=rows.interface,
             interface_path=self.service_coordinator.interface_api.path,
             parent=self.window(),
         )
-        if dlg.exec():
-            new_tasks = dlg.get_task_items()
-            for i, new_task in enumerate(new_tasks):
-                insert_idx = idx + i if idx >= 0 else idx
-                self.service_coordinator.modify_task(new_task, insert_idx)
-
-    def _filter_task_map(
-        self, task_map: dict[str, dict], interface: dict | None
-    ) -> dict[str, dict]:
-        """按资源/控制器能力筛选可添加的任务。"""
-        if not isinstance(task_map, dict):
-            return {}
-
-        interface = interface or {}
-
-        # 获取当前配置中的资源/控制器类型
-        current_resource_name = ""
-        current_controller_type = ""
-        try:
-            # 资源选项位于固定基础任务 `Resource`
-            resource_task = self.service_coordinator.tasks.get_task(_RESOURCE_)
-            if resource_task and isinstance(resource_task.task_option, dict):
-                current_resource_name = resource_task.task_option.get("resource", "")
-
-            # 控制器类型优先从固定基础任务 `Controller` 读取
-            controller_task = self.service_coordinator.tasks.get_task(_CONTROLLER_)
-            if controller_task and isinstance(controller_task.task_option, dict):
-                current_controller_type = controller_task.task_option.get(
-                    "controller_type", ""
+        if dialog.exec():
+            tasks = dialog.get_task_items()
+            if tasks and not rows.tasks.insert(target, tasks, after=after):
+                signalBus.info_bar_requested.emit(
+                    "warning", self.tr("Failed to add tasks")
                 )
-        except Exception:
-            pass
-
-        def _include(task_name: str) -> bool:
-            # 根据资源过滤任务
-            if current_resource_name or current_controller_type:
-                for task_def in interface.get("task", []):
-                    if task_def.get("name") != task_name:
-                        continue
-
-                    # --- controller 过滤（空=全显示） ---
-                    if current_controller_type:
-                        controllers = task_def.get("controller", None)
-                        if controllers not in (None, "", [], {}):
-                            allowed_ctrl: list[str] = []
-                            if isinstance(controllers, str):
-                                if controllers.strip():
-                                    allowed_ctrl = [controllers.strip()]
-                            elif isinstance(controllers, list):
-                                allowed_ctrl = [
-                                    str(x).strip()
-                                    for x in controllers
-                                    if x is not None and str(x).strip()
-                                ]
-                            # 非支持格式：默认全显示
-                            if allowed_ctrl:
-                                if (
-                                    str(current_controller_type).strip().lower()
-                                    not in {s.lower() for s in allowed_ctrl}
-                                ):
-                                    return False
-
-                    # --- resource 过滤（空=全显示） ---
-                    if current_resource_name:
-                        task_resources = task_def.get("resource", [])
-                        # 如果任务没有 resource 字段，或者 resource 为空列表，表示所有资源都可用
-                        if not task_resources:
-                            return True
-                        # 如果任务的 resource 列表包含当前资源，则显示
-                        if current_resource_name in task_resources:
-                            return True
-                        return False
-
-            return True
-
-        return {name: opts for name, opts in task_map.items() if _include(name)}
 
     def remove_selected_task(self):
-        cur = self.task_list.currentItem()
-        if not cur:
-            return
-        widget = self.task_list.itemWidget(cur)
-        if not widget or not isinstance(widget, TaskListItem):
-            return
-        task_id = widget.task.item_id if widget.task else None
-        if not task_id:
-            return
-        elif widget.task.is_base_task():
-            from app.common.signal_bus import signalBus
-
-            signalBus.info_bar_requested.emit(
-                "warning",
-                self.tr(
-                    "Base tasks (Resource, Post-Task) cannot be deleted (ID: {id})"
-                ).format(id=task_id),
-            )
-            return False
-        # 删除通过服务层执行，视图会通过fs系列信号刷新
-        self.service_coordinator.delete_task(task_id)
+        item = self.task_list.currentItem()
+        widget = self.task_list.itemWidget(item) if item else None
+        if isinstance(widget, TaskListItem) and not widget.task.base:
+            self.task_list.delete_task(widget.target, widget.task.item_id)

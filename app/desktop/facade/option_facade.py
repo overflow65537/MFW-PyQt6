@@ -14,6 +14,12 @@ class OptionFacade:
     def _bind(self, service: OptionService) -> None:
         self._service = service
 
+    def select_task(self, target, task_id: str) -> bool:
+        service = self._service
+        if not service.task_service.config_service.accepts(target, write=False):
+            return False
+        return service.select_task(task_id)
+
     @property
     def current_task_id(self) -> str | None:
         return self._service.current_task_id

@@ -4,10 +4,11 @@ from copy import deepcopy
 
 import jsonc
 
-from PySide6.QtCore import QObject, Qt, Slot
+from PySide6.QtCore import QObject, Qt, Slot, QTimer
 
-from app.core.item import ConfigItem, TaskItem
+from app.core.item import ConfigItem
 from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.contracts import StartResult
 from app.desktop.config_service import ConfigService
 from app.core.config.repository import ConfigLoadError, JsonConfigRepository
 from app.desktop.schedule_service import ScheduleService
@@ -44,10 +45,6 @@ class _RunnerUiSignalBridge(QObject):
     @Slot(str)
     def forward_set_window_title(self, title: str):
         signalBus.set_window_title.emit(title)
-
-    @Slot(str, str)
-    def forward_task_status_changed(self, task_id: str, status: str):
-        signalBus.task_status_changed.emit(task_id, status)
 
     @Slot(dict)
     def forward_task_flow_finished(self, payload: dict):
@@ -89,25 +86,38 @@ class _RunnerUiSignalBridge(QObject):
 class _CoreUiSignalBridge(QObject):
     """将编辑器的状态转发给视图。"""
 
-    def __init__(self, view_signals: ViewSignalBus):
+    def __init__(self, view_signals: ViewSignalBus, current):
         super().__init__()
         self._view_signals = view_signals
+        self._current = current
+
+    def _post(self, signal, *args, selection=False):
+        # Capture the originating binding synchronously, then let Qt repaint.
+        # Even returning to the same ID must invalidate an old form or row.
+        target, task_id = self._current()
+
+        def deliver():
+            active, selected = self._current()
+            if active == target and (not selection or task_id == selected):
+                signal.emit(*args)
+
+        QTimer.singleShot(0, self, deliver)
 
     @Slot(str)
     def forward_config_changed(self, config_id: str):
-        self._view_signals.config_changed.emit(config_id)
+        self._post(self._view_signals.config_changed, config_id)
 
     @Slot()
     def forward_options_loaded(self):
-        self._view_signals.options_loaded.emit()
+        self._post(self._view_signals.options_loaded, selection=True)
 
     @Slot(object)
     def forward_option_updated(self, payload: object):
-        self._view_signals.option_updated.emit(payload)
+        self._post(self._view_signals.option_updated, payload)
 
     @Slot(object)
     def forward_task_updated(self, task: object):
-        self._view_signals.task_modified.emit(task)
+        self._post(self._view_signals.task_modified, task)
 
     @Slot(list)
     def forward_schedules_changed(self, entries: list):
@@ -187,6 +197,8 @@ class ServiceCoordinator:
         )
         self._active_runtime_context = self._instances.get(self._config_service.current_config_id)
         self._config_service.prepare_activation = self._prepare_editor
+        self._config_service.is_busy = self.is_configuration_running
+        self._config_service.management_allowed = self._instances.can_manage_configs
         self._schedule_service = ScheduleService()
 
         self._configs = ConfigFacade(
@@ -197,7 +209,10 @@ class ServiceCoordinator:
         self._tasks = TaskFacade(self._task_service)
         self._options = OptionFacade(self._option_service)
         self._schedules = ScheduleFacade(self._schedule_service)
-        self._runtime = RuntimeFacade(lambda: self._active_runtime_context, self._instances)
+        self._runtime = RuntimeFacade(
+            lambda: self._active_runtime_context, self._instances,
+            manual_check=self._check_manual,
+        )
         self._interface_api = InterfaceFacade(
             self._interface_manager,
             lambda: self._interface_path,
@@ -205,7 +220,9 @@ class ServiceCoordinator:
         )
 
         self._runner_ui_bridge = _RunnerUiSignalBridge()
-        self._core_ui_bridge = _CoreUiSignalBridge(self._view_signals)
+        self._core_ui_bridge = _CoreUiSignalBridge(
+            self._view_signals, lambda: (self.tasks.target, self.options.current_task_id)
+        )
 
         # 连接信号
         self._connect_signals()
@@ -783,7 +800,6 @@ class ServiceCoordinator:
             (events.callback, bridge.forward_callback),
             (events.log_output, bridge.forward_log_output),
             (events.set_window_title, bridge.forward_set_window_title),
-            (events.task_status_changed, bridge.forward_task_status_changed),
             (events.task_flow_finished, bridge.forward_task_flow_finished),
             (events.log_clear_requested, bridge.forward_log_clear_requested),
             (events.info_bar_requested, bridge.forward_info_bar_requested),
@@ -840,19 +856,16 @@ class ServiceCoordinator:
         self._core_signals.editor_error.connect(self._show_editor_error)
         self._core_signals.config_changed.connect(
             self._core_ui_bridge.forward_config_changed,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._core_signals.options_loaded.connect(
             self._core_ui_bridge.forward_options_loaded,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._core_signals.option_updated.connect(
             self._core_ui_bridge.forward_option_updated,
-            Qt.ConnectionType.QueuedConnection,
         )
+        self._core_signals.task_removed.connect(self._view_signals.task_removed)
         self._core_signals.task_updated.connect(
             self._core_ui_bridge.forward_task_updated,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._schedule_service.schedules_changed.connect(
             self._core_ui_bridge.forward_schedules_changed,
@@ -935,6 +948,8 @@ class ServiceCoordinator:
             preset_name: 可选的预设名称。若指定且能找到预设，则仅物化 preset.task 中的任务（含 enabled/option）；否则按全 interface 物化。
             shared_tasks: 可选的分享任务列表。若指定则优先于 preset 用于初始化任务。
         """
+        if not self._config_service.can_manage_configs():
+            return ""
         interface = self._task_service.interface
         path = self._resolve_interface_path_from_bundle(config_item.bundle)
         if not path:
@@ -1075,7 +1090,7 @@ class ServiceCoordinator:
             logger.exception("从预设物化子配置后恢复当前配置失败")
 
     def delete_config(self, config_id: str) -> bool:
-        if self._instances.in_use(config_id):
+        if not self._config_service.can_manage_configs() or self._instances.in_use(config_id):
             return False
         try:
             ok = self._config_service.delete_config(config_id)
@@ -1099,55 +1114,15 @@ class ServiceCoordinator:
 
     # region 任务相关方法
 
-    def modify_task(self, task: TaskItem, idx: int = -2) -> bool:
-        """修改或添加任务：传入 TaskItem，如果列表中没有对应 id 的任务，根据idx参数插入到指定位置，否则更新对应任务
-
-        Args:
-            task: 任务对象
-            idx: 插入位置索引，默认为-2（倒数第二个位置）
-        """
-        ok = self._task_service.update_task(task, idx)
-        if ok:
-            self._view_signals.task_modified.emit(task)
-        return ok
-
-    def update_task_checked(self, task_id: str, is_checked: bool) -> bool:
-        """更新任务选中状态"""
-        return self.tasks.update_task_checked(task_id, is_checked)
-
-    def modify_tasks(self, tasks: List[TaskItem]) -> bool:
-        """批量修改/新增任务，成功后逐项发出 View 域更新事件。"""
-        if not tasks:
-            return True
-
-        ok = self._task_service.update_tasks(tasks)
-        if ok:
-            for task in tasks:
-                self._view_signals.task_modified.emit(task)
-        return ok
-
-    def delete_task(self, task_id: str) -> bool:
-        """删除任务，传入 task id，基础任务不可删除（通过特殊 id 区分）"""
-        config = self._config_service.get_current_config()
-        if not config:
-            return False
-        # 基础任务 id 以 r_ f_ 开头（资源和完成后操作）
-        base_prefix = ("r_", "f_")
-        for t in config.tasks:
-            if t.item_id == task_id and t.item_id.startswith(base_prefix):
-                return False
-        ok = self._task_service.delete_task(task_id)
-        if ok:
-            self._view_signals.task_removed.emit(task_id)
-        return ok
-
-    def select_task(self, task_id: str) -> bool:
-        """任务在配置激活时已初始化。"""
-        return self._option_service.select_task(task_id)
-
-    def reorder_tasks(self, new_order: List[str]) -> bool:
-        """任务顺序更改，new_order 为 task_id 列表（新顺序）"""
-        return self._task_service.reorder_tasks(new_order)
+    def _check_manual(self, key, task_id, target):
+        target = self.tasks.target if target is None else target
+        if key != target.config_id or not self._config_service.accepts(target, write=False):
+            return StartResult(key, False, "missing")
+        if task_id is not None:
+            current = self._config_service.get_config(key)
+            if not current or not any(t.item_id == task_id and not t.is_base_task() for t in current.tasks):
+                return StartResult(key, False, "task_missing")
+        return None
 
     # endregion
     def reinit(self):
@@ -1169,6 +1144,7 @@ class ServiceCoordinator:
             # 通知 UI 配置已更新
             current_config_id = self._config_service.current_config_id
             if current_config_id:
+                self._config_service.revision += 1
                 self._core_signals.config_changed.emit(current_config_id)
 
             logger.info("服务协调器重新初始化完成")

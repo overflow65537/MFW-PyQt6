@@ -13,6 +13,7 @@ class EditorSignals(QObject):
     # 任务相关信号
     tasks_loaded = Signal(object)  # List[TaskItem]
     task_updated = Signal(object)  # TaskItem
+    task_removed = Signal(str)
 
     # 选项相关信号
     options_loaded = Signal()  # 选项加载完成信号，不携带数据

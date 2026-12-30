@@ -5,9 +5,8 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import sys
-from typing import Any, Callable, Coroutine, List, Optional
+from typing import Any, Callable, List, Optional
 
 from app.common.config import cfg
 from app.utils.logger import logger
@@ -67,14 +66,14 @@ class GlobalHotkeyManager:
         self._loop = loop
         self._registered_hotkeys: List = []
         self._keyboard: Any = keyboard
-        self._start_factory: Callable[[], Coroutine[Any, Any, Any]] | None = None
-        self._stop_factory: Callable[[], Coroutine[Any, Any, Any]] | None = None
+        self._start_factory: Callable[[], object] | None = None
+        self._stop_factory: Callable[[], object] | None = None
         self._permission_available: bool | None = None  # None 表示未检测，True/False 表示检测结果
 
     def setup(
         self,
-        start_factory: Callable[[], Coroutine[Any, Any, Any]],
-        stop_factory: Callable[[], Coroutine[Any, Any, Any]],
+        start_factory: Callable[[], object],
+        stop_factory: Callable[[], object],
     ) -> None:
         """配置要调度的协程，并应用当前的配置值。"""
         self._start_factory = start_factory
@@ -170,7 +169,7 @@ class GlobalHotkeyManager:
         self,
         label: str,
         raw_combination: str,
-        coro_factory: Callable[[], Coroutine[Any, Any, Any]] | None,
+        coro_factory: Callable[[], object] | None,
     ) -> None:
         if not raw_combination:
             return
@@ -195,24 +194,21 @@ class GlobalHotkeyManager:
             logger.exception("注册全局快捷键失败 (%s): %s", label, exc)
 
     def _make_handler(
-        self, label: str, coro_factory: Callable[[], Coroutine[Any, Any, Any]]
+        self, label: str, coro_factory: Callable[[], object]
     ) -> Callable[[], None]:
-        def _handler():
-            if not self._loop:
-                return
+        def submit():
+            # The keyboard hook is on a native thread. Resolve the target and
+            # flush forms on qasync before scheduling any application work.
             try:
-                future = asyncio.run_coroutine_threadsafe(coro_factory(), self._loop)
+                result = coro_factory()
+                if asyncio.iscoroutine(result):
+                    asyncio.create_task(result)
+            except Exception:
+                logger.exception("Hotkey %s dispatch failed", label)
 
-                def _log_errors(f: concurrent.futures.Future[Any]) -> None:
-                    if f.cancelled():
-                        return
-                    exc = f.exception()
-                    if exc:
-                        logger.exception("Hotkey %s 触发时协程异常: %s", label, exc)
-
-                future.add_done_callback(_log_errors)
-            except Exception as exc:  # pragma: no cover
-                logger.exception("Hotkey %s 调度失败: %s", label, exc)
+        def _handler():
+            if self._loop and not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(submit)
 
         return _handler
 

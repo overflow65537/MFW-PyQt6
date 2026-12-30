@@ -391,6 +391,7 @@ class MainWindow(MSFluentWindow):
             self.service_coordinator,
             monitor_interface=self.MonitorInterface,
         )
+        self.run_controls = self.TaskInterface.run_controls
         self.addSubInterface(self.TaskInterface, FIF.CHECKBOX, self.tr("Task"))
 
         self.addSubInterface(
@@ -495,8 +496,8 @@ class MainWindow(MSFluentWindow):
             event_loop = None
         self._hotkey_manager = GlobalHotkeyManager(event_loop)
         self._hotkey_manager.setup(
-            start_factory=lambda: self.service_coordinator.runtime.run(),
-            stop_factory=lambda: self.service_coordinator.runtime.stop(),
+            start_factory=self.run_controls.start,
+            stop_factory=self.run_controls.stop,
         )
         signalBus.hotkey_shortcuts_changed.connect(self._reload_global_hotkeys)
 
@@ -908,24 +909,8 @@ class MainWindow(MSFluentWindow):
         self._switch_to_interface(getattr(self, "MonitorInterface", None))
 
     def _start_tasks_from_dashboard(self) -> None:
-        if self.service_coordinator.runtime.is_running:
-            signalBus.info_bar_requested.emit(
-                "warning", self.tr("Task flow is already running")
-            )
-            return
-
-        self._maybe_switch_home_to_task()
-
-        async def _start_flow():
-            try:
-                await self.service_coordinator.runtime.run()
-            except Exception as exc:
-                logger.error("首页 Start 按钮触发任务运行失败: %s", exc)
-                signalBus.info_bar_requested.emit(
-                    "error", self.tr("Failed to start task flow")
-                )
-
-        QTimer.singleShot(0, lambda: asyncio.create_task(_start_flow()))
+        if self.run_controls.start() is not None:
+            self._maybe_switch_home_to_task()
 
     def _set_initial_geometry(self):
         """在首次展示前恢复之前的窗口几何，或居中显示。"""

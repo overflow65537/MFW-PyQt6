@@ -640,6 +640,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
     def on_task_opened(self, task_id: str):
         # 点击释放可能发生在动画完成之前或之后，两种顺序都要处理。
         self._opened_task_id = task_id
+        self._opened_target = self.service_coordinator.tasks.target
         self._acknowledge_displayed_options()
 
     def _acknowledge_displayed_options(self):
@@ -652,7 +653,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             and self.option_form_widget.option_items
         ):
             visible = self.service_coordinator.options.get_visible_unread_options(task_id)
-            self.service_coordinator.tasks.mark_options_read(task_id, visible)
+            self.service_coordinator.tasks.mark_options_read(self._opened_target, task_id, visible)
 
     def update_form_from_structure(self, form_structure: dict, config=None):
         """

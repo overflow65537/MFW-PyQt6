@@ -20,10 +20,12 @@ class Preview:
 
 class RuntimeFacade:
     def __init__(
-        self, context_provider: Callable[[], RuntimeContext], manager: InstanceManager
+        self, context_provider: Callable[[], RuntimeContext], manager: InstanceManager,
+        *, manual_check: Callable | None = None,
     ):
         self._context_provider = context_provider
         self._manager = manager
+        self._manual_check = manual_check
 
     @property
     def context(self) -> RuntimeContext:
@@ -80,15 +82,23 @@ class RuntimeFacade:
 
     def request_start(
         self, config_id: str, task_id: str | None = None, *,
-        start_task_id: str | None = None, clear_logs: bool = False,
+        start_task_id: str | None = None, clear_logs: bool = False, target=None,
     ):
-        if not config_id or config_id != self.config_id:
+        rejection = self._check_manual(config_id, task_id or start_task_id, target)
+        if rejection is not None:
             async def rejected():
-                return StartResult(config_id, False, "missing")
+                return rejection
             return rejected()
         return self._manager.start_result(
             config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
         )
+
+    def _check_manual(self, key, task_id=None, target=None):
+        if not key or key != self.config_id:
+            return StartResult(key, False, "missing")
+        if self._manual_check:
+            return self._manual_check(key, task_id, target)
+        return None
 
     def run(
         self,
@@ -97,8 +107,14 @@ class RuntimeFacade:
         start_task_id: str | None = None,
         clear_logs: bool = False,
     ):
+        key = self.config_id
+        rejection = self._check_manual(key, task_id or start_task_id)
+        if rejection is not None:
+            async def rejected():
+                return False
+            return rejected()
         return self._manager.start(
-            self.config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
+            key, task_id, start_task_id=start_task_id, clear_logs=clear_logs
         )
 
     def restart(self):
@@ -106,7 +122,11 @@ class RuntimeFacade:
         context = self.context
         run = context.run_task
 
+        rejection = self._check_manual(context.config_id)
+
         async def restart_selected():
+            if rejection is not None:
+                return False
             if run is not None and context.run_task is run:
                 await context.stop(manual=True)
                 await asyncio.shield(run)

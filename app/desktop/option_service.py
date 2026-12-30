@@ -275,7 +275,7 @@ class OptionService:
             return False
 
         if self.current_task_id == _CONTROLLER_:
-            self.current_options = task.task_option
+            self.current_options = self.task_service.get_task(_CONTROLLER_).task_option
         if "controller_type" in accepted_changes:
             self.task_service.refresh_hidden_flags()
             self._refresh_current_task_form_structure()
@@ -449,7 +449,7 @@ class OptionService:
             return False
 
         if self.current_task_id == _CONTROLLER_:
-            self.current_options = task.task_option
+            self.current_options = self.task_service.get_task(_CONTROLLER_).task_option
         self.task_service.refresh_hidden_flags()
         self._refresh_current_task_form_structure()
         event_payload = dict(accepted_changes)

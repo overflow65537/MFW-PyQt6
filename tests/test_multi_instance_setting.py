@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 from app.common.config import cfg
 from app.desktop.contracts import RuntimeSnapshot, RuntimeState
+from app.presentation.task.config_list import ConfigListViewModel
 from app.presentation.task.run_controls import derive_run_controls
 from app.view.task_interface.components.list_widget import ConfigListWidget
 
@@ -35,10 +36,14 @@ class MultiInstanceSettingTests(unittest.TestCase):
         select_current = Mock()
         harness = SimpleNamespace(
             _permissions=None,
-            service_coordinator=SimpleNamespace(
-                select_config=Mock(return_value=False),
-                configs=SimpleNamespace(current_config_id="config-a"),
+            configs=ConfigListViewModel(
+                SimpleNamespace(current_config_id="config-a"),
+                activate=Mock(return_value=False),
+                state=Mock(),
+                add=Mock(),
+                remove=Mock(),
             ),
+            tr=str,
             _select_config_by_id=select_current,
         )
 
@@ -55,10 +60,14 @@ class MultiInstanceSettingTests(unittest.TestCase):
                     "config-a", RuntimeState.RUNNING, frozenset({"config-a"})
                 )
             ),
-            service_coordinator=SimpleNamespace(
-                select_config=select_config,
-                configs=SimpleNamespace(current_config_id="config-a"),
+            configs=ConfigListViewModel(
+                SimpleNamespace(current_config_id="config-a"),
+                activate=select_config,
+                state=Mock(),
+                add=Mock(),
+                remove=Mock(),
             ),
+            tr=str,
             _select_config_by_id=select_current,
         )
 

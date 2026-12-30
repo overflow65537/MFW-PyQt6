@@ -116,3 +116,25 @@ class RunControlsTests(IsolatedAsyncioTestCase):
             await asyncio.gather(self.vm.click(), return_exceptions=True)
             assert self.states[-1].enabled
         assert self.failures == [("A", "missing"), ("A", "failed")]
+
+    async def test_menu_commands_and_home_bind_before_navigation(self):
+        from app.desktop.contracts import EditorTarget
+
+        target = EditorTarget("A", 5)
+        await self.vm.start(target, "T", False)
+        self.runtime.request_start.assert_awaited_with(
+            "A", "T", start_task_id=None, target=target
+        )
+        await self.vm.start(target, "T", True)
+        self.runtime.request_start.assert_awaited_with(
+            "A", None, start_task_id="T", target=target
+        )
+        command = self.vm.start()
+        self.value = RuntimeSnapshot("B")
+        self.events.config_changed.emit("B")
+        await command
+        self.runtime.request_start.assert_awaited_with(
+            "A", None, start_task_id=None, target=None
+        )
+        assert self.vm.start(target, "T") is None
+        assert self.runtime.request_start.await_count == 3

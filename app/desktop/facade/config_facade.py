@@ -3,6 +3,7 @@ from typing import Any, Callable
 
 from app.desktop.facade._snapshot import snapshot
 from app.core.item import ConfigItem
+from app.core.config.repository import ConfigLoadError
 from app.desktop.config_service import ConfigService, JsonConfigRepository
 
 
@@ -44,7 +45,33 @@ class ConfigFacade:
         return self._service.save_config(config_id, snapshot(config))
 
     def rename_config(self, config_id: str, new_name: str) -> bool:
-        return self._service.rename_config(config_id, new_name)
+        return self._service.can_manage_configs() and self._service.rename_config(config_id, new_name)
+
+    def icon(self, config_id: str) -> str | None:
+        from app.desktop.interface_manager import InterfaceManager
+
+        try:
+            item = self._service.get_config(config_id)
+            if not item or not item.bundle or not self._interface_file_finder:
+                return None
+            base = Path(self._service.get_bundle(item.bundle)["path"]).resolve()
+            path = self._interface_file_finder(base)
+            data = InterfaceManager().preview_interface(path) if path else {}
+            icon = data.get("icon")
+            if isinstance(icon, str) and icon and (base / icon).is_file():
+                return str(base / icon)
+        except (OSError, KeyError, TypeError, ValueError, ConfigLoadError):
+            return None
+        return None
+
+    def share(self, config_id: str) -> str:
+        from app.utils.config_share import encode_config_tasks, resolve_bundle_resource_version
+
+        config = self._service.get_config(config_id)
+        if not config or not config.bundle:
+            raise ValueError("Missing configuration or resource")
+        version = resolve_bundle_resource_version(self._service, config.bundle)
+        return encode_config_tasks(config, bundle=config.bundle, resource_version=version)
 
     def list_bundles(self) -> list[str]:
         return list(self._service.list_bundles())

@@ -109,6 +109,11 @@ class InstanceManager:
             bool(cfg.get(cfg.multi_instance_enabled)), unavailable, self.editing_blocked,
         )
 
+    def can_manage_configs(self) -> bool:
+        return not (self.closing or self.migrating or self.editing_blocked) and (
+            cfg.get(cfg.multi_instance_enabled) or not self.running()
+        )
+
     def can_change_modes(self) -> bool:
         return not (self.running() or self.migrating or self._stopping or self.closing)
 

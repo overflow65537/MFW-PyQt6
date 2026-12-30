@@ -84,9 +84,6 @@ class SignalBus(QObject):
     check_auto_run_after_update_cancel = Signal()  # 更新取消后检查是否需要自动运行
     all_updates_completed = Signal()  # 所有更新（设置更新 + bundle更新）完成
 
-    # 任务状态信号
-    task_status_changed = Signal(str, str)  # (task_id, status) status: "running", "completed", "failed", "restart_success", "waiting"
-
     # 任务流结束信号：无论正常结束/异常/手动停止/中止，都会在任务流退出时发射
     # payload: dict（包含原因/标志位等，字段可扩展）
     task_flow_finished = Signal(dict)

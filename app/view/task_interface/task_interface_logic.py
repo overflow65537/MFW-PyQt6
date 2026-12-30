@@ -27,6 +27,7 @@ class TaskInterface(UI_TaskInterface, QWidget):
         self.run_controls.changed.connect(self._render_run_controls)
         self.run_controls.rejected.connect(self._show_run_error)
         self.start_bar.run_button.clicked.connect(self.run_controls.click)
+        self.task_info.task_list.run_requested.connect(self.run_controls.start)
         self.destroyed.connect(self.run_controls.unbind)
         self.run_controls.bind()
 
@@ -69,6 +70,8 @@ class TaskInterface(UI_TaskInterface, QWidget):
             )
         if reason == "single_instance":
             return self.tr("Stop the running configuration first.")
+        if reason == "task_missing":
+            return self.tr("Task not found")
         if reason == "missing":
             return self.tr("Configuration not found")
         if reason == "running":
@@ -93,12 +96,12 @@ class TaskInterface(UI_TaskInterface, QWidget):
         button.setIcon(FIF.CLOSE if stop else FIF.PLAY)
         button.setEnabled(state.enabled)
         button.setToolTip(self._run_reason(state.reason))
-        self._set_task_list_editable(state.editable)
+        self._set_task_list_editable(state.editable, not stop and state.enabled)
         self.option_panel.set_editable(state.editable)
         self.config_selection.render_permissions(state)
 
-    def _set_task_list_editable(self, enabled: bool):
-        self.task_info.task_list.set_editable(enabled)
+    def _set_task_list_editable(self, enabled: bool, can_start: bool):
+        self.task_info.task_list.set_editable(enabled, can_start)
         for button in (
             self.task_info.add_button,
             self.task_info.delete_button,

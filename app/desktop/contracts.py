@@ -34,3 +34,11 @@ class StartResult:
 
     def __bool__(self):
         return self.accepted
+
+
+@dataclass(frozen=True, slots=True)
+class EditorTarget:
+    """A single editor lifetime. Selecting A again creates a different target."""
+
+    config_id: str
+    revision: int

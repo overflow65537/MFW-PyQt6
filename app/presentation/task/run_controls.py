@@ -10,6 +10,7 @@ from app.desktop.contracts import RuntimeSnapshot, RuntimeState, StartResult
 
 logger = logging.getLogger(__name__)
 
+
 @dataclass(frozen=True, slots=True)
 class RunControlsState:
     config_id: str
@@ -93,16 +94,46 @@ class RunControlsViewModel(QObject):
         key = (state.config_id, state.action)
         if (shown.config_id, shown.action) != key:
             return None
-        try:
-            command = (
-                self._runtime.stop()
-                if state.action == "stop"
-                else self._runtime.request_start(state.config_id, clear_logs=True)
+        if state.action == "start":
+            return self._submit(
+                key,
+                lambda: self._runtime.request_start(state.config_id, clear_logs=True),
             )
+        return self._submit(key, self._runtime.stop)
+
+    def start(self, target=None, task_id=None, from_here=False):
+        """Home, hotkeys and the context menu keep the existing logs."""
+        self.refresh()
+        state = self.state
+        if target is not None and state.config_id != target.config_id:
+            return None
+        if not state.enabled or state.action != "start":
+            if state.reason != "pending":
+                self.rejected.emit(state.config_id, state.reason or "running")
+            return None
+        return self._submit(
+            (state.config_id, "start"),
+            lambda: self._runtime.request_start(
+                state.config_id,
+                None if from_here else task_id,
+                start_task_id=task_id if from_here else None,
+                target=target,
+            ),
+        )
+
+    def stop(self):
+        self.refresh()
+        if self.state.enabled and self.state.action == "stop":
+            return self._submit((self.state.config_id, "stop"), self._runtime.stop)
+        return None
+
+    def _submit(self, key, factory):
+        try:
+            command = factory()
             task = asyncio.create_task(command)
         except Exception:
             logger.exception("Could not submit desktop command")
-            self.rejected.emit(state.config_id, "failed")
+            self.rejected.emit(key[0], "failed")
             return None
         self._pending[key] = task
         task.add_done_callback(lambda done: self._finished(key, done))

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.common.constants import POST_ACTION, _CONTROLLER_, _RESOURCE_
 from app.core.item import TaskItem
+from app.presentation.task.task_list import task_row
 from app.view.task_interface.components.list_item import TaskListItem
 from qfluentwidgets import FluentIcon as FIF
 
@@ -44,7 +45,7 @@ class TestTaskListOptionSummary(unittest.TestCase):
             is_checked=True,
             task_option=task_option,
         )
-        widget = TaskListItem(task, interface=_INTERFACE)
+        widget = TaskListItem(task_row(task, _INTERFACE))
         self.addCleanup(widget.close)
         return widget
 

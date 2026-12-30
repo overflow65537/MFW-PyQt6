@@ -162,11 +162,10 @@ def sample(args):
             assert before != repo.load_config("A")
             results["toggle"] = dict(counts)
             c.view_signals.task_modified.disconnect(changed)
-            full = c.tasks.get_tasks()
             visible = rows._collect_task_items()
             visible[-2:] = reversed(visible[-2:])
             start = perf_counter()
-            assert c.reorder_tasks(rows._build_reorder_sequence(full, visible))
+            assert rows.rows.reorder([t.item_id for t in visible])
             stamp("reorder", start)
             start = perf_counter()
             for i in range(100):

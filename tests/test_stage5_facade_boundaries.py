@@ -105,7 +105,7 @@ class ScheduleBoundaryTests(unittest.TestCase):
 
     def test_schedule_changes_are_copied_to_view_signal_bus(self):
         view_signals = ViewSignalBus()
-        bridge = _CoreUiSignalBridge(view_signals)
+        bridge = _CoreUiSignalBridge(view_signals, lambda: (None, None))
         received: list[list[ScheduleEntry]] = []
         view_signals.schedules_changed.connect(received.append)
         entry = ScheduleEntry.from_dict(

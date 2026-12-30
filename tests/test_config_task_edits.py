@@ -190,17 +190,20 @@ def test_form_and_task_execution_omit_nested_options_for_other_resources(service
 
 
 def test_task_visibility_survives_cache_replacement(services):
-    from app.view.task_interface.components.list_widget import TaskDragListWidget
+    from app.presentation.task.task_list import is_visible
 
     _, tasks, options = services
     tasks.interface["task"][0]["resource"] = ["b"]
     task = tasks.get_tasks()[3]
-    assert tasks.update_task_checked(task.item_id, True)
+    target = tasks.config_service.target
+    assert not tasks.set_checked(target, [task.item_id], True)
+    assert tasks.update_task(deepcopy(task))
     assert tasks.get_task(task.item_id).is_hidden
-    assert not TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))
+    assert not is_visible(tasks.get_task(task.item_id), False)
     assert options.update_resource_selection("B")
-    assert tasks.reorder_tasks([task.item_id])
-    assert TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))
+    order = [t.item_id for t in tasks.get_tasks()]
+    assert tasks.reorder_tasks(target, order, order)
+    assert is_visible(tasks.get_task(task.item_id), False)
 
 
 def test_reading_another_bundle_does_not_migrate_with_active_interface(services):

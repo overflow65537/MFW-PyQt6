@@ -8,10 +8,11 @@ from PySide6.QtCore import QCoreApplication
 from app.utils.logger import logger
 from app.common.constants import _RESOURCE_
 from app.core.config.prepare import ConfigDefaults
-from app.core.config.repository import JsonConfigRepository
+from app.core.config.repository import JsonConfigRepository, ConfigLoadError
 from app.core.utils.active_options import merge_option_edits
 from app.core.item import ConfigItem
 from app.desktop.signals import EditorSignals
+from app.desktop.contracts import EditorTarget
 
 
 def initialize_index(repo: JsonConfigRepository) -> None:
@@ -38,6 +39,24 @@ class ConfigService(ConfigDefaults):
     """配置服务实现"""
 
     editing_blocked = False
+    revision = 0
+    is_busy: Callable[[str], bool] | None = None
+    management_allowed: Callable[[], bool] | None = None
+
+    def can_manage_configs(self):
+        return not self.editing_blocked and (
+            self.management_allowed is None or self.management_allowed()
+        )
+
+    @property
+    def target(self) -> EditorTarget:
+        return EditorTarget(self.current_config_id, self.revision)
+
+    def accepts(self, target: EditorTarget, *, write: bool = True) -> bool:
+        if self.editing_blocked or not target.config_id or self.target != target:
+            return False
+        return not (write and self.is_busy and self.is_busy(target.config_id))
+
     prepare_activation: Callable[[str], Callable[[], None]] | None = None
 
     @staticmethod
@@ -207,12 +226,14 @@ class ConfigService(ConfigDefaults):
         candidate["curr_config_id"] = value
         if not self._replace_index(candidate):
             return False
+        self.revision += 1
         try:
             if activate:
                 activate()
             elif self._config_changed_callback:
                 self._config_changed_callback(value)
         except Exception:
+            self.revision -= 1
             logger.exception("Failed to activate configuration %s", value)
             if not self._replace_index(previous):
                 self.editing_blocked = True
@@ -312,7 +333,9 @@ class ConfigService(ConfigDefaults):
         return ""
 
     def update_config(self, config_id: str, config_data: ConfigItem) -> bool:
-        """更新配置"""
+        """更新配置，过期编辑不能重新创建已删除的配置。"""
+        if config_id not in self._main_config.get("config_list", []):
+            return False
         return self.save_config(config_id, config_data)
 
     def _interface_options(self) -> Dict[str, Any]:
@@ -391,7 +414,11 @@ class ConfigService(ConfigDefaults):
             return []
         configs = []
         for config_id in self._main_config.get("config_list", []):
-            config_data = self.repo.load_config(config_id)
+            try:
+                config_data = self.repo.load_config(config_id)
+            except ConfigLoadError:
+                # A damaged inactive configuration must not break the whole page.
+                config_data = {"name": config_id}
             if config_data:
                 # 只返回概要信息，不包含任务详情
                 summary = {"item_id": config_id, "name": config_data.get("name", "")}

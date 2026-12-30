@@ -148,11 +148,12 @@ def _exercise_window():
             selected = rows.currentItem()
             current_id = rows.itemWidget(selected).task.item_id
             assert c.options.current_task_id == current_id
-            assert c.modify_task(TaskItem("Daily", "extra", False, {}))
+            assert c.tasks.insert(c.tasks.target, [TaskItem("Daily", "extra", False, {})])
+            await wait_for(lambda: "extra" in rows._task_widgets, "task inserted")
             assert rows.currentItem() == selected
             assert c.options.current_task_id == current_id
             assert rows.delegate.selectedRows == {rows.currentRow()}
-            assert c.delete_task("extra")
+            assert c.tasks.remove(c.tasks.target, "extra")
             assert rows.delegate.selectedRows == {rows.currentRow()}
             task_page = w.TaskInterface
             start = task_page.start_bar.run_button

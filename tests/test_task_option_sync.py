@@ -18,7 +18,7 @@ from app.common.constants import _RESOURCE_
 from app.desktop.facade.option_facade import OptionFacade
 from app.desktop.facade.task_facade import TaskFacade
 from app.core.item import ConfigItem, TaskItem
-from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.signals import EditorSignals, ViewSignalBus, RuntimeSignals
 from app.desktop.config_service import ConfigService, JsonConfigRepository
 from app.desktop.option_service import OptionService
 from app.desktop.task_service import TaskService
@@ -268,7 +268,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             service.on_config_changed(self.config_id)
             service.reload_interface(self.interface)
             save.assert_called_once()
-        self.assertTrue(service.update_task_checked("t1", False))
+        self.assertTrue(service.set_checked(self.configs.target, ["t1"], False))
         self.assertEqual(["collect"], service.get_task("t1").unread_options)
         self.assertTrue(service.mark_options_read("t1", ["collect"]))
         self.assertFalse(service.mark_options_read("t1", ["collect"]))
@@ -364,10 +364,8 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             tasks=TaskFacade(service),
             options=OptionFacade(options),
             view_signals=signals,
-            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None),
+            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None, events=RuntimeSignals()),
             interface_api=SimpleNamespace(data=self.interface),
-            select_task=options.select_task,
-            update_task_checked=service.update_task_checked,
         )
         rows = TaskDragListWidget(coordinator)
         panel = OptionWidget(coordinator)

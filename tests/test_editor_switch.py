@@ -1,42 +1,14 @@
 """A failed switch cannot publish a partially initialized editor or lose the old index."""
 
-import asyncio
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
-from core_case import fake_native, write_case
+from core_case import write_case
 from PySide6.QtWidgets import QApplication
 
 from app.core.item import ConfigItem
 from app.desktop.config_service import ConfigService
-from app.desktop.coordinator import ServiceCoordinator
 from app.desktop.signals import EditorSignals
-
-
-@pytest.fixture
-def editor(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    app = QApplication.instance() or QApplication([])
-    for name in "AB":
-        repo = write_case(tmp_path, name)
-    index = repo.load_main_config()
-    index["curr_config_id"] = "A"
-    repo.save_main_config(index)
-    with (
-        patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
-        patch("app.desktop.coordinator.ScheduleService") as schedule,
-    ):
-        schedule.return_value.schedules_changed = Mock()
-        c = ServiceCoordinator(repo.main_config_path)
-        assert c.select_task("T")
-        app.processEvents()
-        signals = []
-        c.view_signals.config_changed.connect(signals.append)
-        try:
-            yield c, repo, signals
-        finally:
-            asyncio.run(c.close())
-            app.processEvents()
 
 
 @pytest.mark.parametrize(
@@ -70,7 +42,7 @@ def test_switch_failure_keeps_previous_editor(editor, failure, tmp_path):
     assert c.configs.current_config_id == c.runtime.config_id == "A"
     assert c.options.current_task_id == "T" and c.runtime.monitor is old
     assert c.interface_api.data["name"] == c.tasks.interface["name"] == "project A"
-    assert c.update_task_checked("T", False)
+    assert c.tasks.set_checked(c.tasks.target, ["T"], False)
     assert not next(t for t in repo.get("A").tasks if t.item_id == "T").is_checked
 
 
@@ -102,7 +74,7 @@ def test_failed_rollback_blocks_edits(editor):
     QApplication.processEvents()
     assert not signals
     assert c.runtime.snapshot().editing_blocked
-    assert not c.update_task_checked("T", False)
+    assert not c.tasks.set_checked(c.tasks.target, ["T"], False)
     assert not c.select_config("B")
 
 

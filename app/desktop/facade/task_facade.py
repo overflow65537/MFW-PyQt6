@@ -3,6 +3,7 @@ from typing import Any
 from app.desktop.facade._snapshot import snapshot
 from app.core.item import TaskItem
 from app.desktop.task_service import TaskService
+from app.desktop.contracts import EditorTarget
 
 
 class TaskFacade:
@@ -31,14 +32,28 @@ class TaskFacade:
     def has_visible_pretask(self) -> bool:
         return self._service.has_visible_pretask()
 
-    def update_task_checked(self, task_id: str, is_checked: bool) -> bool:
-        return self._service.update_task_checked(task_id, is_checked)
+    @property
+    def target(self) -> EditorTarget:
+        return self._service.config_service.target
 
-    def mark_options_read(self, task_id: str, names: list[str]) -> bool:
+    def set_checked(self, target: EditorTarget, ids: list[str], checked: bool) -> bool:
+        return self._service.set_checked(target, ids, checked)
+
+    def mark_options_read(self, target: EditorTarget, task_id: str, names: list[str]) -> bool:
+        if not self._service.config_service.accepts(target, write=False):
+            return False
         return self._service.mark_options_read(task_id, names)
 
-    def update_task(self, task: TaskItem, idx: int = -2) -> bool:
-        return self._service.update_task(snapshot(task), idx)
+    def insert(self, target: EditorTarget, tasks: list[TaskItem], after: str | None = None) -> bool:
+        return self._service.insert_tasks(target, snapshot(tasks), after)
+
+    def remove(self, target: EditorTarget, task_id: str) -> bool:
+        if not self._service.config_service.accepts(target):
+            return False
+        return self._service.delete_task(task_id)
+
+    def reorder(self, target: EditorTarget, previous: list[str], order: list[str]) -> bool:
+        return self._service.reorder_tasks(target, previous, order)
 
     def build_speedrun_config(
         self,

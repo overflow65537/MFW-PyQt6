@@ -1,6 +1,7 @@
 import unittest
 
 from app.core.item import ConfigItem, TaskItem
+from app.desktop.contracts import EditorTarget
 from app.desktop.signals import EditorSignals
 from app.desktop.config_service import ConfigService
 from app.desktop.task_service import TaskService
@@ -12,6 +13,9 @@ class _ConfigStore:
         self.current_config_id = config.item_id
         self.config = config
         self.update_calls = 0
+
+    def accepts(self, target):
+        return target == EditorTarget(self.current_config_id, 1)
 
     def get_config(self, config_id: str):
         return self.config if config_id == self.config.item_id else None
@@ -29,12 +33,13 @@ class Stage4ServiceCommandTests(unittest.TestCase):
         store = _ConfigStore(config)
         service = TaskService.__new__(TaskService)
         service.config_service = store
+        service.interface = {"task": [{"name": "demo"}]}
         service.current_tasks = [task]
         service.signal_bus = EditorSignals()
         received: list[TaskItem] = []
         service.signal_bus.task_updated.connect(received.append)
 
-        self.assertTrue(service.update_task_checked("task-1", True))
+        self.assertTrue(service.set_checked(EditorTarget("config-1", 1), ["task-1"], True))
 
         self.assertEqual(1, store.update_calls)
         self.assertTrue(store.config.tasks[0].is_checked)
@@ -89,21 +94,12 @@ class _Checkbox:
         self.checked = checked
 
 
-class _TaskFacade:
-    def __init__(self, task: TaskItem):
-        self.task = task
+class _Rows:
+    def __init__(self):
+        self.calls = []
 
-    def get_task(self, task_id: str):
-        return self.task if task_id == self.task.item_id else None
-
-
-class _Coordinator:
-    def __init__(self, task: TaskItem):
-        self.tasks = _TaskFacade(task)
-        self.calls: list[tuple[str, bool]] = []
-
-    def update_task_checked(self, task_id: str, checked: bool) -> bool:
-        self.calls.append((task_id, checked))
+    def set_checked(self, target, keys, checked):
+        self.calls.append((target, keys, checked))
         return False
 
 
@@ -111,20 +107,20 @@ class Stage4ViewCommandTests(unittest.TestCase):
     def test_checkbox_failure_rolls_back_without_recursive_signal(self):
         task = TaskItem("demo", "task-1", False, {})
         checkbox = _Checkbox()
-        coordinator = _Coordinator(task)
-        widget = type("_Widget", (), {"checkbox": checkbox})()
+        rows = _Rows()
+        widget = type("_Widget", (), {"checkbox": checkbox, "task": task, "target": "A"})()
         view = type(
             "_View",
             (),
             {
-                "service_coordinator": coordinator,
+                "rows": rows, "_editable": True,
                 "_task_widgets": {"task-1": widget},
             },
         )()
 
-        TaskDragListWidget._on_task_checkbox_changed(view, "task-1", True)
+        TaskDragListWidget._on_task_checkbox_changed(view, "A", "task-1", True)
 
-        self.assertEqual([("task-1", True)], coordinator.calls)
+        self.assertEqual([("A", ["task-1"], True)], rows.calls)
         self.assertFalse(checkbox.checked)
         self.assertEqual([True, False], checkbox.block_calls)
 
