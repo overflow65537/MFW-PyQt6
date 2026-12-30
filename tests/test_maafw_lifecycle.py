@@ -97,6 +97,39 @@ class MaaFWLifecycleTests(unittest.TestCase):
         self.assertIsNone(runtime.controller)
         self.assertEqual(1, controller.inactive_calls)
 
+    def test_release_attempts_all_cleanup_after_sink_and_agent_failures(self):
+        fw = MaaFW()
+        tasker = fw.tasker = Mock(running=False)
+        fw._task_sinks = (1, 2, object(), object())
+        tasker.remove_context_sink.side_effect = RuntimeError("context")
+        fw.agents = Mock()
+        fw.agents.close.side_effect = RuntimeError("agent")
+        controller = fw.controller = _Controller()
+        resource = fw.resource = Mock()
+        fw._load_sink = 3
+        resource.remove_sink.side_effect = RuntimeError("resource")
+        with self.assertRaises(ExceptionGroup) as caught:
+            fw.release()
+        self.assertEqual(3, len(caught.exception.exceptions))
+        tasker.remove_sink.assert_called_once_with(2)
+        fw.agents.close.assert_called_once()
+        resource.clear.assert_called_once()
+        self.assertEqual(1, controller.inactive_calls)
+        self.assertIsNone(fw._task_sinks)
+        self.assertIsNone(fw.tasker)
+        self.assertIsNone(fw.resource)
+        self.assertIsNone(fw._load_sink)
+
+    def test_failed_resource_clear_is_reported_and_preview_stays_connected(self):
+        fw = MaaFW()
+        fw.resource = Mock()
+        fw.resource.clear.return_value = False
+        controller = fw.controller = _Controller()
+        with self.assertRaises(ExceptionGroup):
+            fw.release(keep_controller=True)
+        self.assertIs(controller, fw.controller)
+        self.assertIsNone(fw.resource)
+
     def test_stop_before_post_never_submits(self):
         fw = MaaFW()
         fw.tasker = Mock()

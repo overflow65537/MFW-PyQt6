@@ -82,32 +82,36 @@ class TaskRunResult(str, Enum):
 
 _init_lock = threading.Lock()
 _initialized = False
+_cache_limit_mb = 0
+_save_draw = None
 
 
 def configure_process(
     workdir: Path, cache_limit_mb: int = 0, save_draw: bool = False
 ) -> None:
     """Toolkit and the recognition cache are process-wide, not Tasker properties."""
-    global _initialized
+    global _initialized, _cache_limit_mb, _save_draw
     with _init_lock:
         if not _initialized:
             Toolkit.init_option(str(workdir))
             Tasker.set_stdout_level(LoggingLevelEnum.Off)
-            apply_reco_image_cache_limit(cache_limit_mb)
-            Tasker.set_save_draw(save_draw)
             _initialized = True
+        # These are live process settings shared by previews and every Tasker.
+        if cache_limit_mb != _cache_limit_mb and apply_reco_image_cache_limit(
+            cache_limit_mb
+        ):
+            _cache_limit_mb = cache_limit_mb
+        if save_draw != _save_draw and Tasker.set_save_draw(save_draw):
+            _save_draw = save_draw
 
 
 def apply_reco_image_cache_limit(limit_mb: int) -> bool | None:
-    """按配置设置 MaaFw 识别图缓存字节上限；0 表示不限制，不调用原生接口。
-
-    返回 None 表示未调用（不限制或接口不可用），否则返回原生调用结果。
-    """
+    """按配置设置 MaaFw 识别图缓存字节上限，0 用于取消先前的限制。"""
     try:
         limit_mb = int(limit_mb)
     except (TypeError, ValueError):
-        limit_mb = 0
-    if limit_mb <= 0:
+        return None
+    if limit_mb < 0:
         return None
     setter = getattr(Tasker, "set_reco_image_cache_bytes", None)
     if not callable(setter):
@@ -670,10 +674,12 @@ class MaaFW:
         if self._task_sinks is None:
             return
         context_id, sink_id, *_ = self._task_sinks
-        if context_id is not None:
-            self.tasker.remove_context_sink(context_id)
-        if sink_id is not None:
-            self.tasker.remove_sink(sink_id)
+        try:
+            if context_id is not None:
+                self.tasker.remove_context_sink(context_id)
+        finally:
+            if sink_id is not None:
+                self.tasker.remove_sink(sink_id)
         self._task_sinks = None
 
     def run_task(
@@ -767,21 +773,39 @@ class MaaFW:
 
     def release(self, *, keep_controller: bool = False) -> None:
         """Release only after every in-flight operation has returned."""
+        errors = []
+
+        def attempt(action, *args):
+            try:
+                return action(*args)
+            except Exception as exc:
+                errors.append(exc)
+
         with self._lifecycle_lock:
-            self.wait_stopped()
-            self._detach_task_sinks()
-            self.agents.close()
+            try:
+                self.wait_stopped()
+            except Exception as exc:
+                # A stop RPC can fail even though the original task finished.
+                if not self._returned.is_set() or (self.tasker and self.tasker.running):
+                    raise
+                errors.append(exc)
+            attempt(self._detach_task_sinks)
+            attempt(self.agents.close)
             self.tasker = None
+            self._task_sinks = None
             if self.resource is not None:
                 if self._load_sink is not None:
-                    self.resource.remove_sink(self._load_sink)
+                    attempt(self.resource.remove_sink, self._load_sink)
                     self._load_sink = None
-                self.resource.clear()
+                if attempt(self.resource.clear) is False:
+                    errors.append(CoreError("RESOURCE_CLEAR_FAILED"))
                 self.resource = None
             self._resource_sink = None
             self._stop_job = None
             if not keep_controller:
-                self.deactivate_controller()
+                attempt(self.deactivate_controller)
+        if errors:
+            raise ExceptionGroup("Native cleanup failed", errors)
 
     def has_cached_image_error(self) -> bool:
         if self.cached_image_failed:

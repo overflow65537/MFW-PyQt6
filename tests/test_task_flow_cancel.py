@@ -131,6 +131,7 @@ class TaskFlowCancellationTests(CoreCase):
         task.cancel()
         await self.wait_for(posted)
         try:
+            task.cancel()
             self.assertEqual("CONFIG_BUSY", (await self.make_core().run()).code)
             self.assertFalse(task.done())
         finally:
@@ -140,6 +141,15 @@ class TaskFlowCancellationTests(CoreCase):
         self.native.release.assert_called_once()
         with self.repo.execution("A"):
             pass
+
+    async def test_cancellation_after_operation_clears_current_run(self):
+        waiter = asyncio.create_task(self.core.run())
+        await asyncio.sleep(0)
+        # Cancel after _execute clears _operation, before the waiter resumes.
+        self.core._operation.add_done_callback(lambda _: waiter.cancel())
+        with self.assertRaises(asyncio.CancelledError):
+            await waiter
+        self.assertEqual(Outcome.SUCCEEDED, (await self.core.run()).outcome)
 
     async def test_saturated_task_pool_can_stop_both_and_blocking_cleanup_cannot_delay_other(
         self,

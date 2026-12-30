@@ -206,6 +206,29 @@ class DeviceSessionTests(unittest.IsolatedAsyncioTestCase):
         await closing
         self.native.deactivate_controller.assert_called_once()
 
+    async def test_repeated_cancellation_waits_for_capture_before_disconnect(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def capture():
+            entered.set()
+            release.wait(4)
+            return np.zeros((10, 15, 3), np.uint8)
+
+        self.native.screencap_test.side_effect = capture
+        task = asyncio.create_task(self.device.capture(spec()))
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            for _ in range(3):
+                task.cancel()
+                await asyncio.sleep(0)
+            self.assertIsNotNone(self.device.connection_id)
+            self.native.deactivate_controller.assert_not_called()
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.native.deactivate_controller.assert_called_once()
+
     async def test_disconnect_ends_subscriptions_without_stopping_a_run(self):
         self.native.screencap_test.side_effect = RuntimeError("lost")
         await self.device.acquire_run(spec(), asyncio.Event())

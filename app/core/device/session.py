@@ -13,6 +13,7 @@ from PIL import Image
 from app.core.device.connection import Connector
 from app.core.model import CoreError
 from app.core.plan import DeviceSpec
+from app.core.runner.executors import finish_before_cancel
 from app.core.runner.maafw import MaaFW
 
 
@@ -66,16 +67,6 @@ def _encode(image: Image.Image) -> bytes:
     output = BytesIO()
     image.save(output, "PNG")
     return output.getvalue()
-
-
-async def _finish(awaitable):
-    """Cancellation cannot release the I/O lock while native code still runs."""
-    task = asyncio.ensure_future(awaitable)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await asyncio.shield(task)
-        raise
 
 
 class DeviceSession:
@@ -188,9 +179,11 @@ class DeviceSession:
     ) -> Subscription:
         subscription = Subscription(self)
         try:
-            await _finish(self._subscribe(spec, subscription, connection_id))
+            await finish_before_cancel(
+                self._subscribe(spec, subscription, connection_id)
+            )
         except asyncio.CancelledError:
-            await subscription.close()
+            await finish_before_cancel(subscription.close())
             raise
         return subscription
 
@@ -204,7 +197,7 @@ class DeviceSession:
                 self._wake.set()
                 self.latest = None
                 if not self._running:
-                    await _finish(self._disconnect())
+                    await finish_before_cancel(self._disconnect())
 
     def _end_subscriptions(self):
         for subscriber in self._subscribers:
@@ -216,7 +209,7 @@ class DeviceSession:
     async def _read(self) -> Frame:
         if not self.connection_id:
             raise CoreError("DEVICE_NOT_CONNECTED")
-        image = await _finish(asyncio.to_thread(_capture, self.native))
+        image = await finish_before_cancel(asyncio.to_thread(_capture, self.native))
         self._number += 1
         return Frame(self.connection_id, self._number, time.monotonic(), image)
 
@@ -225,11 +218,13 @@ class DeviceSession:
         async with self._operation:
             try:
                 if spec:
-                    await _finish(self._connect(spec, self._close_requested))
+                    await finish_before_cancel(
+                        self._connect(spec, self._close_requested)
+                    )
                 return await self._read()
             finally:
                 if not self._running and not self._subscribers:
-                    await _finish(self._disconnect())
+                    await finish_before_cancel(self._disconnect())
 
     async def snapshot(self) -> bytes | None:
         if not self.connection_id:
@@ -280,7 +275,9 @@ class DeviceSession:
             width, height = self.latest.size
             if not (0 <= x < width and 0 <= y < height):
                 raise CoreError("INVALID_COORDINATES")
-            return await _finish(asyncio.to_thread(self.native.click, x, y))
+            return await finish_before_cancel(
+                asyncio.to_thread(self.native.click, x, y)
+            )
 
     async def close(self) -> None:
         self._closed = True
@@ -288,6 +285,6 @@ class DeviceSession:
         async with self._operation:
             self._end_subscriptions()
             if not self._running:
-                await _finish(self._disconnect())
+                await finish_before_cancel(self._disconnect())
         if self._loop:
             await self._loop

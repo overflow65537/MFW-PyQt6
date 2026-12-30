@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from maa.tasker import Tasker
 
@@ -31,7 +31,7 @@ class RecoImageCacheLimitTests(unittest.TestCase):
         self.assertTrue(result)
         setter.assert_called_once_with(128 * 1024 * 1024)
 
-    def test_zero_limit_does_not_call_native(self):
+    def test_zero_limit_clears_previous_limit(self):
         with (
             patch.object(
                 Tasker, "set_reco_image_cache_bytes", return_value=True
@@ -39,10 +39,10 @@ class RecoImageCacheLimitTests(unittest.TestCase):
         ):
             result = apply_reco_image_cache_limit(0)
 
-        self.assertIsNone(result)
-        setter.assert_not_called()
+        self.assertTrue(result)
+        setter.assert_called_once_with(0)
 
-    def test_invalid_limit_treated_as_unlimited(self):
+    def test_invalid_limit_is_ignored(self):
         with (
             patch.object(
                 Tasker, "set_reco_image_cache_bytes", return_value=True
@@ -63,16 +63,26 @@ class RecoImageCacheLimitTests(unittest.TestCase):
         self.assertFalse(result)
         warning.assert_called_once()
 
-
-    def test_process_cache_is_configured_once(self):
+    def test_only_toolkit_initialization_is_once_per_process(self):
         from pathlib import Path
+
         from app.core.runner import maafw
+
         with (
             patch.object(maafw, "_initialized", False),
-            patch.object(maafw.Toolkit, "init_option"),
-            patch.object(maafw.Tasker, "set_save_draw"),
-            patch.object(maafw, "apply_reco_image_cache_limit") as limit,
+            patch.object(maafw, "_cache_limit_mb", 0),
+            patch.object(maafw, "_save_draw", None),
+            patch.object(maafw.Toolkit, "init_option") as init,
+            patch.object(maafw.Tasker, "set_stdout_level"),
+            patch.object(maafw.Tasker, "set_save_draw", return_value=True) as draw,
+            patch.object(
+                maafw, "apply_reco_image_cache_limit", return_value=True
+            ) as limit,
         ):
-            maafw.configure_process(Path("."), 512)
+            maafw.configure_process(Path("."), 512, True)
+            maafw.configure_process(Path("."), 512, True)
             maafw.configure_process(Path("."), 128)
-        limit.assert_called_once_with(512)
+            maafw.configure_process(Path("."), 0)
+        init.assert_called_once()
+        self.assertEqual([call(512), call(128), call(0)], limit.call_args_list)
+        self.assertEqual([call(True), call(False)], draw.call_args_list)

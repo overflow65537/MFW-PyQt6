@@ -23,7 +23,7 @@ from app.core.model import (
 )
 from app.core.plan import build_plan
 from app.core.runner.events import Events
-from app.core.runner.executors import ExecutionPools
+from app.core.runner.executors import ExecutionPools, finish_before_cancel
 from app.core.runner.inputs import RunInputs, read_device, read_inputs
 from app.core.runner.maafw import MaaFW
 from app.core.runner.run import Run
@@ -99,13 +99,7 @@ class Core:
         )
         self._current = run
         self._operation = asyncio.create_task(self._execute(run, on_snapshot))
-        try:
-            return await asyncio.shield(self._operation)
-        except asyncio.CancelledError:
-            # Cancelling the caller is a stop request, never native completion.
-            run.request_stop()
-            await asyncio.shield(self._operation)
-            raise
+        return await finish_before_cancel(self._operation, on_cancel=run.request_stop)
 
     async def _execute(self, run: Run, on_snapshot) -> RunResult:
         try:
@@ -222,4 +216,4 @@ class Core:
     async def close(self) -> None:
         if self._closing is None:
             self._closing = asyncio.create_task(self._shutdown())
-        await asyncio.shield(self._closing)
+        await finish_before_cancel(self._closing)

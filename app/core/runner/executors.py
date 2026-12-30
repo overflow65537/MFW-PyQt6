@@ -10,6 +10,24 @@ from app.core.model import CoreError
 from app.core.runner.maafw import MaaFW
 
 
+async def finish_before_cancel(awaitable, *, on_cancel=None):
+    """Keep ownership until the protected operation returns, even on repeated cancel()."""
+    task = asyncio.ensure_future(awaitable)
+    cancelled = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as exc:
+            if cancelled is None:
+                cancelled = exc
+                if on_cancel is not None and not task.done():
+                    on_cancel()
+    result = task.result()
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
 class ExecutionPools:
     """Create once per host event loop. Close after all its Cores have closed."""
 
