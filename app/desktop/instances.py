@@ -37,13 +37,19 @@ class InstanceManager:
         self._awake: set[str] = set()
         self._stopping = 0
         self._shutdown: asyncio.Task | None = None
+        self._shutdown_requested = False
         self._exiting = False
         self.migrating = False
         self.editing_blocked = False
 
     @property
     def closing(self):
-        return self._shutdown is not None or self._exiting
+        return self._shutdown_requested or self._shutdown is not None or self._exiting
+
+    def begin_shutdown(self):
+        if not self._shutdown_requested:
+            self._shutdown_requested = True
+            self._signals.mode_changed.emit()
 
     def get(self, config_id: str) -> RuntimeContext:
         context = self._contexts.get(config_id)
@@ -262,6 +268,8 @@ class InstanceManager:
         for c, error in zip(contexts, results):
             if isinstance(error, BaseException):
                 logger.error("Failed to close %s: %s", c.config_id, error)
+        if any(isinstance(result, BaseException) for result in results):
+            raise RuntimeError("Some configurations did not close")
         await asyncio.to_thread(self.pools.close)
 
     async def close(self, timeout: float | None = None) -> list[str]:
@@ -271,5 +279,10 @@ class InstanceManager:
         _, pending = await asyncio.wait([self._shutdown], timeout=timeout)
         if pending:
             return [key for key, c in self._contexts.items() if not c.closed]
-        await self._shutdown
+        try:
+            await self._shutdown
+        except Exception:
+            self._shutdown_requested = True
+            self._shutdown = None
+            raise
         return []

@@ -5,10 +5,12 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
 
-def test_window_background_confirmation_preview_cli_conflict_and_close(tmp_path):
+
+def _run_desktop(tmp_path, *args):
     child = subprocess.run(
-        [sys.executable, "-u", str(Path(__file__).resolve())],
+        [sys.executable, "-u", str(Path(__file__).resolve()), *args],
         cwd=tmp_path,
         env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONUTF8": "1"},
         stdout=subprocess.PIPE,
@@ -18,8 +20,17 @@ def test_window_background_confirmation_preview_cli_conflict_and_close(tmp_path)
         errors="replace",
     )
     assert child.returncode == 0, child.stdout[-7000:]
-    assert "GUI RUNS OK cancelled succeeded" in child.stdout
     assert "GUI CLOSED True 0" in child.stdout
+    return child.stdout
+
+
+def test_window_background_confirmation_preview_cli_conflict_and_close(tmp_path):
+    assert "GUI RUNS OK cancelled succeeded" in _run_desktop(tmp_path)
+
+
+@pytest.mark.parametrize("mode", ["direct-qt", "ipc", "double-close"])
+def test_shutdown_with_running_preview(tmp_path, mode):
+    assert f"SAFE EXIT {mode}" in _run_desktop(tmp_path, mode)
 
 
 def _exercise_window():
@@ -115,6 +126,7 @@ def _exercise_window():
         raise AssertionError("timeout " + label)
 
     success = False
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
 
     async def run():
         nonlocal success
@@ -134,7 +146,7 @@ def _exercise_window():
                 lambda: rows.count() and not rows._loading_tasks, "task list"
             )
             # The fallback cover stays dark even when the application goes light.
-            dashboard = w.DashboardInterface
+            dashboard = w.pages.home
             dashboard._apply_hero_palette(None)
             for theme in (Theme.DARK, Theme.LIGHT):
                 setTheme(theme)
@@ -155,10 +167,10 @@ def _exercise_window():
             assert rows.delegate.selectedRows == {rows.currentRow()}
             assert c.tasks.remove(c.tasks.target, "extra")
             assert rows.delegate.selectedRows == {rows.currentRow()}
-            task_page = w.TaskInterface
+            task_page = w.pages.tasks
             start = task_page.start_bar.run_button
-            modes = (w.SettingInterface.multi_instance_card,
-                     w.SettingInterface.multi_resource_adaptation_card)
+            modes = (w.pages.settings.multi_instance_card,
+                     w.pages.settings.multi_resource_adaptation_card)
             assert all(card.isEnabled() for card in modes)
             with patch.object(c.runtime, "request_start", wraps=c.runtime.request_start) as submit:
                 start.click()
@@ -173,17 +185,30 @@ def _exercise_window():
             assert config.read_bytes() == preferences
             await wait_for(
                 lambda: (
-                    w.MonitorInterface.is_monitoring
-                    and w.MonitorInterface.frame
+                    w.pages.monitor.is_monitoring
+                    and w.pages.monitor.frame
                     and c.runtime.monitor.latest_frame is not None
                 ),
                 "A preview",
             )
-            monitor = w.MonitorInterface
+            monitor = w.pages.monitor
             mini = w.findChild(MonitorWidget)
             assert not monitor.preview_label.pixmap().isNull()
             assert not mini.preview_label.pixmap().isNull()
             print("A PREVIEW OK", flush=True)
+            if mode:
+                assert c.runtime.is_running
+                success = True
+                if mode == "direct-qt":
+                    app.exit(0)
+                elif mode == "ipc":
+                    from app.ipc.protocol import IpcCommand, IpcRequest
+                    result = dispatcher.submit(IpcRequest(IpcCommand.SHUTDOWN, {"reason": "test"}))
+                    assert result.succeeded
+                else:
+                    w.close()
+                    w.close()
+                return
             assert c.select_config("B")
             assert start.text() == task_page.tr("Start") and start.isEnabled()
             assert not any(card.isEnabled() for card in modes)
@@ -191,10 +216,10 @@ def _exercise_window():
             assert monitor.preview_label.pixmap().isNull()
             assert mini.preview_label.pixmap().isNull()
             assert monitor._status_badge.text() == monitor.tr("Idle")
-            settings_page = w.SettingInterface
+            settings_page = w.pages.settings
             await wait_for(
                 lambda: (
-                    w.DashboardInterface._hero_title_label.text() == "project B"
+                    w.pages.home._hero_title_label.text() == "project B"
                     and settings_page.resource_name_label.text() == "project B"
                 ),
                 "dashboard and settings B",
@@ -285,8 +310,8 @@ def _exercise_window():
             assert c.select_config("B")
             await wait_for(
                 lambda: (
-                    w.MonitorInterface.is_monitoring
-                    and w.MonitorInterface.frame
+                    w.pages.monitor.is_monitoring
+                    and w.pages.monitor.frame
                     and c.runtime.monitor.latest_frame is not None
                 ),
                 "B preview",
@@ -316,8 +341,8 @@ def _exercise_window():
             await asyncio.sleep(0.25)
             await wait_for(
                 lambda: (
-                    w.MonitorInterface.is_monitoring
-                    and w.MonitorInterface.frame
+                    w.pages.monitor.is_monitoring
+                    and w.pages.monitor.frame
                     and c.runtime.monitor.latest_frame is not None
                 ),
                 "A preview back",
@@ -337,30 +362,41 @@ def _exercise_window():
         except BaseException:
             report(*sys.exc_info())
         finally:
-            a[2].set()
-            b[2].set()
-            w.close()
+            if not mode or not success:
+                a[2].set()
+                b[2].set()
+                w.close()
 
     with (
         patch.object(GlobalHotkeyManager, "setup"),
         patch.object(GlobalHotkeyManager, "reload", create=True),
         patch("app.core.core.MaaFW", side_effect=[a[0], b[0], fake_native()]),
     ):
-        w = MainWindow(loop=loop)
+        from app.desktop.app_command_dispatcher import AppCommandDispatcher
+        dispatcher = AppCommandDispatcher(loop)
+        w = MainWindow(loop=loop, stop_commands=dispatcher.begin_shutdown)
+        dispatcher.attach_window(w)
         w.show()
         app.aboutToQuit.connect(loop.stop)
         with loop:
             loop.create_task(run())
             loop.run_forever()
-            loop.run_until_complete(w.service_coordinator.close())
+            loop.run_until_complete(w.finish_shutdown())
+            if mode:
+                assert dispatcher.shutting_down
+                assert not w.service_coordinator.get_running_config_ids()
+                assert not w.pages.monitor.is_monitoring
+                a[0].request_stop.assert_called_once()
+                print("SAFE EXIT", mode, flush=True)
+            loop.run_until_complete(dispatcher.close())
             remain = asyncio.all_tasks(loop)
             for task in remain:
                 task.cancel()
             if remain:
                 loop.run_until_complete(asyncio.gather(*remain, return_exceptions=True))
-        print("GUI CLOSED", w._shutdown_cleanup_completed, len(errors), flush=True)
+        print("GUI CLOSED", w.exit_flow.completed, len(errors), flush=True)
     faulthandler.cancel_dump_traceback_later()
-    assert w._shutdown_cleanup_completed and success and not errors, errors
+    assert w.exit_flow.completed and success and not errors, errors
     assert "Submitting callback functools.partial" not in (
         root / "debug/gui.log"
     ).read_text(encoding="utf8")

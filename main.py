@@ -316,20 +316,9 @@ def _run() -> int:
     asyncio.set_event_loop(loop)
 
     from app.desktop.app_command_dispatcher import AppCommandDispatcher
-    from app.ipc.protocol import IpcCommand, IpcRequest
-    from app.view.main_window.main_window import MainWindow
+    from app.view.main_window.assembly import create_window
 
-    async def _close_application() -> None:
-        window = dispatcher.window
-        if window is None:
-            app.quit()
-            return
-        window._allow_window_close = True
-        from PySide6.QtCore import QTimer
-
-        QTimer.singleShot(0, window.close)
-
-    dispatcher = AppCommandDispatcher(loop, close_callback=_close_application)
+    dispatcher = AppCommandDispatcher(loop)
     single_instance.set_command_handler(dispatcher.submit)
     if single_instance.start_activation_server(app):
         atexit.register(single_instance.stop_activation_server)
@@ -344,35 +333,7 @@ def _run() -> int:
     except Exception as e:
         logger.warning(f"GPU 信息缓存初始化失败，忽略: {e}")
 
-    def _submit_startup_run(config_id: str | None):
-        return dispatcher.submit_startup(
-            IpcRequest(
-                IpcCommand.RUN,
-                {
-                    "config_id": config_id,
-                    "force_restart": False,
-                },
-            )
-        )
-
-    if options.config_id:
-        dispatcher.submit_startup(
-            IpcRequest(
-                IpcCommand.SWITCH_CONFIG,
-                {"config_id": options.config_id},
-            )
-        )
-
-    # Preserve MainWindow's update sequencing; route the eventual run through
-    # the same application command dispatcher used by IPC requests.
-    w = MainWindow(
-        loop=loop,
-        auto_run=options.direct_run,
-        startup_config_id=options.config_id,
-        force_enable_test=options.enable_dev,
-        startup_command_submitter=_submit_startup_run,
-    )
-    dispatcher.attach_window(w)
+    w = create_window(loop, dispatcher, options)
     w.show()
 
     # 连接应用退出信号到事件循环停止
@@ -382,12 +343,9 @@ def _run() -> int:
     with loop:
         loop.run_forever()
         logger.debug("关闭异步任务完成")
+        # A direct Qt quit may bypass closeEvent while native work is pending.
+        loop.run_until_complete(w.finish_shutdown())
         loop.run_until_complete(dispatcher.close())
-        # A direct Qt quit may bypass MainWindow.closeEvent. Release our devices
-        # and workers before cancelling unrelated desktop coroutines.
-        loop.run_until_complete(w.service_coordinator.close())
-        if not w._shutdown_cleanup_completed:
-            w.service_coordinator.runtime.stop_notification_thread()
 
         # Cancel all pending tasks before closing the loop
         try:

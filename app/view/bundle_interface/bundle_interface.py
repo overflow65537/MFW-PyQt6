@@ -409,6 +409,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
         self._latest_versions: Dict[str, Optional[str]] = (
             {}
         )  # bundle_name -> latest_version
+        self._updates_closing = False
         self._update_checkers: Dict[str, Update] = {}  # bundle_name -> Update checker
         self._current_updater: Optional[Update] = None  # 当前正在运行的更新器
         self._current_bundle_name: Optional[str] = None  # 当前正在更新的bundle名称
@@ -822,9 +823,16 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
         return bool(cfg.get(cfg.multi_resource_adaptation))
 
+    def suspend_updates(self):
+        self._updates_closing = True
+        self._update_queue.clear()
+        return self._current_updater, *self._update_checkers.values()
+
     def _check_all_updates(self):
         """检查所有bundle的更新"""
         # 检查多资源适配是否开启
+        if getattr(self, "_updates_closing", False):
+            return False
         if not self._is_multi_resource_enabled():
             logger.debug("多资源适配未开启，跳过检查bundle更新")
             return
@@ -871,6 +879,8 @@ class BundleInterface(UI_BundleInterface, QWidget):
     def _check_single_bundle_update(self, bundle_name: str):
         """检查单个 bundle 的更新"""
         # 检查多资源适配是否开启
+        if getattr(self, "_updates_closing", False):
+            return False
         if not self._is_multi_resource_enabled():
             return
 
@@ -914,6 +924,8 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _on_update_check_result(self, bundle_name: str, result: dict):
         """处理单个bundle的更新检查结果"""
+        if getattr(self, "_updates_closing", False):
+            return False
         try:
             latest_version = result.get("latest_update_version", "")
             if latest_version:
@@ -1093,6 +1105,8 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _start_next_update(self):
         """开始下一个更新任务"""
+        if getattr(self, "_updates_closing", False):
+            return False
         if not self._update_queue:
             # 所有更新完成
             is_auto_update_all = self._is_updating_all  # 保存状态
@@ -1122,6 +1136,8 @@ class BundleInterface(UI_BundleInterface, QWidget):
             # 使用 QTimer 延迟刷新，避免阻塞 UI 线程，同时等待文件系统同步
             def _refresh_after_update():
                 # 重新加载bundles以刷新版本信息（强制刷新）
+                if getattr(self, "_updates_closing", False):
+                    return False
                 self._load_bundles(force_refresh=True)
                 # 重新检查更新以获取最新的版本信息（仅在多资源适配开启时）
                 if self._is_multi_resource_enabled():
@@ -1181,6 +1197,8 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _on_update_stopped(self, status: int):
         """更新停止信号处理（Update 类自动发送，用于通知主界面和更新 UI）"""
+        if getattr(self, "_updates_closing", False):
+            return False
         if not self._current_updater or not self._current_bundle_name:
             # 如果不是当前 bundle 的更新，忽略（可能是其他地方的更新）
             return

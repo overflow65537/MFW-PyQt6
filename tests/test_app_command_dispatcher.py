@@ -18,8 +18,8 @@ class _FakeWindow:
         self.showNormal = Mock(side_effect=self._show_normal)
         self.raise_ = Mock()
         self.activateWindow = Mock()
-        self.close = Mock()
-        self._allow_window_close = False
+        self.request_exit = Mock()
+        self.prepare_exit = Mock()
 
     def _show(self):
         self.visible = True
@@ -199,6 +199,7 @@ class AppCommandDispatcherTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(IpcStatus.ACCEPTED, response.status)
         self.assertEqual(["stop_all", "close"], self.events)
+        self.window.prepare_exit.assert_called_once()
         self.coordinator.shutdown_all_configurations.assert_awaited_once_with(
             manual=False
         )

@@ -726,6 +726,9 @@ class ServiceCoordinator:
         """Drain runs for a desktop IPC request, allowing a subsequent restart."""
         return await self._instances.stop_all(timeout=timeout, manual=manual)
 
+    def begin_shutdown(self):
+        self._instances.begin_shutdown()
+
     async def close(self, timeout: float | None = None) -> list[str]:
         """Final GUI shutdown, including idle previews and shared pools."""
         return await self._instances.close(timeout=timeout)

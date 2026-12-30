@@ -33,7 +33,6 @@ MFW-ChainFlow Assistant 主界面
 import asyncio
 import json
 import sys
-import threading
 
 from pathlib import Path
 from typing import Any, Callable
@@ -50,34 +49,19 @@ from PySide6.QtGui import (
     QDropEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QWidget,
-    QVBoxLayout,
 )
 
 from qfluentwidgets import (
-    BodyLabel,
-    NavigationItemPosition,
     SplashScreen,
     MSFluentWindow,
-    IndeterminateProgressRing,
 )
-from qfluentwidgets import FluentIcon as FIF
 
 
 from app.view.main_window.appearance import WindowBackground, WindowTheme
 from app.view.main_window.geometry import adjust_macos_title_bar, restore_geometry, remember_geometry
 from app.view.main_window.navigation import WindowNavigation
 from app.view.main_window.tray import WindowTray
-from app.view.task_interface.task_interface_logic import TaskInterface
-from app.view.monitor_interface import MonitorInterface
-from app.view.schedule_interface.schedule_interface import ScheduleInterface
-from app.view.dashboard_interface import DashboardInterface
-from app.view.setting_interface.setting_interface import (
-    SettingInterface,
-)
-from app.view.test_interface.test_interface import TestInterface
-from app.view.bundle_interface.bundle_interface import BundleInterface
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, app_logo_icon, resolve_window_icon
@@ -94,7 +78,9 @@ from app.view.main_window.tutorial import Tutorial
 from app.view.main_window.prompts import WindowPrompts
 
 
-ENABLE_TEST_INTERFACE_PAGE = cfg.get(cfg.enable_test_interface_page)
+from app.view.main_window.pages import DesktopPages
+from app.view.main_window.exit_flow import WindowExit
+from app.view.main_window.update_drain import UpdateDrain
 
 
 class MainWindow(MSFluentWindow):
@@ -106,29 +92,19 @@ class MainWindow(MSFluentWindow):
         startup_config_id: str | None = None,
         force_enable_test: bool = False,
         startup_command_submitter: Callable[[str | None], Any] | None = None,
+        stop_commands: Callable[[], None] | None = None,
     ):
         # 在 super().__init__() 之前初始化可能被 resizeEvent 访问的属性，避免属性不存在错误
         self.background = None
         self.tray = None
         self.appearance = None
-        self._shutdown_overlay = None
-        self._shutdown_indicator = None
-        self._shutdown_label = None
-        self._shutdown_sub_label = None
-        self._shutdown_cleanup_started = False
-        self._shutdown_cleanup_completed = False
-        self._shutdown_ui_cleanup_completed = False
-        self._shutdown_cleanup_thread: threading.Thread | None = None
-        self._shutdown_stop_task: asyncio.Task | None = None
-        self._allow_window_close = False
-
+        self.exit_flow = None
         super().__init__()
         self._loop = loop
         self._cli_auto_run = bool(auto_run)
         # 只要 CLI 显式指定了配置，就把后续自动运行绑定到该 ID。自动更新可能
         # 延迟 direct-run；无效 ID 也应拒绝启动，不能回退运行原配置。
         self._cli_run_config_id = (startup_config_id or "").strip() or None
-        self._cli_force_enable_test = bool(force_enable_test)
         self._startup_command_submitter = startup_command_submitter
         self._auto_update_thread = None
         self._auto_update_in_progress = False
@@ -162,72 +138,14 @@ class MainWindow(MSFluentWindow):
 
         # 初始化窗口
         self.initWindow()
-        self._init_shutdown_overlay()
-
-        self.DashboardInterface = DashboardInterface(
-            self.service_coordinator,
-            open_task=lambda: self.routes.open("task", user_navigation=True),
-            start_task=self._start_tasks_from_dashboard,
-            open_monitor=self.routes.open_monitor,
-            open_schedule=lambda: self.routes.open("schedule"),
-            open_setting=lambda: self.routes.open("setting"),
+        self.pages = DesktopPages(
+            self, self.service_coordinator, direct_run=self._cli_auto_run,
+            developer=force_enable_test,
         )
-        self.routes.add("home", self.DashboardInterface, FIF.HOME, self.tr("Home"))
-
-        self.MonitorInterface = MonitorInterface(self.service_coordinator)
-
-        self.TaskInterface = TaskInterface(
-            self.service_coordinator,
-            preview_feed=self.MonitorInterface.feed,
-        )
-        self.run_controls = self.TaskInterface.run_controls
         self.archive_dialog = ArchiveDialogController(
             self, self.archives, self.service_coordinator.interface_api,
-            self.TaskInterface.snapshot_log_images,
+            self.pages.tasks.snapshot_log_images,
         )
-        self.routes.add("task", self.TaskInterface, FIF.CHECKBOX, self.tr("Task"))
-
-        self.routes.add(
-            "monitor", self.MonitorInterface,
-            FIF.PROJECTOR,
-            self.tr("Monitor"),
-        )
-        self.ScheduleInterface = ScheduleInterface(self.service_coordinator)
-        self.routes.add(
-            "schedule", self.ScheduleInterface,
-            FIF.CALENDAR,
-            self.tr("Schedule"),
-        )
-        enable_test_page = self._cli_force_enable_test or ENABLE_TEST_INTERFACE_PAGE
-        if enable_test_page:
-            self.TestInterface = TestInterface(self.service_coordinator)
-            self.routes.add(
-                "test", self.TestInterface,
-                FIF.MEGAPHONE,
-                self.tr("test_interface"),
-            )
-        # 总是初始化 BundleInterface，但不添加到导航栏（除非多资源适配已开启）
-        try:
-            logger.info("初始化 BundleInterface...")
-            self.BundleInterface = BundleInterface(self.service_coordinator)
-            logger.info("BundleInterface 创建成功")
-        except Exception as exc:
-            logger.error(f"创建 BundleInterface 失败: {exc}", exc_info=True)
-            self.BundleInterface = None
-
-        self.SettingInterface = SettingInterface(
-            self.service_coordinator, propagate_direct_run_arg=self._cli_auto_run
-        )
-
-        if cfg.get(cfg.multi_resource_adaptation):
-            self.routes.show_bundles(self.BundleInterface, self.tr("Bundle"))
-        else:
-            self.routes.add_announcement(self.tr("Announcement"), self.announcements.show)
-        self.routes.add(
-            "setting", self.SettingInterface, FIF.SETTING, self.tr("Setting"),
-            position=NavigationItemPosition.BOTTOM,
-        )
-        self.routes.open_initial()
 
         # 添加导航项
         self.splashScreen.finish()
@@ -244,9 +162,19 @@ class MainWindow(MSFluentWindow):
         except RuntimeError:
             event_loop = None
         self._hotkey_manager = GlobalHotkeyManager(event_loop)
+        self.exit_flow = WindowExit(
+            self, self.service_coordinator, self.pages.monitor.controls, self.archives,
+            UpdateDrain(self.pages.settings, self.pages.bundles),
+            (
+                stop_commands or (lambda: None), self._hotkey_manager.shutdown,
+                self.routes.remember, self._remember_geometry, self.prompts.shutdown,
+                self.announcements.shutdown, self.tutorial.shutdown,
+                self.archive_dialog.shutdown, self.tray.close, self.appearance.close,
+            ),
+        )
         self._hotkey_manager.setup(
-            start_factory=self.run_controls.start,
-            stop_factory=self.run_controls.stop,
+            start_factory=self.pages.tasks.run_controls.start,
+            stop_factory=self.pages.tasks.run_controls.stop,
         )
         signalBus.hotkey_shortcuts_changed.connect(self._reload_global_hotkeys)
 
@@ -259,7 +187,7 @@ class MainWindow(MSFluentWindow):
         # 程序启动并完成主界面初始化后，如果已开启多资源适配，则执行一次后续操作钩子
         try:
             if cfg.get(cfg.multi_resource_adaptation):
-                self.SettingInterface.run_multi_resource_post_enable_tasks()
+                self.pages.settings.run_multi_resource_post_enable_tasks()
         except Exception as exc:
             logger.warning(f"运行多资源适配启动钩子失败: {exc}")
 
@@ -294,7 +222,6 @@ class MainWindow(MSFluentWindow):
         self.setAcceptDrops(True)
         self.show()
         self.background = WindowBackground(self)
-        QApplication.processEvents()
         self.appearance.after_show()
 
     def _dropped_update_archive_path(self, event) -> Path | None:
@@ -323,12 +250,14 @@ class MainWindow(MSFluentWindow):
         super().dragMoveEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:
+        if self.exit_flow and self.exit_flow.started:
+            return
         package = self._dropped_update_archive_path(event)
         if package is None:
             super().dropEvent(event)
             return
         event.acceptProposedAction()
-        setting_interface = getattr(self, "SettingInterface", None)
+        setting_interface = self.pages.settings
         if setting_interface is None:
             logger.warning("SettingInterface 不存在，无法处理拖入的更新包")
             signalBus.info_bar_requested.emit(
@@ -341,10 +270,6 @@ class MainWindow(MSFluentWindow):
     def switchTo(self, interface: QWidget) -> None:
         """FluentWindow's sidebar entry point."""
         self.routes.open(interface, user_navigation=True)
-
-    def _start_tasks_from_dashboard(self) -> None:
-        if self.run_controls.start() is not None:
-            self.routes.on_task_start()
 
     def _check_updater_error_file(self) -> None:
         """检查并展示更新器进程写入的单向错误信息。"""
@@ -374,15 +299,14 @@ class MainWindow(MSFluentWindow):
             self._on_check_auto_run_after_update_cancel
         )
         signalBus.all_updates_completed.connect(self._on_all_updates_completed)
-        self.MonitorInterface.feed.open_requested.connect(self.routes.open_monitor)
-        signalBus.desktop_exit_requested.connect(self.close, Qt.ConnectionType.QueuedConnection)
+        signalBus.desktop_exit_requested.connect(self.request_exit, Qt.ConnectionType.QueuedConnection)
         signalBus.multi_resource_adaptation_enabled.connect(
             self._on_multi_resource_adaptation_enabled
         )
 
     def _on_multi_resource_adaptation_enabled(self):
         self.announcements.disable()
-        self.routes.show_bundles(self.BundleInterface, self.tr("Bundle"))
+        self.pages.enable_bundles()
 
     def _check_hotkey_permission(self):
         """检测全局快捷键权限，如果不可用则禁用设置。"""
@@ -402,7 +326,7 @@ class MainWindow(MSFluentWindow):
     def _disable_hotkey_settings(self):
         """禁用快捷键设置界面。"""
         try:
-            setting_interface = getattr(self, "SettingInterface", None)
+            setting_interface = self.pages.settings
             if setting_interface and hasattr(setting_interface, "start_shortcut_card"):
                 # 禁用开始任务快捷键设置
                 if hasattr(setting_interface, "start_shortcut_card"):
@@ -422,15 +346,13 @@ class MainWindow(MSFluentWindow):
 
     def _reload_global_hotkeys(self):
         """配置变更后重新注册全局快捷键。"""
-        if getattr(self, "_hotkey_manager", None):
+        if self.exit_flow and not self.exit_flow.started:
             self._hotkey_manager.reload()
-
-    def _invoke_in_ui(self, func):
-        """在 UI 线程异步执行回调。"""
-        QTimer.singleShot(0, self, func)
 
     def _bootstrap_auto_update_and_run(self) -> None:
         """启动自动更新并串行等待，更新后再执行自动任务。"""
+        if self.exit_flow and self.exit_flow.started:
+            return
         self._pending_auto_run = bool(
             self._cli_auto_run or cfg.get(cfg.run_after_startup)
         )
@@ -454,6 +376,8 @@ class MainWindow(MSFluentWindow):
 
     def _start_auto_update_thread(self) -> None:
         """启动自动更新，复用设置页的更新器并避免重复。"""
+        if self.exit_flow and self.exit_flow.started:
+            return
         logger.info(
             "进入 _start_auto_update_thread，in_progress=%s",
             self._auto_update_in_progress,
@@ -462,7 +386,7 @@ class MainWindow(MSFluentWindow):
             logger.info("自动更新已在进行，跳过启动")
             return
 
-        setting_interface = getattr(self, "SettingInterface", None)
+        setting_interface = self.pages.settings
         if not self.service_coordinator or setting_interface is None:
             logger.warning(
                 "自动更新未启动：更新器未就绪，改为检查并执行 bundle 自动更新"
@@ -492,6 +416,8 @@ class MainWindow(MSFluentWindow):
 
     def _schedule_auto_run(self) -> None:
         """Schedule startup auto-run after the update pipeline finishes."""
+        if self.exit_flow and self.exit_flow.started:
+            return
         if self._auto_run_scheduled:
             return
         should_run = self._cli_auto_run or cfg.get(cfg.run_after_startup)
@@ -532,6 +458,8 @@ class MainWindow(MSFluentWindow):
 
     def _on_check_auto_run_after_update_cancel(self) -> None:
         """当更新被取消后，按统一流水线继续后续任务（bundle 更新 → 自动运行）。"""
+        if self.exit_flow and self.exit_flow.started:
+            return
         logger.info(
             "收到更新取消信号，auto_update_in_progress=%s, bundle_update_in_progress=%s, pending_auto_run=%s",
             self._auto_update_in_progress,
@@ -555,6 +483,8 @@ class MainWindow(MSFluentWindow):
 
     def _on_update_stopped_main(self, status: int):
         """监听更新结束，串行触发自动运行或提示重启。"""
+        if self.exit_flow and self.exit_flow.started:
+            return
         logger.info(
             "收到更新结束信号，status=%s，pending_auto_run=%s，setting_update_completed=%s，bundle_update_in_progress=%s",
             status,
@@ -581,7 +511,7 @@ class MainWindow(MSFluentWindow):
                 # 需要重启完成更新，触发立即更新提示
                 self._auto_update_pending_restart = True
                 self._pending_auto_run = False
-                setting_interface = getattr(self, "SettingInterface", None)
+                setting_interface = self.pages.settings
                 logger.info(
                     "设置更新需要重启完成更新，auto_update=%s，设置页存在=%s",
                     cfg.get(cfg.auto_update),
@@ -619,7 +549,7 @@ class MainWindow(MSFluentWindow):
         if status == 2:
             self._auto_update_pending_restart = True
             self._pending_auto_run = False
-            setting_interface = getattr(self, "SettingInterface", None)
+            setting_interface = self.pages.settings
             logger.info(
                 "检测到需要重启完成更新，auto_update=%s，设置页存在=%s",
                 cfg.get(cfg.auto_update),
@@ -638,6 +568,8 @@ class MainWindow(MSFluentWindow):
 
     def _check_and_start_bundle_update(self):
         """检查并启动 bundle 更新"""
+        if self.exit_flow and self.exit_flow.started:
+            return
         from app.utils.version_policy import is_auto_update_permitted
 
         bundle_auto_update_enabled = is_auto_update_permitted(
@@ -659,7 +591,7 @@ class MainWindow(MSFluentWindow):
             return
 
         # 检查是否有 bundle 需要更新
-        bundle_interface = getattr(self, "BundleInterface", None)
+        bundle_interface = self.pages.bundles
         if not bundle_interface:
             logger.warning("BundleInterface 不存在，无法启动 bundle 更新")
             signalBus.all_updates_completed.emit()
@@ -683,6 +615,8 @@ class MainWindow(MSFluentWindow):
 
     def _on_all_updates_completed(self):
         """所有更新完成回调"""
+        if self.exit_flow and self.exit_flow.started:
+            return
         logger.info("收到所有更新完成信号")
         # 所有更新（UI + bundle）完成后，如果还有待执行的自动运行，则在此统一调度
         if self._pending_auto_run:
@@ -744,241 +678,33 @@ class MainWindow(MSFluentWindow):
             self.splashScreen.resize(self.size())
         if self.background:
             self.background.resize()
-        if self._shutdown_overlay:
-            self._shutdown_overlay.setGeometry(self.rect())
+        if self.exit_flow:
+            self.exit_flow.overlay.setGeometry(self.rect())
 
-    def _init_shutdown_overlay(self) -> None:
-        """初始化关闭时的加载遮罩。"""
-        self._shutdown_overlay = QWidget(self)
-        self._shutdown_overlay.hide()
-        self._shutdown_overlay.setGeometry(self.rect())
-        self._shutdown_overlay.setStyleSheet("background-color: rgba(0, 0, 0, 110);")
+    def _remember_geometry(self):
+        remember_geometry(self)
 
-        layout = QVBoxLayout(self._shutdown_overlay)
-        layout.setContentsMargins(32, 32, 32, 32)
-        layout.setSpacing(12)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    def prepare_exit(self):
+        self.exit_flow.prepare()
 
-        self._shutdown_indicator = IndeterminateProgressRing(self._shutdown_overlay)
-        self._shutdown_indicator.setFixedSize(56, 56)
-        layout.addWidget(
-            self._shutdown_indicator, 0, Qt.AlignmentFlag.AlignHCenter
-        )
+    def request_exit(self):
+        """IPC, post-action and installer exit without an interactive draft prompt."""
+        self.exit_flow.request()
 
-        self._shutdown_label = BodyLabel(self.tr("Stopping task..."), self._shutdown_overlay)
-        self._shutdown_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._shutdown_label.setStyleSheet(
-            "color: white; font-size: 18px; font-weight: 600; background: transparent;"
-        )
-        layout.addWidget(self._shutdown_label)
+    async def finish_shutdown(self):
+        await self.exit_flow.finish()
 
-        self._shutdown_sub_label = BodyLabel(
-            self.tr("Please wait..."), self._shutdown_overlay
-        )
-        self._shutdown_sub_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._shutdown_sub_label.setStyleSheet(
-            "color: rgba(255, 255, 255, 0.88); font-size: 13px; background: transparent;"
-        )
-        layout.addWidget(self._shutdown_sub_label)
-
-    def _show_shutdown_overlay(self) -> None:
-        if not self._shutdown_overlay or not self._shutdown_indicator:
+    def closeEvent(self, event):
+        if self.exit_flow is None or not self.exit_flow.completed:
+            event.ignore()
+            if self.exit_flow:
+                self.exit_flow.user_close()
             return
-        was_visible = self._shutdown_overlay.isVisible()
-        self._shutdown_overlay.setGeometry(self.rect())
-        self._shutdown_overlay.raise_()
-        self._shutdown_overlay.show()
-        self._shutdown_indicator.start()
-        if not was_visible:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-
-    def _hide_shutdown_overlay(self) -> None:
-        was_visible = bool(
-            self._shutdown_overlay and self._shutdown_overlay.isVisible()
-        )
-        if self._shutdown_indicator:
-            self._shutdown_indicator.stop()
-        if self._shutdown_overlay:
-            self._shutdown_overlay.hide()
-        if was_visible:
-            QApplication.restoreOverrideCursor()
-
-    def _prepare_ui_shutdown(self) -> None:
-        """先停用 UI 侧入口，避免后台清理期间又启动任务或留下托盘资源。"""
-        if self._shutdown_ui_cleanup_completed:
-            return
-        self._shutdown_ui_cleanup_completed = True
-
-        cleanup_steps: list[tuple[str, Callable[[], None]]] = [
-            ("提示", self.prompts.shutdown),
-            ("公告", self.announcements.shutdown),
-            ("引导", self.tutorial.shutdown),
-            ("日志打包", self.archive_dialog.shutdown),
-            ("托盘图标", self.tray.close),
-            ("主题监听", self.appearance.close),
-        ]
-        hotkey_manager = getattr(self, "_hotkey_manager", None)
-        if hotkey_manager is not None:
-            cleanup_steps.insert(1, ("全局快捷键", hotkey_manager.shutdown))
-        for step_name, cleanup in cleanup_steps:
-            try:
-                cleanup()
-            except Exception:
-                logger.exception("关闭阶段清理%s失败", step_name)
-
-    def closeEvent(self, e):
-        """关闭事件。资源清理完成前保持窗口存活，避免事件循环提前退出。"""
-        if not (self._allow_window_close and self._shutdown_cleanup_completed):
-            e.ignore()
-            remember_geometry(self)
-            self.routes.remember()
-            self._prepare_ui_shutdown()
-            self._show_shutdown_overlay()
-            QTimer.singleShot(0, self.clear_thread_async)
-            return
-
-        self._hide_shutdown_overlay()
-        e.accept()
-        super().closeEvent(e)
+        self.exit_flow.overlay.end()
+        event.accept()
+        super().closeEvent(event)
 
     def _onThemeChangedFinished(self):
-        """主题更改完成时的处理。"""
         super()._onThemeChangedFinished()
-
         if self.appearance:
             self.appearance.on_theme_changed()
-
-    def clear_thread_async(self) -> None:
-        """异步等待运行和监控退出，再清理桌面服务。"""
-        if self._shutdown_cleanup_completed:
-            self._allow_window_close = True
-            QTimer.singleShot(0, self.close)
-            return
-        if self._shutdown_cleanup_started:
-            return
-
-        self._shutdown_cleanup_started = True
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            logger.exception("事件循环已停止，运行时由主入口收尾")
-            self._start_shutdown_cleanup_thread()
-            return
-        self._shutdown_stop_task = loop.create_task(
-            self._stop_all_runtimes_before_cleanup(),
-            name="mfw-window-shutdown-stop-all",
-        )
-
-    async def _stop_all_runtimes_before_cleanup(self) -> None:
-        """超时只报告等待中的配置，不能并发销毁仍在运行的原生对象。"""
-        try:
-            pending = await self.service_coordinator.close(timeout=5.0)
-            if pending:
-                logger.warning("仍在等待以下配置安全退出: %s", ", ".join(pending))
-            await self.service_coordinator.close()
-            await self.archives.close()
-        except Exception:
-            self._shutdown_cleanup_started = False
-            logger.exception("关闭运行时失败")
-            return
-        finally:
-            self._shutdown_stop_task = None
-        self._start_shutdown_cleanup_thread()
-
-    def _start_shutdown_cleanup_thread(self) -> None:
-        """启动不会阻塞 Qt 主线程的同步资源清理线程。"""
-        if self._shutdown_cleanup_completed or self._shutdown_cleanup_thread is not None:
-            return
-        cleanup_thread = threading.Thread(
-            target=self._run_shutdown_cleanup,
-            name="MainWindowShutdownCleanup",
-            daemon=True,
-        )
-        self._shutdown_cleanup_thread = cleanup_thread
-        try:
-            cleanup_thread.start()
-        except Exception:
-            self._shutdown_cleanup_thread = None
-            logger.exception("启动后台清理线程失败，改为同步清理")
-            self._run_shutdown_cleanup()
-
-    def _run_shutdown_cleanup(self) -> None:
-        """执行可能阻塞的退出清理；每个步骤独立失败，避免阻断后续回收。"""
-        cleanup_steps: tuple[tuple[str, Callable[[], None]], ...] = (
-            (
-                "通知线程",
-                self.service_coordinator.runtime.stop_notification_thread,
-            ),
-            ("更新线程", self._stop_update_workers),
-        )
-        try:
-            for step_name, cleanup in cleanup_steps:
-                try:
-                    cleanup()
-                except Exception:
-                    logger.exception("关闭阶段清理%s失败", step_name)
-        finally:
-            self._invoke_in_ui(self._finish_shutdown_cleanup)
-
-    def _finish_shutdown_cleanup(self) -> None:
-        """回到 UI 线程提交最终关闭。"""
-        if self._shutdown_cleanup_completed:
-            return
-        self._shutdown_cleanup_completed = True
-        self._shutdown_cleanup_thread = None
-        self._allow_window_close = True
-        self.close()
-
-    def _stop_update_workers(self):
-        """停止更新相关线程/进程，避免退出时残留。"""
-        setting_interface = getattr(self, "SettingInterface", None)
-        if not setting_interface:
-            return
-
-        updater = getattr(setting_interface, "_updater", None)
-        if updater and updater.isRunning():
-            try:
-                if hasattr(updater, "stop"):
-                    updater.stop()
-                if not updater.wait(5000):
-                    updater.terminate()
-                logger.debug("关闭资源更新线程")
-            except Exception as e:
-                logger.exception("关闭资源更新线程失败", exc_info=e)
-
-        checker = getattr(setting_interface, "_update_checker", None)
-        if checker and checker.isRunning():
-            try:
-                checker.requestInterruption()
-                checker.quit()
-                if not checker.wait(3000):
-                    checker.terminate()
-                logger.debug("关闭更新检查线程")
-            except Exception as e:
-                logger.exception("关闭更新检查线程失败", exc_info=e)
-
-        legacy_updater = getattr(setting_interface, "Updatethread", None)
-        if legacy_updater:
-            try:
-                legacy_updater.quit()
-                if hasattr(legacy_updater, "wait") and not legacy_updater.wait(5000):
-                    legacy_updater.terminate()
-                logger.debug("关闭更新线程")
-            except Exception as e:
-                logger.exception("关闭更新线程失败", exc_info=e)
-
-        legacy_self = getattr(setting_interface, "update_self", None)
-        if legacy_self:
-            try:
-                quit_fn = getattr(legacy_self, "quit", None)
-                if callable(quit_fn):
-                    quit_fn()
-                term_fn = getattr(legacy_self, "terminate", None)
-                wait_fn = getattr(legacy_self, "wait", None)
-                if callable(wait_fn) and not wait_fn(5000) and callable(term_fn):
-                    term_fn()
-                elif callable(term_fn) and not callable(wait_fn):
-                    term_fn()
-                logger.debug("关闭更新自身进程")
-            except Exception as e:
-                logger.exception("关闭更新自身进程失败", exc_info=e)

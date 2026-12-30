@@ -319,6 +319,7 @@ class SettingInterface(QWidget):
             "github", self.interface_data.get("url", "")
         )
         self.description = self.interface_data.get("description", "")
+        self._updates_closing = False
         self._updater: Optional[Update] = None
         # 使用 Update 本身作为“仅检查更新”的线程对象（check_only=True）
         self._update_checker: Optional[Update] = None
@@ -2723,8 +2724,14 @@ class SettingInterface(QWidget):
         """根据输入更新启动前运行的程序脚本路径。"""
         cfg.set(cfg.run_after_startup, self.run_after_startup.isChecked())
 
+    def suspend_updates(self):
+        self._updates_closing = True
+        return self._updater, self._update_checker
+
     def _start_resource_update(self, *, force_full_download: bool = False) -> bool:
         """Capture the resource and its destination together, before starting the thread."""
+        if getattr(self, "_updates_closing", False):
+            return False
         if self._updater and self._updater.isRunning():
             return True
         coordinator = self._service_coordinator
@@ -2749,6 +2756,8 @@ class SettingInterface(QWidget):
 
     def _init_update_checker(self):
         """在后台检查资源更新，并在完成后回传结果"""
+        if getattr(self, "_updates_closing", False):
+            return False
         if not self._service_coordinator:
             logger.warning("service_coordinator 未初始化，跳过更新检查器")
             return
@@ -3039,6 +3048,8 @@ class SettingInterface(QWidget):
 
     def _on_update_check_result(self, result: dict):
         """A background check may finish after the user selected another project."""
+        if getattr(self, "_updates_closing", False):
+            return False
         latest_version = result.get("latest_update_version")
         if latest_version:
             self._latest_versions[self._check_target] = latest_version
@@ -3087,6 +3098,8 @@ class SettingInterface(QWidget):
 
     def _on_update_stopped(self, status: int):
         """更新器停止信号统一处理 UI"""
+        if getattr(self, "_updates_closing", False):
+            return False
         self._hide_progress_indicators()
         self._lock_update_button_temporarily()
         if status in (2, 3):
@@ -3132,6 +3145,8 @@ class SettingInterface(QWidget):
         self, *, auto_accept: bool = False, notify_if_cancel: bool = False
     ) -> None:
         """弹框确认后启动外部更新器。"""
+        if getattr(self, "_updates_closing", False):
+            return False
         logger.info(
             "进入立即更新确认，auto_accept=%s，notify_if_cancel=%s，需重启=%s，本地包=%s",
             auto_accept,
@@ -3210,6 +3225,8 @@ class SettingInterface(QWidget):
 
     def trigger_instant_update_prompt(self, auto_accept: bool = False) -> None:
         """供外部（如自动更新流程）触发的立即更新确认。"""
+        if getattr(self, "_updates_closing", False):
+            return False
         self._restart_update_required = True
         # 确保刷新本地更新包，传入 restart_required 参数
         package = self._refresh_local_update_package(restart_required=True)

@@ -125,8 +125,8 @@ def sample(args):
             stamp("interactive", started)
             results["initial_writes"] = dict(counts)
             if args.images:
-                await snapshot(window.DashboardInterface, Theme.LIGHT, 1280)
-            window.routes.open(window.TaskInterface)
+                await snapshot(window.pages.home, Theme.LIGHT, 1280)
+            window.routes.open(window.pages.tasks)
             await asyncio.sleep(0.35)
             counts.clear()
             before = repo.load_config("A")
@@ -147,9 +147,9 @@ def sample(args):
             assert repo.load_config("A") == before
             if args.images:
                 for theme, width in [(Theme.LIGHT, 1280), (Theme.DARK, 960)]:
-                    await snapshot(window.TaskInterface, theme, width)
-                await snapshot(window.SettingInterface, Theme.DARK, 960)
-                window.routes.open(window.TaskInterface)
+                    await snapshot(window.pages.tasks, theme, width)
+                await snapshot(window.pages.settings, Theme.DARK, 960)
+                window.routes.open(window.pages.tasks)
                 await asyncio.sleep(0.5)
 
             def changed(*_):
@@ -183,9 +183,9 @@ def sample(args):
                     stamp("switch", start)
                 if args.cycles > 1:
                     rows.select_item("T0")
-                    window.routes.open(window.MonitorInterface)
+                    window.routes.open(window.pages.monitor)
                     await asyncio.sleep(0)
-                    window.routes.open(window.TaskInterface)
+                    window.routes.open(window.pages.tasks)
                     await asyncio.sleep(0.3)
                     cycles.append(
                         {
@@ -217,7 +217,7 @@ def sample(args):
         task = loop.create_task(measure())
         loop.run_forever()
         task.result()
-        loop.run_until_complete(window.service_coordinator.close())
+        loop.run_until_complete(window.finish_shutdown())
 
 
 def main():
