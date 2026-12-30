@@ -1,7 +1,9 @@
 """Ownership and termination of update operations on the desktop thread."""
 
 import asyncio
+from collections import deque
 from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,14 +11,17 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from app.common.config import cfg
 from app.desktop.contracts import (
+    UpdateBatch,
     UpdateKind,
     UpdateOutcome,
+    UpdateProgress,
     UpdateResult,
     UpdateSource,
     UpdateTarget,
 )
 from app.utils.logger import logger
 from app.utils.update import MultiResourceUpdate, Update
+from app.utils.version_policy import version_disallows_auto_update
 
 
 class _Operation(QObject):
@@ -102,54 +107,89 @@ class _Operation(QObject):
             )
             self.notice("error", result.message)
         self.completed = True
-        self.owner.finish(result)
+        self.owner._finish(result)
         self.worker.deleteLater()
         self.deleteLater()
 
 
+@dataclass(slots=True)
+class _Request:
+    target: UpdateTarget
+    interface: dict
+    local_package: Path | None = None
+    cancelled: bool = False
+
+
+@dataclass(slots=True)
+class _Batch:
+    batch_id: str
+    kind: UpdateKind
+    source: UpdateSource
+    requests: deque[_Request]
+    multiple: bool = False
+    results: list[UpdateResult] = field(default_factory=list)
+    skipped: tuple[str, ...] = ()
+
+
 class UpdateService(QObject):
+    """One FIFO across application, resource, background and drag/drop requests."""
+
     progress = Signal(object, object, object)
     cancelling = Signal(object)
+    changed = Signal()
     completed = Signal(object)
+    batch_finished = Signal(object)
     notice = Signal(str, str)
 
-    def __init__(self, configs, tasks):
+    def __init__(self, configs, tasks, *, refresh=None):
         super().__init__()
         self.configs = configs
         self.tasks = tasks
-        self._operations: dict[str, _Operation] = {}
+        self.refresh = refresh
+        self._batches: deque[_Batch] = deque()
+        self._current: _Operation | None = None
+        self._transferring = False
+        self._received = self._total = 0
+        self._restart = None
         self.closing = False
         self.unavailable: dict[Path, Path] = {}
+        self._versions: dict[tuple[Path, str], UpdateResult] = {}
+        self.progress.connect(self._record_progress)
 
     @property
     def active(self):
-        return tuple(job.target for job in self._operations.values())
-
-    def application(self, source: UpdateSource):
-        config = self.configs.get_current_config()
-        bundle = self.configs.get_bundle_info_for_config(config)
-        kind = (
-            UpdateKind.APPLICATION
-            if cfg.get(cfg.multi_resource_adaptation)
-            else UpdateKind.PROJECT
-        )
-        return self._submit(
-            source,
-            kind,
-            config.bundle,
-            bundle["path"] if bundle else Path.cwd(),
-            self.tasks.interface,
-            quiet=False,
+        return tuple(
+            request.target for batch in self._batches for request in batch.requests
         )
 
-    def bundle(self, source, name, directory, interface, *, quiet=False):
-        return self._submit(
-            source, UpdateKind.BUNDLE, name, directory, interface, quiet=quiet
+    @property
+    def progress_snapshot(self):
+        return tuple(
+            UpdateProgress(
+                request.target,
+                active=self._current is not None
+                and request.target == self._current.target,
+                cancelling=request.cancelled,
+                received=self._received
+                if self._current and request.target == self._current.target
+                else 0,
+                total=self._total
+                if self._current and request.target == self._current.target
+                else 0,
+            )
+            for batch in self._batches
+            for request in batch.requests
         )
 
-    def _submit(self, source, kind, name, directory, interface, *, quiet):
-        if self.closing:
-            return None
+    def _record_progress(self, target, received, total):
+        if self._current and self._current.target == target:
+            self._received, self._total = received, total
+            self.changed.emit()
+
+    def version(self, directory, version):
+        return self._versions.get((Path(directory).resolve(), str(version)))
+
+    def _request(self, batch_id, source, kind, name, directory, interface, local=None):
         target = UpdateTarget(
             uuid4().hex,
             source,
@@ -159,34 +199,245 @@ class UpdateService(QObject):
             Path(directory).resolve(),
             str(interface.get("name", "")),
             str(interface.get("version", "")),
+            batch_id,
         )
-        factory = MultiResourceUpdate if kind == UpdateKind.BUNDLE else Update
-        operation = _Operation(self, factory(target, deepcopy(interface), quiet=quiet))
-        self._operations[target.operation_id] = operation
-        operation.start()
+        return _Request(target, deepcopy(interface), local)
+
+    def application(self, source: UpdateSource, local_package=None):
+        if self.closing:
+            return None
+        config = self.configs.get_current_config()
+        bundle = self.configs.get_bundle_info_for_config(config)
+        kind = (
+            UpdateKind.APPLICATION
+            if cfg.get(cfg.multi_resource_adaptation)
+            else UpdateKind.PROJECT
+        )
+        directory = bundle["path"] if bundle else Path.cwd()
+        interface = self.tasks.interface
+        if kind == UpdateKind.APPLICATION:
+            from app.common.__version__ import __version__
+
+            directory = Path.cwd()
+            interface = {"name": "MFW-PyQt6", "version": __version__}
+        request = self._request(
+            uuid4().hex,
+            source,
+            kind,
+            config.bundle,
+            directory,
+            interface,
+            local_package,
+        )
+        return self._single(request)
+
+    def bundle(self, source, name, directory, interface):
+        return self._single(
+            self._request(
+                uuid4().hex, source, UpdateKind.BUNDLE, name, directory, interface
+            )
+        )
+
+    def _single(self, request):
+        if self.closing:
+            return None
+        target = request.target
+        if target.source == UpdateSource.CHECK:
+            for previous in self.active:
+                if (
+                    previous.kind == target.kind
+                    and previous.directory == target.directory
+                    and previous.source == UpdateSource.CHECK
+                    and previous.name == target.name
+                ):
+                    return previous
+        self._batches.append(
+            _Batch(target.batch_id, target.kind, target.source, deque([request]))
+        )
+        self._pump()
         return target
 
-    def cancel(self, operation_id: str) -> bool:
-        operation = self._operations.get(operation_id)
-        return bool(operation and operation.cancel())
+    def bundles(self, source: UpdateSource, entries):
+        if self.closing:
+            return None
+        batch_id = uuid4().hex
+        requests = deque()
+        skipped = []
+        for name, directory, interface in entries:
+            version = str(interface.get("version", ""))
+            previous = self.version(directory, version)
+            if (
+                not interface
+                or (
+                    source == UpdateSource.STARTUP
+                    and version_disallows_auto_update(version)
+                )
+                or (previous and previous.outcome == UpdateOutcome.CURRENT)
+            ):
+                skipped.append(name)
+                continue
+            requests.append(
+                self._request(
+                    batch_id, source, UpdateKind.BUNDLE, name, directory, interface
+                )
+            )
+        self._batches.append(
+            _Batch(
+                batch_id,
+                UpdateKind.BUNDLE,
+                source,
+                requests,
+                True,
+                skipped=tuple(skipped),
+            )
+        )
+        if requests:
+            self._pump()
+        else:
+            QTimer.singleShot(0, self, self._pump)
+        return batch_id
 
-    def finish(self, result: UpdateResult):
-        if not self._operations.pop(result.target.operation_id, None):
+    def _pump(self):
+        if self._transferring:
             return
+        self._transferring = True
+        try:
+            while self._batches and not self._current and not self._restart:
+                batch = self._batches[0]
+                if not batch.requests:
+                    self._finish_batch()
+                    continue
+                request = batch.requests[0]
+                target = request.target
+                if self.closing or request.cancelled:
+                    self._record(UpdateResult(target, UpdateOutcome.CANCELLED))
+                    continue
+                factory = (
+                    MultiResourceUpdate if target.kind == UpdateKind.BUNDLE else Update
+                )
+                try:
+                    worker = factory(target, request.interface, quiet=batch.multiple)
+                    worker.local_package = request.local_package
+                    self._current = _Operation(self, worker)
+                except Exception as exc:  # noqa: BLE001 - settle the item on construction failure
+                    logger.exception("无法创建更新器")
+                    self._record(UpdateResult(target, UpdateOutcome.FAILED, str(exc)))
+                    continue
+                self._received = self._total = 0
+                self._current.start()
+        finally:
+            self._transferring = False
+            self.changed.emit()
+
+    def cancel(self, operation_id: str) -> bool:
+        for batch in self._batches:
+            for request in batch.requests:
+                if (
+                    request.target.operation_id == operation_id
+                    and not request.cancelled
+                ):
+                    request.cancelled = True
+                    if self._current and self._current.target == request.target:
+                        self._current.cancel()
+                    else:
+                        self.cancelling.emit(request.target)
+                    self.changed.emit()
+                    return True
+        return False
+
+    def _finish(self, result: UpdateResult):
+        if not self._current or self._current.target != result.target:
+            return
+        self._transferring = True
+        try:
+            expiry = getattr(self._current.worker, "cdk_expiry", None)
+            if isinstance(expiry, int):
+                try:
+                    cfg.set(cfg.cdk_expired_time, expiry)
+                except (OSError, RuntimeError, ValueError):
+                    logger.exception("无法保存更新服务过期时间")
+            self._current = None
+            self._record(result)
+        finally:
+            self._transferring = False
+        self._pump()
+
+    def _record(self, result):
+        batch = self._batches[0]
+        target = batch.requests.popleft().target
+        if (
+            result.outcome == UpdateOutcome.APPLIED
+            and self.refresh
+            and not self.closing
+        ):
+            try:
+                self.refresh(target)
+            except Exception as exc:  # noqa: BLE001 - an invalid interface must not stall the queue
+                logger.exception("更新后刷新失败 %s", target.directory)
+                result = replace(result, outcome=UpdateOutcome.FAILED, message=str(exc))
+                self.unavailable[target.directory] = target.directory
+                self.notice.emit("error", result.message)
         if result.recovery:
-            self.unavailable[result.target.directory] = result.recovery
+            self.unavailable[target.directory] = result.recovery
+        if result.outcome in {UpdateOutcome.CURRENT, UpdateOutcome.AVAILABLE}:
+            self._versions[(target.directory, target.version)] = result
+        elif result.outcome == UpdateOutcome.APPLIED:
+            self._versions.pop((target.directory, target.version), None)
+        if (
+            result.outcome == UpdateOutcome.RESTART
+            and target.kind != UpdateKind.BUNDLE
+            and not self.closing
+        ):
+            self._restart = target
+        batch.results.append(result)
         self.completed.emit(result)
+        if not batch.requests:
+            self._finish_batch()
+
+    def _finish_batch(self):
+        batch = self._batches.popleft()
+        summary = UpdateBatch(
+            batch.batch_id,
+            batch.kind,
+            batch.source,
+            tuple(batch.results),
+            batch.skipped,
+        )
+        self.batch_finished.emit(summary)
+        if self.closing or not batch.multiple:
+            return
+        errors = [
+            f"{r.target.name}: {r.message}"
+            for r in batch.results
+            if r.outcome == UpdateOutcome.FAILED
+        ]
+        if errors:
+            self.notice.emit("error", "\n".join(errors))
+        elif batch.source == UpdateSource.MANUAL and not batch.results:
+            self.notice.emit("info", self.tr("All bundles are up to date"))
+        elif batch.source == UpdateSource.MANUAL and not any(
+            r.outcome == UpdateOutcome.CANCELLED for r in batch.results
+        ):
+            self.notice.emit("success", self.tr("All updates completed"))
+
+    def resolve_restart(self, operation_id):
+        if self._restart and self._restart.operation_id == operation_id:
+            self._restart = None
+            self._pump()
 
     def begin_shutdown(self):
+        if self.closing:
+            return
         self.closing = True
-        for target in self.active:
-            self.cancel(target.operation_id)
+        self._restart = None
+        if self._current:
+            self.cancel(self._current.target.operation_id)
+        self._pump()
 
     async def close(self):
         self.begin_shutdown()
-        while self._operations:
-            for operation in tuple(self._operations.values()):
-                if operation.worker.isFinished():
-                    operation.finish()
-            if self._operations:
+        while self._current:
+            if self._current.worker.isFinished():
+                self._current.finish()
+            if self._current:
                 await asyncio.sleep(0.02)

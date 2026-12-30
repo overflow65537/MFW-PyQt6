@@ -55,13 +55,6 @@ class SignalBus(QObject):
     # 由信息输出组件发射，外部模块处理
     request_log_zip = Signal()  # 请求生成日志压缩包
 
-    # 下载相关进度
-    start_update = Signal()  # 开始更新
-    update_progress = Signal(int, int)  # 下载进度条(downloaded, total)
-    update_stopped = Signal(
-        int
-    )  # 更新停止(0:手动停止, 1:热更新完成, 2:更新包下载完成,需要重启安装)
-
     hotkey_shortcuts_changed = Signal()
 
     # 服务协调器重新初始化
@@ -69,10 +62,6 @@ class SignalBus(QObject):
 
     # 多资源适配启用后通知主界面等组件初始化相关 UI
     multi_resource_adaptation_enabled = Signal()
-
-    # 更新相关信号
-    check_auto_run_after_update_cancel = Signal()  # 更新取消后检查是否需要自动运行
-    all_updates_completed = Signal()  # 所有更新（设置更新 + bundle更新）完成
 
     desktop_exit_requested = Signal()
 

@@ -4,47 +4,50 @@ Bundle 管理界面
 作者:overflow65537
 """
 
-import jsonc
-import time
+import os
 import shutil
+import time
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt, Signal, QMetaObject, QCoreApplication, QTimer, QEvent
+import jsonc
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QWidget,
+    QFileDialog,
     QHBoxLayout,
-    QVBoxLayout,
     QListWidgetItem,
     QSizePolicy,
-    QFileDialog,
+    QVBoxLayout,
+    QWidget,
 )
-
 from qfluentwidgets import (
-    ScrollArea,
-    ListWidget,
     BodyLabel,
-    TitleLabel,
-    SimpleCardWidget,
-    ToolButton,
-    FluentIcon as FIF,
-    TogglePushButton,
-    MessageBoxBase,
-    TransparentPushButton,
     LineEdit,
+    ListWidget,
+    MessageBoxBase,
+    ScrollArea,
+    SimpleCardWidget,
     SubtitleLabel,
+    TitleLabel,
+    TogglePushButton,
+    ToolButton,
+    TransparentPushButton,
+)
+from qfluentwidgets import (
+    FluentIcon as FIF,
 )
 
+from app.common.config import cfg
 from app.common.fluent_tooltip import apply_fluent_tooltip
-from app.desktop.coordinator import ServiceCoordinator
-from app.utils.logger import logger
-from app.desktop.contracts import UpdateSource, UpdateOutcome
 from app.common.signal_bus import signalBus
+from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
+from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.updates import UpdateViewModel
+from app.utils.logger import logger
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
 from app.widget.notice_message import NoticeMessageBox
-import os
 
 
 class BundleListItem(QWidget):
@@ -124,6 +127,10 @@ class BundleListItem(QWidget):
         layout.addStretch()
 
         # 查看更新日志按钮
+        self.update_button = ToolButton(FIF.SYNC, self)
+        self.update_button.setFixedSize(32, 32)
+        apply_fluent_tooltip(self.update_button, self.tr("Update bundle"))
+        layout.addWidget(self.update_button)
         self.update_log_button = ToolButton(FIF.QUICK_NOTE, self)
         self.update_log_button.setFixedSize(32, 32)
         apply_fluent_tooltip(
@@ -142,6 +149,13 @@ class BundleListItem(QWidget):
         layout.addWidget(self.delete_button)
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def render_update(self, row):
+        self.update_button.setIcon(FIF.CLOSE if row else FIF.SYNC)
+        self.update_button.setEnabled(row is None or row.enabled)
+        self.update_button.setToolTip(row.action if row else self.tr("Update bundle"))
+        self.delete_button.setEnabled(row is None)
+        self.version_label.setText(row.text if row else self.bundle_version)
 
     def update_latest_version(self, latest_version: Optional[str]):
         """更新最新版本信息"""
@@ -282,7 +296,6 @@ class UI_BundleInterface(object):
             _translate("BundleInterface", "Auto Update"),
         )
         # 从配置读取自动更新状态
-        from app.common.config import cfg
 
         auto_update_enabled = cfg.get(cfg.bundle_auto_update)  # type: ignore
         self.auto_update_switch.setChecked(auto_update_enabled)
@@ -405,16 +418,9 @@ class BundleInterface(UI_BundleInterface, QWidget):
         self.setupUi(self)
         self.service_coordinator = service_coordinator
         self._bundle_data: Dict[str, Dict[str, Any]] = {}
-        self._latest_versions: Dict[str, Optional[str]] = (
-            {}
-        )  # bundle_name -> latest_version
         self.updates = service_coordinator.updates
-        self._checks = {}
-        self._updating = None
-        self._source = UpdateSource.MANUAL
-        self._update_queue: list[str] = []  # 更新队列
-        self._is_updating_all = False
-        self._bulk_update_errors: list[str] = []
+        self.update_model = UpdateViewModel(self.updates, self)
+        self.update_model.changed.connect(self._render_updates)
         self._selected_bundle_name: Optional[str] = None  # 当前选中的 bundle 名称
 
         self._retranslate_ui()
@@ -438,9 +444,10 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
         # 加载 bundle 列表
         self._load_bundles()
+        self._render_updates()
 
         # 启动时自动检查所有资源的更新（仅在多资源适配开启时）
-        if self._is_multi_resource_enabled():
+        if self._is_multi_resource_enabled() and not cfg.get(cfg.bundle_auto_update):
             self._check_all_updates()
 
     def changeEvent(self, event):
@@ -548,7 +555,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
                                         interface_data = translated_data
                                     else:
                                         logger.warning(
-                                            f"preview_interface 返回空数据，使用直接读取的数据"
+                                            "preview_interface 返回空数据，使用直接读取的数据"
                                         )
                             else:
                                 # 正常模式：使用 InterfaceManager 的 preview_interface 方法加载并翻译 interface 文件
@@ -606,10 +613,13 @@ class BundleInterface(UI_BundleInterface, QWidget):
                         str(icon_path) if icon_path else None,
                     )
 
-                    # 如果有已检查到的最新版本，立即显示
-                    if bundle_name in self._latest_versions:
-                        latest_version = self._latest_versions[bundle_name]
-                        item_widget.update_latest_version(latest_version)
+                    check = self.updates.version(bundle_path, bundle_version)
+                    if check:
+                        item_widget.update_latest_version(check.version)
+                    item_widget.render_update(self.update_model.bundles.get(bundle_name))
+                    item_widget.update_button.clicked.connect(
+                        lambda checked=False, name=bundle_name: self._on_single_bundle_update(name)
+                    )
 
                     # 连接更新日志按钮的点击事件
                     item_widget.update_log_button.clicked.connect(
@@ -818,7 +828,6 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _is_multi_resource_enabled(self) -> bool:
         """检查多资源适配是否已开启"""
-        from app.common.config import cfg
 
         return bool(cfg.get(cfg.multi_resource_adaptation))
 
@@ -827,275 +836,66 @@ class BundleInterface(UI_BundleInterface, QWidget):
             for name in self.service_coordinator.configs.list_bundles():
                 self._check_single_bundle_update(name)
 
-    def _check_single_bundle_update(self, bundle_name):
-        data = self._bundle_data.get(bundle_name)
-        if data and data.get("interface") and self._is_multi_resource_enabled():
-            self._checks[bundle_name] = self.updates.bundle(
-                UpdateSource.CHECK, bundle_name, data["path"], data["interface"]
-            )
+    def _check_single_bundle_update(self, name):
+        data = self._bundle_data.get(name)
+        if data and data.get("interface") and name not in self.update_model.bundles:
+            self.updates.bundle(UpdateSource.CHECK, name, data["path"], data["interface"])
 
-    def _checked(self, result):
+    def start_auto_update_all(self):
+        return self._update_all(UpdateSource.STARTUP)
+
+    def _on_update_all_bundles(self):
+        self._update_all(UpdateSource.MANUAL)
+
+    def _update_all(self, source):
+        if not self._is_multi_resource_enabled() or self.update_model.bundles:
+            return None
+        return self.updates.bundles(
+            source,
+            ((name, item["path"], item["interface"]) for name, item in self._bundle_data.items())
+        )
+
+    def _on_single_bundle_update(self, name):
+        if not self._is_multi_resource_enabled():
+            return
+        if row := self.update_model.bundles.get(name):
+            self.update_model.cancel(row)
+        elif data := self._bundle_data.get(name):
+            self.updates.bundle(UpdateSource.MANUAL, name, data["path"], data["interface"])
+
+    def _render_updates(self):
+        self.update_all_button.setEnabled(not self.update_model.bundles)
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            widget = self.list_widget.itemWidget(item)
+            if isinstance(widget, BundleListItem):
+                widget.render_update(self.update_model.bundles.get(item.data(Qt.ItemDataRole.UserRole)))
+
+    def _update_completed(self, result):
+        if self.updates.closing or result.target.kind != UpdateKind.BUNDLE:
+            return
         name = result.target.name
         data = self._bundle_data.get(name)
         if not data or result.target.directory != Path(data["path"]).resolve():
             return
-        latest = result.version if result.outcome in (
-            UpdateOutcome.AVAILABLE, UpdateOutcome.CURRENT
-        ) else None
-        self._latest_versions[name] = latest
-        self._update_bundle_item_version(name, latest or result.target.version)
-
-    def _update_bundle_item_version(
-        self, bundle_name: str, latest_version: Optional[str]
-    ):
-        """更新列表项的版本显示"""
-        for i in range(self.list_widget.count()):
-            item = self.list_widget.item(i)
-            if item and item.data(Qt.ItemDataRole.UserRole) == bundle_name:
-                item_widget = self.list_widget.itemWidget(item)
-                if isinstance(item_widget, BundleListItem):
-                    item_widget.update_latest_version(latest_version)
-                break
-
-    def start_auto_update_all(self):
-        """供主界面调用的自动更新所有bundle入口"""
-        # 检查多资源适配是否开启
-        if not self._is_multi_resource_enabled():
-            logger.warning("多资源适配未开启，无法自动更新bundle")
-            signalBus.all_updates_completed.emit()
-            return
-
-        if self._updating:
-            logger.warning("已有更新任务正在进行中")
-            return
-
-        logger.info("开始自动更新所有bundle...")
-        try:
-            bundle_names = self.service_coordinator.configs.list_bundles()
-            if not bundle_names:
-                logger.warning("没有找到任何bundle")
-                # 没有bundle，直接发送完成信号
-                signalBus.all_updates_completed.emit()
-                return
-
-            # 过滤出有更新的bundle
-            from app.utils.version_policy import version_disallows_auto_update
-
-            bundles_to_update = []
-            for bundle_name in bundle_names:
-                latest_version = self._latest_versions.get(bundle_name)
-                bundle_data = self._bundle_data.get(bundle_name, {})
-                interface_data = bundle_data.get("interface", {})
-                current_version = interface_data.get("version", "")
-
-                if version_disallows_auto_update(str(current_version or "")):
-                    logger.info(
-                        "Bundle '%s' 为 CI/Alpha 版本 (%s)，跳过自动更新",
-                        bundle_name,
-                        current_version,
-                    )
-                    continue
-
-                # 如果还没有检查过更新（latest_version 为 None），直接加入更新队列
-                # 这样新添加的 bundle 也能被更新
-                if latest_version is None:
-                    logger.info(f"Bundle '{bundle_name}' 尚未检查更新，加入更新队列")
-                    bundles_to_update.append(bundle_name)
-                # 如果有最新版本且与当前版本不同，加入更新队列
-                elif latest_version and latest_version != current_version:
-                    bundles_to_update.append(bundle_name)
-
-            if not bundles_to_update:
-                logger.info("所有bundle都是最新版本，无需更新")
-                # 没有需要更新的bundle，直接发送完成信号
-                signalBus.all_updates_completed.emit()
-                return
-
-            # 将需要更新的bundle加入队列
-            self._source = UpdateSource.STARTUP
-            self._update_queue = bundles_to_update
-            self._is_updating_all = True
-            self._bulk_update_errors = []
-            self._start_next_update()
-
-        except Exception as e:
-            logger.error(f"自动更新所有bundle失败: {e}", exc_info=True)
-            self._is_updating_all = False
-            # 发生错误，发送完成信号
-            signalBus.all_updates_completed.emit()
-
-    def _on_update_all_bundles(self):
-        """更新所有bundle按钮点击事件"""
-        # 检查多资源适配是否开启
-        if not self._is_multi_resource_enabled():
+        if result.outcome == UpdateOutcome.APPLIED:
+            self._load_bundles(force_refresh=True)
+        elif result.outcome in (UpdateOutcome.AVAILABLE, UpdateOutcome.CURRENT):
+            for i in range(self.list_widget.count()):
+                item = self.list_widget.item(i)
+                if item.data(Qt.ItemDataRole.UserRole) == name:
+                    widget = self.list_widget.itemWidget(item)
+                    if isinstance(widget, BundleListItem):
+                        widget.update_latest_version(result.version)
+                    break
+        elif result.outcome == UpdateOutcome.RESTART:
             signalBus.info_bar_requested.emit(
-                "warning",
-                self.tr(
-                    "Multi-resource adaptation is not enabled. Please enable it in Settings first."
-                ),
+                "info", self.tr("Restart required for bundle: {}").format(name)
             )
-            logger.warning("多资源适配未开启，无法更新bundle")
-            return
-
-        if self._updating:
-            logger.warning("已有更新任务正在进行中")
-            return
-
-        logger.info("开始更新所有bundle...")
-        try:
-            bundle_names = self.service_coordinator.configs.list_bundles()
-            if not bundle_names:
-                logger.warning("没有找到任何bundle")
-                return
-
-            # 过滤出有更新的bundle
-            bundles_to_update = []
-            for bundle_name in bundle_names:
-                latest_version = self._latest_versions.get(bundle_name)
-                bundle_data = self._bundle_data.get(bundle_name, {})
-                interface_data = bundle_data.get("interface", {})
-                current_version = interface_data.get("version", "")
-
-                # 如果还没有检查过更新（latest_version 为 None），直接加入更新队列
-                # 这样新添加的 bundle 也能被更新
-                if latest_version is None:
-                    logger.info(f"Bundle '{bundle_name}' 尚未检查更新，加入更新队列")
-                    bundles_to_update.append(bundle_name)
-                # 如果有最新版本且与当前版本不同，加入更新队列
-                elif latest_version and latest_version != current_version:
-                    bundles_to_update.append(bundle_name)
-
-            if not bundles_to_update:
-                logger.info("所有bundle都是最新版本，无需更新")
-                signalBus.info_bar_requested.emit(
-                    "info", self.tr("All bundles are up to date")
-                )
-                return
-
-            # 将需要更新的bundle加入队列
-            self._update_queue = bundles_to_update
-            self._is_updating_all = True
-            self._bulk_update_errors = []
-            self._start_next_update()
-
-        except Exception as e:
-            logger.error(f"更新所有bundle失败: {e}", exc_info=True)
-            self._is_updating_all = False
-
-    def _on_single_bundle_update(self, bundle_name: str):
-        """处理单个bundle的更新"""
-        # 检查多资源适配是否开启
-        if not self._is_multi_resource_enabled():
+        elif result.outcome == UpdateOutcome.CANCELLED:
             signalBus.info_bar_requested.emit(
-                "warning",
-                self.tr(
-                    "Multi-resource adaptation is not enabled. Please enable it in Settings first."
-                ),
+                "info", self.tr("Update cancelled: {}").format(name)
             )
-            logger.warning("多资源适配未开启，无法更新bundle")
-            return
-
-        if self._updating:
-            logger.warning("已有更新任务正在进行中")
-            return
-
-        logger.info(f"开始更新单个bundle: {bundle_name}")
-        self._update_queue = [bundle_name]
-        self._is_updating_all = False
-        self._start_next_update()
-
-    def _start_next_update(self):
-        """开始下一个更新任务"""
-        if self.updates.closing:
-            return False
-        if not self._update_queue:
-            # 所有更新完成
-            is_auto_update_all = self._is_updating_all  # 保存状态
-            self._is_updating_all = False
-            self._updating = None
-            self._source = UpdateSource.MANUAL
-
-            if is_auto_update_all and self._bulk_update_errors:
-                unique_errors = list(dict.fromkeys(self._bulk_update_errors))
-                if len(unique_errors) == 1:
-                    signalBus.info_bar_requested.emit("error", unique_errors[0])
-                else:
-                    signalBus.info_bar_requested.emit(
-                        "error",
-                        self.tr("{count} bundle update(s) failed").format(
-                            count=len(self._bulk_update_errors)
-                        ),
-                    )
-            self._bulk_update_errors = []
-
-            if not is_auto_update_all:
-                # 如果不是自动更新所有模式，显示通知
-                signalBus.info_bar_requested.emit(
-                    "success", self.tr("All updates completed")
-                )
-            logger.info("所有更新任务完成")
-
-            # 使用 QTimer 延迟刷新，避免阻塞 UI 线程，同时等待文件系统同步
-            def _refresh_after_update():
-                # 重新加载bundles以刷新版本信息（强制刷新）
-                if self.updates.closing:
-                    return False
-                self._load_bundles(force_refresh=True)
-                # 重新检查更新以获取最新的版本信息（仅在多资源适配开启时）
-                if self._is_multi_resource_enabled():
-                    self._check_all_updates()
-
-                # 如果是自动更新所有模式，发送所有更新完成信号
-                if is_auto_update_all:
-                    signalBus.all_updates_completed.emit()
-                    logger.info(
-                        "Bundle 自动更新完成，已发送 all_updates_completed 信号"
-                    )
-
-            # 延迟 500ms 执行刷新，确保文件系统同步完成，但不阻塞 UI
-            QTimer.singleShot(500, self, _refresh_after_update)
-            return
-
-        bundle_name = self._update_queue.pop(0)
-        bundle_data = self._bundle_data.get(bundle_name)
-        if not bundle_data:
-            # 如果bundle数据不存在，继续下一个
-            self._start_next_update()
-            return
-
-        interface_data = bundle_data.get("interface", {})
-        if not interface_data:
-            # 如果interface数据不存在，继续下一个
-            self._start_next_update()
-            return
-
-        # 创建更新器（使用 MultiResourceUpdate 子类处理多资源更新）
-        self._updating = self.updates.bundle(
-            self._source, bundle_name, bundle_data["path"], interface_data,
-            quiet=self._is_updating_all,
-        )
-        signalBus.info_bar_requested.emit(
-            "info", self.tr("Updating bundle: {}").format(bundle_name)
-        )
-
-    def _update_completed(self, result):
-        if self.updates.closing:
-            return
-        name = result.target.name
-        if result.target == self._checks.get(name):
-            del self._checks[name]
-            self._checked(result)
-            return
-        if result.target != self._updating:
-            return
-        if result.outcome == UpdateOutcome.FAILED and self._is_updating_all:
-            self._bulk_update_errors.append(result.message)
-        if result.outcome == UpdateOutcome.RESTART:
-            signalBus.info_bar_requested.emit(
-                "info", self.tr("Restart required for bundle: {}").format(name),
-            )
-        self._updating = None
-        self._start_next_update()
 
     def _apply_bundle_auto_update_policy(self) -> None:
         """ci/alpha 资源版本禁用 Bundle 自动更新开关。"""
@@ -1115,7 +915,6 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _on_auto_update_changed(self, checked: bool):
         """自动更新开关状态改变事件"""
-        from app.common.config import cfg
         from app.utils.version_policy import is_auto_update_permitted
 
         if checked and not is_auto_update_permitted(
@@ -1490,7 +1289,7 @@ class AddBundleDialog(MessageBoxBase):
         name = self.name_edit.text().strip()
         interface_file_path = self.path_edit.text().strip()
         
-        logger.info(f"[步骤1] 获取用户输入:")
+        logger.info("[步骤1] 获取用户输入:")
         logger.info(f"  - 名称输入框内容: '{name}'")
         logger.info(f"  - 路径输入框内容: '{interface_file_path}'")
 
@@ -1530,7 +1329,7 @@ class AddBundleDialog(MessageBoxBase):
                 logger.error(f"[步骤2] 失败: 文件名不符合要求 - '{interface_path.name}'")
                 _show_error(self.tr("Please select interface.json or interface.jsonc file"))
                 return
-            logger.info(f"[步骤2] 文件名验证通过")
+            logger.info("[步骤2] 文件名验证通过")
 
             # 读取 interface.json 获取 name
             logger.info("[步骤3] 读取 interface.json 文件")
@@ -1643,7 +1442,7 @@ class AddBundleDialog(MessageBoxBase):
                     logger.info(f"[步骤8] 源目录已经是目标目录，跳过移动: {bundle_dir}")
                 elif bundle_resolved.is_relative_to(source_resolved):
                     # 目标目录是源目录的子目录，这是不允许的
-                    logger.error(f"[步骤8] 失败: 目标目录是源目录的子目录")
+                    logger.error("[步骤8] 失败: 目标目录是源目录的子目录")
                     logger.error(f"[步骤8] 源目录: {source_resolved}")
                     logger.error(f"[步骤8] 目标目录: {bundle_resolved}")
                     _show_error(
@@ -1651,7 +1450,7 @@ class AddBundleDialog(MessageBoxBase):
                     )
                     return
                 else:
-                    logger.info(f"[步骤8] 源目录和目标目录不同，需要移动")
+                    logger.info("[步骤8] 源目录和目标目录不同，需要移动")
             except Exception as e:
                 logger.warning(f"[步骤8] 检查源目录和目标目录关系时出错: {e}", exc_info=True)
 
@@ -1659,7 +1458,7 @@ class AddBundleDialog(MessageBoxBase):
             logger.info("[步骤9] 检查目标目录是否存在")
             logger.info(f"[步骤9] 目标目录存在: {bundle_dir.exists()}")
             if bundle_dir.exists():
-                logger.info(f"[步骤9] 目标目录已存在，直接删除并覆盖")
+                logger.info("[步骤9] 目标目录已存在，直接删除并覆盖")
                 
                 # 删除现有目录
                 logger.info("[步骤9] 开始删除现有目录")
@@ -1667,11 +1466,11 @@ class AddBundleDialog(MessageBoxBase):
                     if bundle_dir.is_dir():
                         logger.info(f"[步骤9] 删除目录: {bundle_dir}")
                         shutil.rmtree(bundle_dir)
-                        logger.info(f"[步骤9] 目录删除成功")
+                        logger.info("[步骤9] 目录删除成功")
                     else:
                         logger.info(f"[步骤9] 删除文件: {bundle_dir}")
                         bundle_dir.unlink()
-                        logger.info(f"[步骤9] 文件删除成功")
+                        logger.info("[步骤9] 文件删除成功")
                 except Exception as e:
                     logger.error(f"[步骤9] 删除现有 bundle 目录失败: {e}", exc_info=True)
                     _show_error(
@@ -1742,9 +1541,9 @@ class AddBundleDialog(MessageBoxBase):
                         if not remaining_items:
                             logger.info(f"[步骤11.3] 源目录为空，尝试删除: {source_bundle_dir}")
                             source_bundle_dir.rmdir()
-                            logger.info(f"[步骤11.3] 源目录删除成功")
+                            logger.info("[步骤11.3] 源目录删除成功")
                         else:
-                            logger.info(f"[步骤11.3] 源目录不为空，保留源目录")
+                            logger.info("[步骤11.3] 源目录不为空，保留源目录")
                     except Exception as e:
                         logger.warning(f"[步骤11.3] 删除源目录时出错（可忽略）: {e}")
                 except Exception as e:
@@ -1760,7 +1559,7 @@ class AddBundleDialog(MessageBoxBase):
                         if bundle_dir.exists():
                             logger.info(f"[步骤11.2] 删除目标目录: {bundle_dir}")
                             shutil.rmtree(bundle_dir)
-                            logger.info(f"[步骤11.2] 目标目录已清理")
+                            logger.info("[步骤11.2] 目标目录已清理")
                     except Exception as cleanup_err:
                         logger.error(f"[步骤11.2] 清理目标目录时出错: {cleanup_err}")
                     return

@@ -151,3 +151,167 @@ def test_real_worker_cancel_before_start_does_not_download(workers):
     assert worker.result.outcome == UpdateOutcome.CANCELLED
     assert worker.files_released
     worker.check_update.assert_not_called()
+
+
+def complete(worker, outcome, message=""):
+    result = UpdateResult(worker.target, outcome, message)
+    worker.reported.emit(result)
+    worker.released.emit()
+    worker.finished.emit()
+    return result
+
+
+def entries(tmp_path):
+    return [
+        (name, tmp_path / name, {"name": name, "version": "v1"}) for name in ("A", "B")
+    ]
+
+
+def test_mixed_queue_survives_rebuilding_a_page_and_late_result(workers, tmp_path):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    from app.presentation.updates import UpdateViewModel
+
+    service, created = workers
+    batches, results = [], []
+    service.batch_finished.connect(batches.append)
+    service.completed.connect(results.append)
+    first = service.application(UpdateSource.CHECK)
+    batch_id = service.bundles(UpdateSource.MANUAL, entries(tmp_path))
+    assert len(created) == 1
+    page = QObject()
+    model = UpdateViewModel(service, page)
+    assert model.application is None
+    assert not model.bundles["A"].progress.active
+    (first_worker,) = created
+    complete(first_worker, UpdateOutcome.CURRENT)
+    assert len(created) == 2
+    current = created[1]
+    current.progress.emit(30, 100)
+    assert model.bundles["A"].text == "30%"
+    page.deleteLater()
+    QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+    rebuilt = UpdateViewModel(service)
+    assert rebuilt.bundles["A"].text == "30%"
+    row = rebuilt.bundles["A"]
+    assert rebuilt.cancel(row)
+    assert not rebuilt.bundles["A"].enabled
+    first_worker.reported.emit(UpdateResult(first, UpdateOutcome.FAILED))
+    first_worker.finished.emit()
+    assert len(created) == 2
+    current.reported.emit(UpdateResult(current.target, UpdateOutcome.CANCELLED))
+    current.finished.emit()
+    assert len(created) == 2
+    current.released.emit()
+    assert len(created) == 3
+    assert list(rebuilt.bundles) == ["B"]
+    assert not rebuilt.cancel(row)
+    current.progress.emit(95, 100)
+    assert rebuilt.bundles["B"].progress.received == 0
+    complete(created[2], UpdateOutcome.APPLIED)
+    assert not service.active
+    assert [batch.batch_id for batch in batches] == [first.batch_id, batch_id]
+    assert batches[1].results == tuple(results[1:])
+    assert [r.outcome for r in results] == [
+        UpdateOutcome.CURRENT,
+        UpdateOutcome.CANCELLED,
+        UpdateOutcome.APPLIED,
+    ]
+    assert not rebuilt.bundles
+
+
+def test_restart_choice_pauses_queue_until_matching_answer(workers, tmp_path):
+    service, created = workers
+    target = service.application(UpdateSource.STARTUP)
+    service.bundles(UpdateSource.STARTUP, entries(tmp_path))
+    complete(created[0], UpdateOutcome.RESTART)
+    service.resolve_restart("previous")
+    assert len(created) == 1
+    service.resolve_restart(target.operation_id)
+    assert len(created) == 2
+    service.resolve_restart(target.operation_id)
+    complete(created[1], UpdateOutcome.RESTART)
+    assert len(created) == 3
+    complete(created[2], UpdateOutcome.CURRENT)
+    assert not service.active
+
+
+def test_refresh_and_queued_cancellation_before_advancing(workers, tmp_path):
+    service, created = workers
+    completed = []
+    service.batch_finished.connect(completed.append)
+    service.bundles(UpdateSource.MANUAL, entries(tmp_path))
+    first, queued = service.active
+    assert service.cancel(queued.operation_id)
+
+    def refresh(target):
+        assert target == first
+        assert len(created) == 1
+        raise OSError("interface not readable")
+
+    service.refresh = refresh
+    complete(created[0], UpdateOutcome.APPLIED)
+    (batch,) = completed
+    failed, cancelled = batch.results
+    assert failed.outcome == UpdateOutcome.FAILED and "interface" in failed.message
+    assert cancelled.outcome == UpdateOutcome.CANCELLED
+    assert len(created) == 1
+
+
+def test_empty_batch_announced_once_after_submission(workers):
+    service, created = workers
+    batches = []
+    service.batch_finished.connect(batches.append)
+    batch_id = service.bundles(UpdateSource.STARTUP, [])
+    QApplication.processEvents()
+    (batch,) = batches
+    assert batch.batch_id == batch_id and not batch.results
+    assert not created
+
+
+def test_shutdown_mid_batch_never_starts_successor(workers, tmp_path):
+    service, created = workers
+    summaries = []
+    service.batch_finished.connect(summaries.append)
+    service.bundles(UpdateSource.MANUAL, entries(tmp_path))
+    service.begin_shutdown()
+    complete(created[0], UpdateOutcome.CANCELLED)
+    asyncio.run(service.close())
+    assert len(created) == 1
+    (batch,) = summaries
+    assert len(batch.results) == 2
+    assert all(result.outcome == UpdateOutcome.CANCELLED for result in batch.results)
+
+
+def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypatch):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    from app.view.bundle_interface.bundle_interface import BundleInterface
+
+    c, _, _ = editor
+    _, created = workers
+    monkeypatch.setattr(BundleInterface, "_is_multi_resource_enabled", lambda *_: True)
+    monkeypatch.setattr(BundleInterface, "_check_all_updates", lambda *_: None)
+    page = BundleInterface(c)
+
+    def first_row(widget):
+        return widget.list_widget.itemWidget(widget.list_widget.item(0))
+
+    first_row(page).update_button.click()
+    (worker,) = created
+    worker.progress.emit(31, 100)
+    assert first_row(page).version_label.text() == "31%"
+    page.deleteLater()
+    QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+    rebuilt = BundleInterface(c)
+    assert first_row(rebuilt).version_label.text() == "31%"
+    assert not first_row(rebuilt).delete_button.isEnabled()
+    first_row(rebuilt).update_button.click()
+    worker.stop.assert_called_once()
+    assert not first_row(rebuilt).update_button.isEnabled()
+    complete(worker, UpdateOutcome.CANCELLED)
+    assert first_row(rebuilt).update_button.isEnabled()
+    assert first_row(rebuilt).delete_button.isEnabled()
+    assert first_row(rebuilt).version_label.text() == worker.target.version
+    rebuilt.deleteLater()
+    QCoreApplication.sendPostedEvents(rebuilt, QEvent.Type.DeferredDelete)

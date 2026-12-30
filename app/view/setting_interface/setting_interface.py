@@ -61,8 +61,9 @@ from app.common.theme_manager import (
     apply_theme_from_config,
     bind_setting_interface_theme,
 )
-from app.desktop.contracts import UpdateOutcome, UpdateSource
+from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
 from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.updates import UpdateViewModel
 from app.utils.asset_paths import (
     DEFAULT_APP_LOGO_FILE,
     load_app_logo_pixmap,
@@ -78,7 +79,6 @@ from app.utils.install_paths import (
 from app.utils.local_update import (
     AttemptsExceeded,
     pending_update,
-    stage_local_update_package,
 )
 from app.utils.logger import logger
 from app.utils.markdown_helper import render_markdown
@@ -332,9 +332,8 @@ class SettingInterface(QWidget):
         )
         self.description = self.interface_data.get("description", "")
         self.updates = service_coordinator.updates
-        self._update_target = None
-        self._check_target = None
-        self._latest_versions = {}
+        self.update_model = UpdateViewModel(self.updates, self)
+        self._shown_operation = None
         self._updater_started = False
         self._local_update_package: Path | None = None
         self._restart_update_required: bool = False
@@ -353,25 +352,8 @@ class SettingInterface(QWidget):
         self._local_update_package = self._refresh_local_update_package(
             restart_required=True
         )
-        if self._local_update_package:
-            logger.info("检测到本地更新包，准备立即更新状态")
-            # 准备立即更新状态：将更新按钮改为"立刻更新"
-            self._prepare_instant_update_state(restart_required=True)
-            # 如果自动更新打开，自动触发"立刻更新"
-            if self._is_auto_update_enabled():
-                logger.info("自动更新已开启，自动触发立即更新")
-                QTimer.singleShot(
-                    0,
-                    lambda: self._handle_instant_update(
-                        auto_accept=True, notify_if_cancel=True
-                    ),
-                )
-            else:
-                # 如果自动更新关闭，发送信号给 main_window 检查是否需要立刻运行
-                logger.info("自动更新未开启，通知 main_window 检查是否需要自动运行")
-                signalBus.check_auto_run_after_update_cancel.emit()
+        self._render_updates()
         self._init_update_checker()
-
         QTimer.singleShot(0, self._read_and_clear_updater_error)
 
     def _read_and_clear_updater_error(self) -> None:
@@ -773,13 +755,6 @@ class SettingInterface(QWidget):
         self._last_progress_time = perf_counter()
         self._last_downloaded_bytes = 0
         self._fade_progress_content(show=True)
-
-    def _lock_update_button_temporarily(self) -> None:
-        self.update_button.setEnabled(False)
-        QTimer.singleShot(
-            500, self,
-            lambda: self.update_button.setEnabled(True) if not self._update_target else None,
-        )
 
     def _disconnect_update_button(self) -> None:
         if handler := self._update_button_handler:
@@ -1904,7 +1879,8 @@ class SettingInterface(QWidget):
         current_version = metadata.get("version", "0.0.1")
         path = self._service_coordinator.interface_api.path
         directory = Path(path).resolve().parent if path else None
-        last_version = self._latest_versions.get(directory) or current_version
+        check = self.updates.version(directory, current_version) if directory else None
+        last_version = check.version if check and check.version else current_version
         license_value = metadata.get("license", "None License")
         github = metadata.get("github", metadata.get("url", ""))
         description = metadata.get("description", "")
@@ -2711,10 +2687,8 @@ class SettingInterface(QWidget):
     def __connectSignalToSlot(self):
         """连接信号到对应的槽函数。"""
         cfg.appRestartSig.connect(self.__showRestartTooltip)
-        self.updates.progress.connect(self._on_download_progress)
+        self.update_model.changed.connect(self._render_updates)
         self.updates.completed.connect(self._update_completed)
-        signalBus.update_stopped.connect(self._on_update_stopped)
-
         self.run_after_startup.checkedChanged.connect(self._onRunAfterStartupCardChange)
 
         bind_setting_interface_theme(self)
@@ -2736,35 +2710,46 @@ class SettingInterface(QWidget):
         cfg.set(cfg.run_after_startup, self.run_after_startup.isChecked())
 
     def _start_resource_update(self, source=UpdateSource.MANUAL) -> bool:
-        if self._update_target:
+        if self.update_model.application:
             return True
-        self._update_target = self.updates.application(source)
-        if not self._update_target:
-            return False
-        self._show_progress_bar()
-        self._bind_stop_button(self.tr("Stop update"))
-        return True
+        return bool(self.updates.application(source))
 
     def _init_update_checker(self):
         skip, reason = self._should_skip_update_checker()
-        if skip:
-            logger.info("跳过更新检查器启动：%s", reason)
+        if skip or self.update_model.application:
             return
-        self._check_target = self.updates.application(UpdateSource.CHECK)
+        self.updates.application(UpdateSource.CHECK)
+
+    def _render_updates(self):
+        row = self.update_model.application
+        if not row:
+            if self._shown_operation:
+                self._shown_operation = None
+                self._hide_progress_indicators()
+                if not self._refresh_local_update_package():
+                    self._bind_start_button()
+                    self._refresh_update_header()
+            return
+        state = row.progress
+        if state.target != self._shown_operation:
+            self._shown_operation = state.target
+            self._show_progress_bar()
+            self._bind_stop_button(row.action)
+        self.update_button.setText(row.action)
+        self.update_button.setEnabled(row.enabled)
+        self._on_download_progress(state.received, state.total)
+        if not state.active or state.cancelling:
+            self.progress_info_label.setText(row.text)
 
     def _update_completed(self, result):
-        if self.updates.closing:
+        if self.updates.closing or result.target.kind == UpdateKind.BUNDLE:
             return
-        if result.target == self._check_target:
-            self._check_target = None
+        if result.target.source == UpdateSource.CHECK:
             self._on_update_check_result(result)
-        elif result.target == self._update_target:
-            self._update_target = None
-            # Startup still consumes this compatibility event until the queue lands.
-            signalBus.update_stopped.emit({
-                UpdateOutcome.RESTART: 2,
-                UpdateOutcome.APPLIED: 1,
-            }.get(result.outcome, 0))
+        elif result.outcome == UpdateOutcome.RESTART:
+            self._refresh_local_update_package()
+        elif result.outcome == UpdateOutcome.CANCELLED:
+            signalBus.info_bar_requested.emit("info", self.tr("User cancelled"))
 
     def _should_skip_update_checker(self) -> tuple[bool, str]:
         """根据自动更新和本地包状态决定是否跳过检查线程。"""
@@ -2805,54 +2790,12 @@ class SettingInterface(QWidget):
         )
 
     def apply_dropped_update_package(self, source_path: Path | str) -> bool:
-        """将拖入的更新压缩包暂存为全量包并启动外部更新器。"""
-        if self._updater_started:
-            signalBus.info_bar_requested.emit(
-                "warning", self.tr("Updater is already starting")
-            )
-            return False
-        if self._update_target:
+        if self._updater_started or self.update_model.application:
             signalBus.info_bar_requested.emit(
                 "warning", self.tr("Update is already running")
             )
             return False
-
-        source = Path(source_path)
-        try:
-            staged = stage_local_update_package(source)
-        except FileNotFoundError:
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Update package not found")
-            )
-            return False
-        except ValueError:
-            signalBus.info_bar_requested.emit(
-                "error",
-                self.tr(
-                    "Unsupported update package. Please drop a zip / tar.gz / 7z archive."
-                ),
-            )
-            return False
-        except Exception as exc:
-            logger.exception("暂存本地更新包失败: %s", source)
-            signalBus.info_bar_requested.emit(
-                "error",
-                self.tr("Failed to prepare local update package: {}").format(str(exc)),
-            )
-            return False
-
-        logger.info("拖入更新包已就绪: %s", staged)
-        signalBus.info_bar_requested.emit(
-            "success", self.tr("Local update package ready")
-        )
-        if not self._refresh_local_update_package(restart_required=True):
-            signalBus.info_bar_requested.emit(
-                "error",
-                self.tr("Update package not found, please try updating again."),
-            )
-            return False
-        self._handle_instant_update()
-        return True
+        return bool(self.updates.application(UpdateSource.DROP, Path(source_path)))
 
     def _refresh_local_update_package(self, restart_required: bool = True) -> Path | None:
         self._local_update_package = None
@@ -2875,44 +2818,18 @@ class SettingInterface(QWidget):
         """准备立即更新状态：按钮直达更新并同步最新版本提示。"""
         self._restart_update_required = restart_required
         self._bind_instant_update_button(enable=True)
-        latest_version = cfg.get(cfg.latest_update_version)
-        if latest_version:
-            # 刷新头部版本展示行
-            self._refresh_update_header()
+        self._refresh_update_header()
 
     def start_auto_update(self) -> bool:
-        """供主窗口调用的自动更新入口，复用设置页的更新器。"""
-        if not self._service_coordinator:
-            logger.warning("service_coordinator 未初始化，跳过自动更新")
-            return False
-
-        if self._update_target:
-            logger.info("自动更新已在进行，跳过重复启动")
-            return True
-
-        # 如果已经有本地更新包（初始化时已检测），且已经准备好立即更新状态，则不再重复处理
-        if (
-            self._local_update_package
-            and self._update_button_handler == self._on_instant_update_clicked
-        ):
-            logger.info("本地更新包已在初始化时处理，跳过重复处理")
-            return True
-
-        if self._refresh_local_update_package(restart_required=True):
-            logger.info(
-                "自动更新检测到本地更新包，直接进入立即更新确认（auto_accept=True）"
-            )
-            self._handle_instant_update(auto_accept=True, notify_if_cancel=True)
-            return True
-
+        if self._refresh_local_update_package():
+            return self.trigger_instant_update_prompt(auto_accept=True)
         return self._start_resource_update(UpdateSource.STARTUP)
 
     def _on_update_check_result(self, result):
         if result.outcome != UpdateOutcome.AVAILABLE or not result.version:
             return
-        self._latest_versions[result.target.directory] = result.version
         path = self._service_coordinator.interface_api.path
-        if path is None or Path(path).resolve().parent != result.target.directory:
+        if result.target.kind != UpdateKind.APPLICATION and (path is None or Path(path).resolve().parent != result.target.directory):
             return
         self._refresh_update_header()
         signalBus.info_bar_requested.emit(
@@ -2941,24 +2858,7 @@ class SettingInterface(QWidget):
             QDesktopServices.openUrl(QUrl(self._github_url))
 
     def _on_update_stop_clicked(self):
-        if self._update_target and self.updates.cancel(self._update_target.operation_id):
-            self._bind_stop_button(self.tr("Cancelling..."), enable=False)
-
-    def _on_update_stopped(self, status: int):
-        """更新器停止信号统一处理 UI"""
-        if self.updates.closing:
-            return False
-        self._hide_progress_indicators()
-        self._lock_update_button_temporarily()
-        if status in (2, 3):
-            self._restart_update_required = True
-            self._refresh_local_update_package(restart_required=True)
-            self._bind_instant_update_button(enable=True)
-            return
-        self._restart_update_required = False
-        self._bind_start_button(enable=False)
-        # 同步当前/最新版本显示（即便无更新也刷新）
-        self._refresh_update_header()
+        self.update_model.cancel(self.update_model.application)
 
     def _on_instant_update_clicked(self):
         """立即更新"""
@@ -2973,7 +2873,7 @@ class SettingInterface(QWidget):
 
     def _on_reset_resource_clicked(self):
         """重置资源：强制重新下载最新资源包（跳过版本/热更新判断）。"""
-        if self._update_target:
+        if self.update_model.application:
             signalBus.info_bar_requested.emit(
                 "warning", self.tr("Update is already running")
             )
@@ -2990,24 +2890,13 @@ class SettingInterface(QWidget):
         self._start_resource_update(UpdateSource.RESET)
 
     def _handle_instant_update(
-        self, *, auto_accept: bool = False, notify_if_cancel: bool = False
+        self, *, auto_accept: bool = False
     ) -> None:
         """弹框确认后启动外部更新器。"""
         if self.updates.closing:
             return False
-        logger.info(
-            "进入立即更新确认，auto_accept=%s，notify_if_cancel=%s，需重启=%s，本地包=%s",
-            auto_accept,
-            notify_if_cancel,
-            self._restart_update_required,
-            bool(self._local_update_package),
-        )
-        confirmed = self._prompt_instant_update(auto_accept=auto_accept)
-        if not confirmed:
-            if notify_if_cancel:
-                signalBus.update_stopped.emit(3)
-            # 用户取消更新，通知 main_window 检查是否需要自动运行
-            signalBus.check_auto_run_after_update_cancel.emit()
+        if not self._prompt_instant_update(auto_accept=auto_accept) or self.updates.closing:
+            self._bind_instant_update_button()
             return
 
         if self._updater_started:
@@ -3036,8 +2925,7 @@ class SettingInterface(QWidget):
                     "Access denied while preparing the updater: {}. Please check file permissions or run as administrator."
                 ).format(str(e)),
             )
-            if notify_if_cancel:
-                signalBus.update_stopped.emit(3)
+            self._bind_instant_update_button()
             return
         except Exception as e:
             self._updater_started = False
@@ -3045,8 +2933,7 @@ class SettingInterface(QWidget):
             signalBus.info_bar_requested.emit(
                 "error", self.tr("Failed to rename updater: {}").format(str(e))
             )
-            if notify_if_cancel:
-                signalBus.update_stopped.emit(3)
+            self._bind_instant_update_button()
             return
 
         try:
@@ -3057,13 +2944,11 @@ class SettingInterface(QWidget):
             signalBus.info_bar_requested.emit(
                 "error", self.tr("Failed to start updater: {}").format(str(e))
             )
-            if notify_if_cancel:
-                signalBus.update_stopped.emit(3)
+            self._bind_instant_update_button()
             return
         if not updater_started:
             self._updater_started = False
-            if notify_if_cancel:
-                signalBus.update_stopped.emit(3)
+            self._bind_instant_update_button()
             return
         from PySide6.QtWidgets import QApplication
 
@@ -3071,46 +2956,17 @@ class SettingInterface(QWidget):
         if app is not None:
             QTimer.singleShot(0, app.quit)
 
-    def trigger_instant_update_prompt(self, auto_accept: bool = False) -> None:
-        """供外部（如自动更新流程）触发的立即更新确认。"""
+    def trigger_instant_update_prompt(self, auto_accept: bool = False) -> bool:
         if self.updates.closing:
             return False
-        self._restart_update_required = True
-        # 确保刷新本地更新包，传入 restart_required 参数
-        package = self._refresh_local_update_package(restart_required=True)
-        # 如果检测不到更新包，尝试延迟一下再检测（可能是文件系统延迟）
-        if not package:
-            logger.warning("首次检测未发现本地更新包，延迟100ms后重试")
-            QTimer.singleShot(
-                100, lambda: self._retry_trigger_instant_update(auto_accept)
-            )
-            return
-        self._prepare_instant_update_state(restart_required=True)
-        logger.info(
-            "触发立即更新确认，auto_accept=%s，检测到本地包=%s",
-            auto_accept,
-            bool(self._local_update_package),
-        )
-        self._handle_instant_update(auto_accept=auto_accept, notify_if_cancel=True)
-
-    def _retry_trigger_instant_update(self, auto_accept: bool) -> None:
-        """重试触发立即更新确认（用于处理文件系统延迟）。"""
-        self._restart_update_required = True
-        package = self._refresh_local_update_package(restart_required=True)
-        if not package:
-            logger.error("重试后仍未检测到本地更新包，无法触发立即更新确认")
+        if not self._refresh_local_update_package():
             signalBus.info_bar_requested.emit(
                 "error", self.tr("Update package not found, please try updating again.")
             )
-            signalBus.update_stopped.emit(3)
-            return
-        self._prepare_instant_update_state(restart_required=True)
-        logger.info(
-            "重试后触发立即更新确认，auto_accept=%s，检测到本地包=%s",
-            auto_accept,
-            bool(self._local_update_package),
-        )
-        self._handle_instant_update(auto_accept=auto_accept, notify_if_cancel=True)
+            self._bind_start_button()
+            return False
+        self._handle_instant_update(auto_accept=auto_accept)
+        return self._updater_started
 
     def _prompt_instant_update(self, *, auto_accept: bool = False) -> bool:
         """显示立即更新确认框，可选自动确认倒计时，父级指向主界面。"""
@@ -3208,9 +3064,7 @@ class SettingInterface(QWidget):
             )
             return False
 
-    def _on_download_progress(self, target, downloaded: int, total: int):
-        if target != self._update_target:
-            return
+    def _on_download_progress(self, downloaded: int, total: int):
         """下载进度回调"""
         if total <= 0:
             self.progress_bar.setRange(0, 0)  # 不确定进度模式

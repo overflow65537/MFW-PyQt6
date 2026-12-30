@@ -33,15 +33,14 @@ MFW-ChainFlow Assistant 主界面
 import asyncio
 import json
 import sys
-
 from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import (
     QEvent,
     QSize,
-    QTimer,
     Qt,
+    QTimer,
 )
 from PySide6.QtGui import (
     QDragEnterEvent,
@@ -51,35 +50,38 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QWidget,
 )
-
 from qfluentwidgets import (
-    SplashScreen,
     MSFluentWindow,
+    SplashScreen,
 )
 
-
-from app.view.main_window.appearance import WindowBackground, WindowTheme
-from app.view.main_window.geometry import adjust_macos_title_bar, restore_geometry, remember_geometry
-from app.view.main_window.navigation import WindowNavigation
-from app.view.main_window.tray import WindowTray
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
-from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, app_logo_icon, resolve_window_icon
-from app.utils.hotkey_manager import GlobalHotkeyManager
-from app.utils.logger import logger
-from app.utils.local_update import path_is_update_archive_readable
-from app.desktop.coordinator import ServiceCoordinator
 from app.desktop.archive_service import ArchiveService
-from app.view.main_window.archive import ArchiveDialogController
-
-
+from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
+from app.desktop.coordinator import ServiceCoordinator
+from app.utils.asset_paths import (
+    DEFAULT_APP_LOGO_FILE,
+    app_logo_icon,
+    resolve_window_icon,
+)
+from app.utils.hotkey_manager import GlobalHotkeyManager
+from app.utils.local_update import path_is_update_archive_readable
+from app.utils.logger import logger
 from app.view.main_window.announcements import Announcements
-from app.view.main_window.tutorial import Tutorial
-from app.view.main_window.prompts import WindowPrompts
-
-
-from app.view.main_window.pages import DesktopPages
+from app.view.main_window.appearance import WindowBackground, WindowTheme
+from app.view.main_window.archive import ArchiveDialogController
 from app.view.main_window.exit_flow import WindowExit
+from app.view.main_window.geometry import (
+    adjust_macos_title_bar,
+    remember_geometry,
+    restore_geometry,
+)
+from app.view.main_window.navigation import WindowNavigation
+from app.view.main_window.pages import DesktopPages
+from app.view.main_window.prompts import WindowPrompts
+from app.view.main_window.tray import WindowTray
+from app.view.main_window.tutorial import Tutorial
 
 
 class MainWindow(MSFluentWindow):
@@ -105,13 +107,7 @@ class MainWindow(MSFluentWindow):
         # 延迟 direct-run；无效 ID 也应拒绝启动，不能回退运行原配置。
         self._cli_run_config_id = (startup_config_id or "").strip() or None
         self._startup_command_submitter = startup_command_submitter
-        self._auto_update_in_progress = False
-        self._auto_update_pending_restart = False
-        self._pending_auto_run = False
         self._auto_run_scheduled = False  # 标记是否已调度过启动后自动运行，避免重复触发
-        self._setting_update_completed = False  # 设置更新是否完成
-        self._bundle_update_in_progress = False  # bundle 更新是否正在进行
-
         cfg.set(cfg.save_screenshot, False)
         # 高级启动选项（截图/输入方式等）由用户配置持久化，重启后保持生效
 
@@ -292,11 +288,7 @@ class MainWindow(MSFluentWindow):
     def connectSignalToSlot(self):
         """连接信号到槽函数。"""
         signalBus.title_changed.connect(self.set_title)
-        signalBus.update_stopped.connect(self._on_update_stopped_main)
-        signalBus.check_auto_run_after_update_cancel.connect(
-            self._on_check_auto_run_after_update_cancel
-        )
-        signalBus.all_updates_completed.connect(self._on_all_updates_completed)
+        self.service_coordinator.updates.batch_finished.connect(self._on_update_batch)
         signalBus.desktop_exit_requested.connect(self.request_exit, Qt.ConnectionType.QueuedConnection)
         signalBus.multi_resource_adaptation_enabled.connect(
             self._on_multi_resource_adaptation_enabled
@@ -351,62 +343,12 @@ class MainWindow(MSFluentWindow):
         """启动自动更新并串行等待，更新后再执行自动任务。"""
         if self.exit_flow and self.exit_flow.started:
             return
-        self._pending_auto_run = bool(
-            self._cli_auto_run or cfg.get(cfg.run_after_startup)
-        )
         from app.utils.version_policy import is_auto_update_permitted
-
-        auto_update_allowed = is_auto_update_permitted(
+        if is_auto_update_permitted(
             config_enabled=bool(cfg.get(cfg.auto_update)),
             interface=self.service_coordinator.tasks.interface,
-        )
-        if auto_update_allowed:
-            logger.info("自动更新已开启，准备启动自动更新线程")
-            self._start_auto_update_thread()
+        ) and self.pages.settings.start_auto_update():
             return
-        if cfg.get(cfg.auto_update):
-            logger.info(
-                "配置已开启自动更新，但当前资源版本为 CI/Alpha，跳过自动更新"
-            )
-        # 未开启 UI 自动更新时，直接进入下一步：检查是否需要执行 bundle 自动更新
-        logger.info("自动更新未开启，改为检查并执行 bundle 自动更新")
-        self._check_and_start_bundle_update()
-
-    def _start_auto_update_thread(self) -> None:
-        """启动自动更新，复用设置页的更新器并避免重复。"""
-        if self.exit_flow and self.exit_flow.started:
-            return
-        logger.info(
-            "进入 _start_auto_update_thread，in_progress=%s",
-            self._auto_update_in_progress,
-        )
-        if self._auto_update_in_progress:
-            logger.info("自动更新已在进行，跳过启动")
-            return
-
-        setting_interface = self.pages.settings
-        if not self.service_coordinator or setting_interface is None:
-            logger.warning(
-                "自动更新未启动：更新器未就绪，改为检查并执行 bundle 自动更新"
-            )
-            # UI 自动更新无法启动时，直接进入 bundle 自动更新阶段
-            self._check_and_start_bundle_update()
-            return
-
-        started = False
-        self._auto_update_in_progress = True
-        try:
-            started = setting_interface.start_auto_update()
-        except Exception as exc:
-            logger.error("自动更新启动失败: %s", exc)
-            started = False
-
-        if started:
-            return
-
-        self._auto_update_in_progress = False
-        # UI 自动更新未成功启动，继续检查 bundle 自动更新
-        logger.info("自动更新未成功启动，改为检查并执行 bundle 自动更新")
         self._check_and_start_bundle_update()
 
     def _schedule_auto_run(self) -> None:
@@ -454,171 +396,35 @@ class MainWindow(MSFluentWindow):
 
         QTimer.singleShot(0, lambda: asyncio.create_task(_start_flow()))
 
-    def _on_check_auto_run_after_update_cancel(self) -> None:
-        """当更新被取消后，按统一流水线继续后续任务（bundle 更新 → 自动运行）。"""
-        if self.exit_flow and self.exit_flow.started:
+    def _on_update_batch(self, batch):
+        if self.exit_flow.started or batch.source == UpdateSource.CHECK:
             return
-        logger.info(
-            "收到更新取消信号，auto_update_in_progress=%s, bundle_update_in_progress=%s, pending_auto_run=%s",
-            self._auto_update_in_progress,
-            self._bundle_update_in_progress,
-            self._pending_auto_run,
-        )
-        # 如果配置/CLI 不需要启动后自动运行，则仅保证更新状态收尾即可
-        should_run = self._cli_auto_run or cfg.get(cfg.run_after_startup)
-        if not should_run:
-            logger.info("未开启启动后自动运行，取消更新后不再调度后续任务")
-            return
-
-        # 标记后续需要自动运行，让统一更新流水线在合适时机调度
-        self._pending_auto_run = True
-
-        # 如果当前没有任何 UI/bundle 更新在进行，则可以直接调度自动运行
-        if not self._auto_update_in_progress and not self._bundle_update_in_progress:
-            logger.info("当前无进行中的更新任务，取消后直接调度自动运行")
-            self._schedule_auto_run()
-            self._pending_auto_run = False
-
-    def _on_update_stopped_main(self, status: int):
-        """监听更新结束，串行触发自动运行或提示重启。"""
-        if self.exit_flow and self.exit_flow.started:
-            return
-        logger.info(
-            "收到更新结束信号，status=%s，pending_auto_run=%s，setting_update_completed=%s，bundle_update_in_progress=%s",
-            status,
-            self._pending_auto_run,
-            self._setting_update_completed,
-            self._bundle_update_in_progress,
-        )
-
-        # 判断是设置更新还是 bundle 更新
-        if self._auto_update_in_progress and not self._bundle_update_in_progress:
-            # 这是设置更新完成
-            logger.info("设置更新完成，status=%s", status)
-            self._setting_update_completed = True
-            self._auto_update_in_progress = False
-
-            if status == 1:
-                # 热更新完成后，重新设置窗口标题（延迟到下一个事件循环，确保 reinit 完成）
-                QTimer.singleShot(0, self.set_title)
-                # 检查是否需要启动 bundle 更新
-                self._check_and_start_bundle_update()
-                return
-            elif status == 2:
-                # 需要重启完成更新，触发立即更新提示
-                self._auto_update_pending_restart = True
-                self._pending_auto_run = False
-                setting_interface = self.pages.settings
-                logger.info(
-                    "设置更新需要重启完成更新，auto_update=%s，设置页存在=%s",
-                    cfg.get(cfg.auto_update),
-                    bool(setting_interface),
-                )
-                if setting_interface:
-                    setting_interface.trigger_instant_update_prompt(
-                        auto_accept=setting_interface._is_auto_update_enabled()
-                    )
-                else:
-                    logger.warning("SettingInterface 不存在，无法触发立即更新提示")
-                return
-
-            # 其他 status，检查是否需要启动 bundle 更新
-            self._check_and_start_bundle_update()
-            return
-
-        if self._bundle_update_in_progress:
-            # 这是 bundle 更新完成（单个bundle）
-            logger.info("Bundle 更新完成（单个），status=%s", status)
-            # 注意：所有bundle更新完成信号由 bundle_interface 的 _start_next_update 发送
-            # 这里不需要发送 all_updates_completed 信号
-            return
-
-        # 其他情况（可能是手动触发的更新）
-        self._auto_update_in_progress = False
-        if status == 1:
-            # 热更新完成后，重新设置窗口标题（延迟到下一个事件循环，确保 reinit 完成）
-            QTimer.singleShot(0, self.set_title)
-            if self._pending_auto_run:
+        if batch.kind == UpdateKind.BUNDLE:
+            if batch.source == UpdateSource.STARTUP:
                 self._schedule_auto_run()
-            self._pending_auto_run = False
             return
-        if status == 2:
-            self._auto_update_pending_restart = True
-            self._pending_auto_run = False
-            setting_interface = self.pages.settings
-            logger.info(
-                "检测到需要重启完成更新，auto_update=%s，设置页存在=%s",
-                cfg.get(cfg.auto_update),
-                bool(setting_interface),
-            )
-            if setting_interface:
-                setting_interface.trigger_instant_update_prompt(
-                    auto_accept=setting_interface._is_auto_update_enabled()
+        for result in batch.results:
+            if result.outcome == UpdateOutcome.RESTART:
+                accepted = self.pages.settings.trigger_instant_update_prompt(
+                    auto_accept=batch.source == UpdateSource.STARTUP
                 )
-            else:
-                logger.warning("SettingInterface 不存在，无法触发立即更新提示")
-            return
-        if self._pending_auto_run:
-            self._schedule_auto_run()
-        self._pending_auto_run = False
+                if accepted:
+                    self.service_coordinator.updates.begin_shutdown()
+                    return
+                self.service_coordinator.updates.resolve_restart(result.target.operation_id)
+        if batch.source == UpdateSource.STARTUP:
+            self._check_and_start_bundle_update()
 
     def _check_and_start_bundle_update(self):
-        """检查并启动 bundle 更新"""
-        if self.exit_flow and self.exit_flow.started:
+        if self.exit_flow.started:
             return
         from app.utils.version_policy import is_auto_update_permitted
-
-        bundle_auto_update_enabled = is_auto_update_permitted(
+        if is_auto_update_permitted(
             config_enabled=bool(cfg.get(cfg.bundle_auto_update)),
             interface=self.service_coordinator.tasks.interface,
-        )
-        if cfg.get(cfg.bundle_auto_update) and not bundle_auto_update_enabled:
-            logger.info(
-                "Bundle 自动更新已配置开启，但当前资源版本为 CI/Alpha，跳过自动更新"
-            )
-
-        if not bundle_auto_update_enabled:
-            logger.info("Bundle 自动更新未开启，直接发送所有更新完成信号")
-            signalBus.all_updates_completed.emit()
-            # 处理自动运行
-            if self._pending_auto_run:
-                self._schedule_auto_run()
-            self._pending_auto_run = False
+        ) and self.pages.bundles.start_auto_update_all():
             return
-
-        # 检查是否有 bundle 需要更新
-        bundle_interface = self.pages.bundles
-        if not bundle_interface:
-            logger.warning("BundleInterface 不存在，无法启动 bundle 更新")
-            signalBus.all_updates_completed.emit()
-            if self._pending_auto_run:
-                self._schedule_auto_run()
-            self._pending_auto_run = False
-            return
-
-        # 启动 bundle 自动更新
-        logger.info("Bundle 自动更新已开启，开始更新所有 bundle")
-        self._bundle_update_in_progress = True
-        try:
-            bundle_interface.start_auto_update_all()
-        except Exception as e:
-            logger.error(f"启动 bundle 自动更新失败: {e}", exc_info=True)
-            self._bundle_update_in_progress = False
-            signalBus.all_updates_completed.emit()
-            if self._pending_auto_run:
-                self._schedule_auto_run()
-            self._pending_auto_run = False
-
-    def _on_all_updates_completed(self):
-        """所有更新完成回调"""
-        if self.exit_flow and self.exit_flow.started:
-            return
-        logger.info("收到所有更新完成信号")
-        # 所有更新（UI + bundle）完成后，如果还有待执行的自动运行，则在此统一调度
-        if self._pending_auto_run:
-            logger.info("所有更新已完成，开始执行启动后自动运行任务")
-            self._schedule_auto_run()
-            self._pending_auto_run = False
+        self._schedule_auto_run()
 
     def _apply_auto_minimize_on_startup(self) -> None:
         """在启动完成后根据配置自动最小化窗口。"""

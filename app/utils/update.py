@@ -57,6 +57,7 @@ from app.utils.local_update import (
     Staging,
     handoff,
     path_is_zip_backed_archive,
+    stage_local_update_package,
     validate_archive,
 )
 from app.utils.logger import logger
@@ -658,7 +659,7 @@ class BaseUpdate(QThread):
         data: dict[str, Any] = mirror_data.get("data", {})
         cdk_expired_time = data.get("cdk_expired_time")
         if isinstance(cdk_expired_time, int) and cdk_expired_time > 0:
-            cfg.set(cfg.cdk_expired_time, cdk_expired_time)
+            self.cdk_expiry = cdk_expired_time
         if data is not None and data.get("version_name") == version:
             # 把 data 一并带出去：检查结果虽然是 no_need，但这份响应里的
             # release_note 仍是最新版本的正文，本地没有日志时可以直接复用。
@@ -872,7 +873,9 @@ class Update(BaseUpdate):
     ):
         super().__init__()
         self.stop_flag = False
+        self.cdk_expiry = None
         self.target = target
+        self.local_package: Path | None = None
         self.result: UpdateResult | None = None
         self.files_released = False
         self.recovery: Path | None = None
@@ -976,9 +979,7 @@ class Update(BaseUpdate):
         ui_mode=True 时，用于 UI 自更新（版本/资源ID/GitHub 地址与 bundle 资源不同）。
         """
         # 重置运行时状态
-        self.latest_update_version = (
-            cfg.get(cfg.latest_update_version) or self.current_version
-        )
+        self.latest_update_version = self.current_version
         self.download_url = None
         self.release_note = ""
         self.version_name = None
@@ -1009,14 +1010,32 @@ class Update(BaseUpdate):
         try:
             if not self._cancelled():
                 self._execute()
-        except Exception:
+        except Exception as exc:
             logger.exception("更新失败 %s", self.target.operation_id)
-            self._fail(self.tr("Failed to update"))
+            if self.target.source == UpdateSource.DROP:
+                self._fail(
+                    self.tr("Failed to prepare local update package: {}").format(
+                        str(exc)
+                    )
+                )
+            else:
+                self._fail(self.tr("Failed to update"))
         finally:
             self.files_released = True
             self.released.emit()
 
     def _execute(self):
+        if self.target.source == UpdateSource.DROP:
+            if not self.local_package:
+                raise FileNotFoundError("Missing local update package")
+            if stage_local_update_package(
+                self.local_package,
+                operation_id=self.target.operation_id,
+                cancelled=self._cancelled,
+            ):
+                self._emit_info_bar("success", self.tr("Local update package ready"))
+                self._report(UpdateOutcome.RESTART)
+            return
         check = (
             self.check_ui_update
             if self.target.kind == UpdateKind.APPLICATION
@@ -1289,7 +1308,6 @@ class Update(BaseUpdate):
                 else:
                     logger.info("  [检查更新] Mirror: 当前已是最新版本")
                     self.latest_update_version = self.current_version
-                    cfg.set(cfg.latest_update_version, self.latest_update_version)
                     # 本地没有更新日志时，用这次 Mirror 响应里的正文补一份
                     self._persist_release_note_if_missing()
                     self._mark_check_no_update()
@@ -1304,7 +1322,6 @@ class Update(BaseUpdate):
             if mirror_version:
                 self.version_name = mirror_version
                 self.latest_update_version = mirror_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 if not fetch_download_url:
                     # 只需要版本信息就提前返回
                     self._emit_info_bar(
@@ -1401,7 +1418,6 @@ class Update(BaseUpdate):
             if status == "no_need" and not self.force_full_download:
                 logger.info("  [检查更新] GitHub: 当前已是最新版本")
                 self.latest_update_version = self.current_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 # no_need 时 github_check 也会把 release 正文带回来，直接复用
                 self.release_note = str(github_result.get("body") or "")
                 self._persist_release_note_if_missing()
@@ -1417,7 +1433,6 @@ class Update(BaseUpdate):
 
         if not fetch_download_url:
             self.latest_update_version = str(target_version)
-            cfg.set(cfg.latest_update_version, self.latest_update_version)
             self._emit_info_bar(
                 "info", self.tr("Found update: ") + str(self.latest_update_version)
             )
@@ -1450,7 +1465,6 @@ class Update(BaseUpdate):
         )
         self.download_url = download_url
         self.latest_update_version = str(target_version)
-        cfg.set(cfg.latest_update_version, self.latest_update_version)
         self._emit_info_bar(
             "info", self.tr("Found update: ") + str(self.latest_update_version)
         )
@@ -1791,7 +1805,6 @@ class Update(BaseUpdate):
             if mirror_status == "no_need":
                 logger.info("  [检查更新] Mirror: 当前已是最新版本")
                 self.latest_update_version = self.current_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 self._mark_check_no_update()
                 return False
             elif mirror_status == "failed_info":
@@ -1804,7 +1817,6 @@ class Update(BaseUpdate):
             if mirror_version:
                 self.version_name = mirror_version
                 self.latest_update_version = mirror_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 if not fetch_download_url:
                     # 只需要版本信息就提前返回
                     self._emit_info_bar(
@@ -1894,7 +1906,6 @@ class Update(BaseUpdate):
             if status == "no_need" and not self.force_full_download:
                 logger.info("  [检查更新] GitHub: 当前已是最新版本")
                 self.latest_update_version = self.current_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 self._mark_check_no_update()
                 return False
 
@@ -1907,7 +1918,6 @@ class Update(BaseUpdate):
 
         if not fetch_download_url:
             self.latest_update_version = str(target_version)
-            cfg.set(cfg.latest_update_version, self.latest_update_version)
             self._emit_info_bar(
                 "info", self.tr("Found update: ") + str(self.latest_update_version)
             )
@@ -1944,7 +1954,6 @@ class Update(BaseUpdate):
         )
         self.download_url = download_url
         self.latest_update_version = str(target_version)
-        cfg.set(cfg.latest_update_version, self.latest_update_version)
         self._emit_info_bar(
             "info", self.tr("Found update: ") + str(self.latest_update_version)
         )

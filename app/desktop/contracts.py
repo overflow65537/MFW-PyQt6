@@ -118,6 +118,7 @@ class UpdateTarget:
     directory: Path
     project: str
     version: str
+    batch_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,3 +129,21 @@ class UpdateResult:
     version: str = ""
     release_note: str = ""
     recovery: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateBatch:
+    batch_id: str
+    kind: UpdateKind
+    source: UpdateSource
+    results: tuple[UpdateResult, ...]
+    skipped: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateProgress:
+    target: UpdateTarget
+    active: bool = False
+    cancelling: bool = False
+    received: int = 0
+    total: int = 0
