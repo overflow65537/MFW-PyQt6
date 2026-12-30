@@ -38,7 +38,7 @@ class DesktopPages(QObject):
         if developer or cfg.get(cfg.enable_test_interface_page):
             self.test = TestInterface(services)
             routes.add("test", self.test, FIF.MEGAPHONE, self.tr("test_interface"))
-        self.bundles = BundleInterface(services)
+        self.bundles = None
         self.settings = SettingInterface(services, hotkeys=hotkeys)
         if cfg.get(cfg.multi_resource_adaptation):
             self.enable_bundles()
@@ -54,6 +54,8 @@ class DesktopPages(QObject):
         routes.open_initial()
 
     def enable_bundles(self):
+        if self.bundles is None:
+            self.bundles = BundleInterface(self.services)
         self.routes.show_bundles(self.bundles, self.tr("Bundle"))
 
     def start(self, target):

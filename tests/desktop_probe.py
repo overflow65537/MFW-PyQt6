@@ -90,7 +90,7 @@ def sample(args):
 
     from app.utils.hotkey_manager import GlobalHotkeyManager
     from types import SimpleNamespace
-    from app.view.main_window.assembly import create_window
+    from app.view.main_window.assembly import create_window, dispose_window
     from app.view.task_interface.components.list_widget import TaskDragListWidget
 
     counts = Counter()
@@ -222,6 +222,7 @@ def sample(args):
         task.result()
         loop.run_until_complete(window.finish_shutdown())
         loop.run_until_complete(dispatcher.close())
+    dispose_window(window)
 
 
 def main():

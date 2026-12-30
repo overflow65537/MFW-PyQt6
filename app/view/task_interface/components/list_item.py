@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QPointF, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap, QRadialGradient
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -233,7 +233,6 @@ class TaskListItem(BaseListItem):
         super().__init__(task, parent)
         self.render(task)
         self.checkbox.stateChanged.connect(self.on_checkbox_changed)
-        self.option_label.installEventFilter(self)
 
     @property
     def interface_allows(self) -> bool:
@@ -324,25 +323,6 @@ class TaskListItem(BaseListItem):
         if self.task.is_base_task():
             self.setting_button.setDisabled(True)
         layout.addWidget(self.setting_button)
-
-        # 连接选项标签的resize事件，以便在大小改变时重新检查滚动
-        if hasattr(self, "option_label"):
-            self.option_label.installEventFilter(self)
-
-    def eventFilter(self, obj, event):
-        """事件过滤器，用于监听选项标签的大小变化"""
-        if obj == self.option_label and event.type() == event.Type.Resize:
-            # 当选项标签大小改变时，重新计算是否需要滚动（不重置滚动位置）
-            label = self.option_label
-            QTimer.singleShot(
-                50,
-                lambda: (
-                    label.refresh_scroll(reset_offset=False)
-                    if shiboken6.isValid(label)
-                    else None
-                ),
-            )
-        return super().eventFilter(obj, event)
 
     def _get_task_icon_path(self) -> str | None:
         return self.task.icon or None

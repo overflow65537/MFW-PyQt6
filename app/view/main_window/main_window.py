@@ -278,7 +278,7 @@ class MainWindow(MSFluentWindow):
         """在启动完成后根据配置自动最小化窗口。"""
         if not cfg.get(cfg.auto_minimize_on_startup):
             return
-        QTimer.singleShot(0, self.showMinimized)
+        QTimer.singleShot(0, self, self.showMinimized)
 
     def is_admin(self):
         """判断是否为管理员权限"""

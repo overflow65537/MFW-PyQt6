@@ -102,7 +102,7 @@ def _exercise_window():
     from app.desktop.contracts import UpdateSource
     from app.utils.hotkey_manager import GlobalHotkeyManager
     from app.utils.update import Update
-    from app.view.main_window.assembly import create_window
+    from app.view.main_window.assembly import create_window, dispose_window
     from app.view.task_interface.components.list_widget import TaskDragListWidget
     from app.view.task_interface.components.logoutput_widget import LogoutputWidget
     from app.view.task_interface.components.monitor_widget import MonitorWidget
@@ -428,9 +428,17 @@ def _exercise_window():
                 task.cancel()
             if remain:
                 loop.run_until_complete(asyncio.gather(*remain, return_exceptions=True))
-        print("GUI CLOSED", w.exit_flow.completed, len(errors), flush=True)
+        from shiboken6 import isValid
+
+        completed = w.exit_flow.completed
+        pages = [w.pages.tasks, w.pages.schedule, w.pages.monitor, w.pages.home, w.pages.settings]
+        if w.pages.bundles is not None:
+            pages.append(w.pages.bundles)
+        dispose_window(w)
+        assert not any(isValid(obj) for obj in (w, *pages))
+        print("GUI CLOSED", completed, len(errors), flush=True)
     faulthandler.cancel_dump_traceback_later()
-    assert w.exit_flow.completed and success and not errors, errors
+    assert completed and success and not errors, errors
     assert "Submitting callback functools.partial" not in (
         root / "debug/gui.log"
     ).read_text(encoding="utf8")

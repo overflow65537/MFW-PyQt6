@@ -316,7 +316,7 @@ def _run() -> int:
     asyncio.set_event_loop(loop)
 
     from app.desktop.app_command_dispatcher import AppCommandDispatcher
-    from app.view.main_window.assembly import create_window
+    from app.view.main_window.assembly import create_window, dispose_window
 
     dispatcher = AppCommandDispatcher(loop)
     single_instance.set_command_handler(dispatcher.submit)
@@ -372,6 +372,7 @@ def _run() -> int:
         except Exception as e:
             logger.warning(f"取消待处理任务时出错: {e}")
 
+    dispose_window(w)
     return 0
 
 

@@ -68,7 +68,7 @@ class HeightAnimator(QObject):
             # 收起动画完成：先确保 maximumHeight 为 0，然后延迟隐藏以避免布局抖动
             self._target.setMaximumHeight(0)
             # 延迟一帧设置 visible，避免布局同时处理两个变化导致抖动
-            QTimer.singleShot(0, self._hide_target)
+            QTimer.singleShot(0, self._target, self._hide_target)
 
         callback = self._finish_callback
         self._finish_callback = None

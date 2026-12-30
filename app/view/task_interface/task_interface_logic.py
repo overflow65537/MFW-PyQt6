@@ -48,16 +48,16 @@ class TaskInterface(UI_TaskInterface, QWidget):
             return
         if not self.main_splitter.restore_layout_from_config():
             self.main_splitter.apply_default_layout()
-        QTimer.singleShot(0, self._sync_log_panel_geometry)
+        QTimer.singleShot(0, self, self._sync_log_panel_geometry)
 
     def _reset_panel_layout(self) -> None:
         if not hasattr(self, "main_splitter"):
             return
         self.main_splitter.reset_saved_layout()
-        QTimer.singleShot(0, self._sync_log_panel_geometry)
+        QTimer.singleShot(0, self, self._sync_log_panel_geometry)
 
     def _on_panel_geometry_changed(self) -> None:
-        QTimer.singleShot(0, self._sync_log_panel_geometry)
+        QTimer.singleShot(0, self, self._sync_log_panel_geometry)
 
     def _sync_log_panel_geometry(self) -> None:
         log_panel = getattr(self, "log_output_widget", None)
