@@ -1,6 +1,6 @@
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, MessageBox, ScrollArea, TitleLabel
+from qfluentwidgets import BodyLabel, ScrollArea, TitleLabel
 
 from app.common.signal_bus import signalBus
 from app.desktop.bundles import BundleError
@@ -8,6 +8,7 @@ from app.utils.logger import logger
 from app.utils.markdown_helper import render_markdown
 from app.utils.release_notes import load_release_notes
 from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
+from app.widget.dialogs import MessageBox
 from app.widget.notice_message import NoticeMessageBox
 
 

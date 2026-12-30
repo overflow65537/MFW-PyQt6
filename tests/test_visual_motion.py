@@ -389,3 +389,86 @@ def test_task_status_is_idempotent_and_offscreen_rings_pause(surface):
     assert len(names) == 6 and "" not in names
     item.update_status("")
     assert item.status_widget.isHidden()
+
+
+def test_dialog_answer_is_immediate_during_entry_and_on_reuse(surface):
+    from PySide6.QtWidgets import QDialog
+
+    from app.widget.dialogs import MessageBox
+
+    surface.resize(720, 450)
+    dialog = MessageBox("Question", "Confirm", surface)
+    answers = []
+    dialog.finished.connect(answers.append)
+    dialog.open()
+    QApplication.processEvents()
+    before = dialog.yesButton.geometry()
+    assert dialog.yesButton.isVisible() and dialog.yesButton.isEnabled()
+    if not preferences().reduced:
+        assert dialog._shade is not None
+        dialog._shade.setCurrentTime(70)
+        assert dialog.yesButton.geometry() == before
+    dialog.yesButton.click()
+    dialog.reject()
+    assert answers == [QDialog.DialogCode.Accepted] and not dialog.isVisible()
+    preferences().set_static(True)
+    dialog.open()
+    QApplication.processEvents()
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert answers == [QDialog.DialogCode.Accepted, QDialog.DialogCode.Rejected]
+    assert dialog.yesButton.geometry() == before
+
+
+def test_static_infobar_preserves_reading_time_and_manual_close(surface):
+    from app.widget.dialogs import InfoBar
+
+    surface.resize(720, 430)
+    preferences().set_static(True)
+    closing = []
+    timed = InfoBar.info("Title", "Message", duration=140, parent=surface)
+    persistent = InfoBar.error("Title", "Error", duration=-1, parent=surface)
+    timed.closedSignal.connect(lambda: closing.append("timed"))
+    persistent.closedSignal.connect(lambda: closing.append("persistent"))
+    QTest.qWait(25)
+    assert timed.isVisible() and not closing
+    assert timed.geometry().right() < surface.width()
+    QTest.qWait(180)
+    assert closing == ["timed"]
+    assert persistent.isVisible()
+    persistent.closeButton.click()
+    assert closing == ["timed", "persistent"]
+
+
+def test_stack_entry_never_moves_or_blocks_the_target(surface):
+    from PySide6.QtWidgets import QPushButton
+    from qfluentwidgets.window.stacked_widget import StackedWidget
+
+    from app.view.main_window.navigation import WindowNavigation
+
+    stack = surface.stackedWidget = StackedWidget(surface)
+    stack.resize(400, 110)
+    first, second = QWidget(), QWidget()
+    button = QPushButton("Target", second)
+    button.move(8, 8)
+    stack.show()
+    fired = []
+    button.clicked.connect(lambda: fired.append(1))
+    routes = WindowNavigation(surface, stack.setCurrentWidget)
+    assert not stack.isAnimationEnabled()
+    stack.addWidget(first)
+    stack.addWidget(second)
+    routes._pages = {"home": first, "task": second}
+    routes.open_initial()
+    routes.open(first)
+    QApplication.processEvents()
+    for _ in range(20):
+        routes.open(second)
+        assert stack.currentWidget() is second and second.y() == 0
+        assert surface.childAt(button.mapTo(surface, button.rect().center())) is button
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        routes.open(first)
+    assert len(fired) == 20
+    preferences().set_static(True)
+    routes.open(second)
+    assert routes._arrival.isHidden()
+    assert stack.currentWidget() is second and second.y() == 0

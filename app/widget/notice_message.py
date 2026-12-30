@@ -45,13 +45,13 @@ from qfluentwidgets import (
     BodyLabel,
     CardWidget,
     HeaderCardWidget,
-    MessageBoxBase,
     PrimaryPushButton,
     ScrollArea,
 )
 
 from app.utils.markdown_helper import remote_image_cache, render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html
+from app.widget.dialogs import MessageBoxBase
 
 # 以下代码引用自 AUTO_MAA 项目的 ./app/ui/Widget.py 文件，用于创建公告对话框
 Sections = Mapping[str, str] | Iterable[tuple[str, str]]

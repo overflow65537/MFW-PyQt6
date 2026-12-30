@@ -4,10 +4,12 @@ import asyncio
 
 from PySide6.QtCore import QObject, Qt, QTimer, Slot
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, IndeterminateProgressRing, MessageBox, PushButton
+from qfluentwidgets import BodyLabel, FluentIcon, PushButton
 
 from app.desktop.lifetime import DesktopShutdown
 from app.utils.logger import logger
+from app.widget.activity_ring import ActivityRing
+from app.widget.dialogs import MessageBox
 
 
 class ShutdownOverlay(QWidget):
@@ -19,7 +21,7 @@ class ShutdownOverlay(QWidget):
         layout.setContentsMargins(32, 32, 32, 32)
         layout.setSpacing(12)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.indicator = IndeterminateProgressRing(self)
+        self.indicator = ActivityRing(self, fallback=FluentIcon.HISTORY)
         self.indicator.setFixedSize(56, 56)
         layout.addWidget(self.indicator, 0, Qt.AlignmentFlag.AlignHCenter)
         label = BodyLabel(self.tr("Stopping task..."), self)

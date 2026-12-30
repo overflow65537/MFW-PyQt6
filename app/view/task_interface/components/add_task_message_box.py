@@ -15,10 +15,8 @@ from qfluentwidgets import (
     CaptionLabel,
     ComboBox,
     FlowLayout,
-    InfoBar,
     InfoBarPosition,
     LineEdit,
-    MessageBoxBase,
     ScrollArea,
     SimpleCardWidget,
     StrongBodyLabel,
@@ -38,6 +36,7 @@ from app.utils.config_share import (
     decode_share_payload,
     validate_share_for_import,
 )
+from app.widget.dialogs import InfoBar, MessageBoxBase
 
 
 class BaseAddDialog(MessageBoxBase):

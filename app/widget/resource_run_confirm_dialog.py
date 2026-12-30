@@ -7,13 +7,13 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
-    MessageBoxBase,
     StrongBodyLabel,
     SubtitleLabel,
 )
 
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html
+from app.widget.dialogs import MessageBoxBase
 
 
 class ResourceRunConfirmDialog(MessageBoxBase):

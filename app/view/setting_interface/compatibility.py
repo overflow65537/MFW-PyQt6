@@ -2,7 +2,6 @@ from PySide6.QtCore import QCoreApplication, QSignalBlocker, QTimer
 from PySide6.QtWidgets import QDialog
 from qfluentwidgets import (
     BodyLabel,
-    MessageBoxBase,
     SettingCardGroup,
     SwitchSettingCard,
 )
@@ -11,6 +10,7 @@ from qfluentwidgets import FluentIcon as FIF
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.view.setting_interface.widget.slider_setting_card import SliderSettingCard
+from app.widget.dialogs import MessageBoxBase
 
 
 class CompatibilitySettings(SettingCardGroup):

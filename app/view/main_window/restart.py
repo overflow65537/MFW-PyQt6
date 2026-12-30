@@ -2,7 +2,9 @@
 
 from PySide6.QtCore import QObject, QTimer, Slot
 from PySide6.QtWidgets import QDialog
-from qfluentwidgets import BodyLabel, MessageBoxBase
+from qfluentwidgets import BodyLabel
+
+from app.widget.dialogs import MessageBoxBase
 
 
 class RestartDialog(QObject):
