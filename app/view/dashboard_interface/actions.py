@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QCoreApplication, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QCoreApplication, QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -11,17 +11,23 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import (
-    BodyLabel,
-    CaptionLabel,
-    IconWidget,
-    PrimaryPushButton,
-    SimpleCardWidget,
-)
+from qfluentwidgets import BodyLabel, CaptionLabel
 from qfluentwidgets import FluentIcon as FIF
 
+from app.widget.motion import PRESS_MS, Transition
+from app.widget.visual import (
+    CAPTION,
+    SECONDARY,
+    TEXT,
+    PanelCard,
+    PrimaryAction,
+    SectionIcon,
+    accent,
+    alpha,
+)
 
-class _ActionCard(SimpleCardWidget):
+
+class _ActionCard(PanelCard):
     clicked = Signal()
 
     def __init__(
@@ -37,24 +43,22 @@ class _ActionCard(SimpleCardWidget):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("V5ActionCard")
+        self.setBorderRadius(8)
         self.setClickEnabled(False)
         self.setMouseTracking(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clickable = on_click is not None
+        if self._clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(110)
-        self.action_button: PrimaryPushButton | None = None
-        self._glow_pos = QPointF(0.5, 0.5)
-        self._hover_strength = 0.0
-        self._target_hover_strength = 0.0
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
-        self._timer.timeout.connect(self._tick_hover)
+        self.action_button: PrimaryAction | None = None
+        self.feedback = Transition(self)
 
         root = QHBoxLayout(self)
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(12)
 
-        icon_widget = IconWidget(icon, self)
+        icon_widget = SectionIcon(icon, self)
         icon_widget.setFixedSize(26, 26)
         root.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignTop)
 
@@ -64,16 +68,19 @@ class _ActionCard(SimpleCardWidget):
 
         title_label = BodyLabel(title, self)
         title_label.setObjectName("V5ActionTitle")
+        title_label.setTextColor(*TEXT)
         text_col.addWidget(title_label)
 
         desc_label = CaptionLabel(description, self)
         desc_label.setObjectName("V5ActionDesc")
         desc_label.setWordWrap(True)
+        desc_label.setTextColor(*SECONDARY)
         text_col.addWidget(desc_label)
         root.addLayout(text_col, 1)
 
         if action_text:
-            self.action_button = PrimaryPushButton(action_text, self)
+            self.action_button = PrimaryAction(action_text, self)
+            self.action_button.installEventFilter(self)
             self.action_button.setFixedHeight(34)
             if on_action_click is not None:
                 self.action_button.clicked.connect(on_action_click)
@@ -81,76 +88,49 @@ class _ActionCard(SimpleCardWidget):
 
         arrow = BodyLabel("›", self)
         arrow.setObjectName("V5ActionArrow")
+        arrow.setTextColor(*CAPTION)
         root.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if on_click is not None:
             self.clicked.connect(on_click)
 
-    def mouseMoveEvent(self, e) -> None:
-        rect = self.rect()
-        if rect.width() > 0 and rect.height() > 0:
-            self._glow_pos = QPointF(
-                e.position().x() / rect.width(),
-                e.position().y() / rect.height(),
-            )
-        self._target_hover_strength = 1.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().mouseMoveEvent(e)
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "action_button", None) and self._clickable:
+            if event.type() == QEvent.Type.Enter:
+                self.feedback.to(0)
+            elif event.type() == QEvent.Type.Leave and self.underMouse():
+                self.feedback.to(1)
+        return super().eventFilter(obj, event)
 
-    def enterEvent(self, e) -> None:
-        self._target_hover_strength = 1.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().enterEvent(e)
+    def enterEvent(self, event):
+        if self._clickable and self.isEnabled():
+            self.feedback.to(1)
+        super().enterEvent(event)
 
-    def leaveEvent(self, e) -> None:
-        self._target_hover_strength = 0.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().leaveEvent(e)
+    def leaveEvent(self, event):
+        self.feedback.to(0)
+        super().leaveEvent(event)
 
-    def _tick_hover(self) -> None:
-        self._hover_strength += (
-            self._target_hover_strength - self._hover_strength
-        ) * 0.18
-        if abs(self._hover_strength - self._target_hover_strength) < 0.01:
-            self._hover_strength = self._target_hover_strength
-            self._timer.stop()
-        self.update()
+    def hideEvent(self, event):
+        self.feedback.to(0, start=0)
+        super().hideEvent(event)
 
-    def paintEvent(self, e) -> None:
-        super().paintEvent(e)
-        if self._hover_strength <= 0.01:
-            return
-
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        path = QPainterPath()
-        path.addRoundedRect(rect, 12, 12)
-        painter.setClipPath(path)
-
-        glow = QRadialGradient(
-            QPointF(
-                rect.left() + rect.width() * self._glow_pos.x(),
-                rect.top() + rect.height() * self._glow_pos.y(),
-            ),
-            max(rect.width(), rect.height()) * 0.72,
-        )
-        glow.setColorAt(0.0, QColor(255, 255, 255, int(70 * self._hover_strength)))
-        glow.setColorAt(0.46, QColor(128, 178, 255, int(34 * self._hover_strength)))
-        glow.setColorAt(1.0, QColor(255, 255, 255, 0))
-        painter.fillPath(path, glow)
-
-        painter.setClipping(False)
-        painter.setPen(QPen(QColor(255, 255, 255, int(72 * self._hover_strength)), 1))
-        painter.drawRoundedRect(rect, 12, 12)
-        painter.end()
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        level = self.feedback.value
+        if level > 0 and self.isEnabled():
+            ink = accent()
+            rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(QPen(alpha(ink, 0.28 * level), 1))
+                painter.setBrush(alpha(ink, 0.046 * level))
+                painter.drawRoundedRect(
+                    rect, self.getBorderRadius(), self.getBorderRadius()
+                )
 
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.MouseButton.LeftButton:
+        if e.button() == Qt.MouseButton.LeftButton and self._clickable:
             if self.action_button is not None:
                 child = self.childAt(e.position().toPoint())
                 if child is self.action_button or (
@@ -158,10 +138,16 @@ class _ActionCard(SimpleCardWidget):
                 ):
                     super().mousePressEvent(e)
                     return
+            self.feedback.to(2, PRESS_MS)
             self.clicked.emit()
             e.accept()
             return
         super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, event):
+        # The card already navigated on press. CardWidget would emit clicked again.
+        self.feedback.to(float(self._clickable and self.underMouse()), PRESS_MS)
+        event.accept()
 
 
 class DashboardActions(QGridLayout):

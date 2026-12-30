@@ -27,8 +27,10 @@ from app.view.dashboard_interface.release import LatestRelease
 from app.view.dashboard_interface.surface import (
     LiquidGlassHeroCard,
     build_dashboard_stylesheet,
+    hero_palette,
 )
 from app.widget.marquee_label import OptionLabel
+from app.widget.motion import preferences
 
 UI_VERSION = getattr(version_meta, "__version__", "v0.0.1")
 
@@ -65,6 +67,7 @@ class DashboardInterface(QWidget):
         self._hero_cover_needs_refresh = True
 
         self._init_ui()
+        preferences().changed.connect(self._apply_hero_text)
         self.model.changed.connect(self._refresh_resource)
         self.model.notes_changed.connect(self.release.render_note)
         signalBus.home_cover_image_changed.connect(self._on_home_cover_image_changed)
@@ -248,12 +251,8 @@ class DashboardInterface(QWidget):
         else:
             start, middle, end = self._extract_cover_palette(image)
 
-        # The cover supplies the same background in both application themes.
-        background = self._mix_colors(start, middle, 0.5)
-        color = "#ffffff" if background.lightness() < 128 else "#161616"
-        self.title_label.setTextColor(color, color)
-        self.subtitle_label.setTextColor(color, color)
-        self.version_label.setTextColor(color, color)
+        self._hero_ink, stops = hero_palette((start, middle, end))
+        self._apply_hero_text()
 
         border = self._mix_colors(middle, QColor("#ffffff"), 0.18)
         stage_fill = self._mix_colors(end, QColor("#ffffff"), 0.12)
@@ -261,7 +260,7 @@ class DashboardInterface(QWidget):
         image_fill = self._mix_colors(start, QColor("#101318"), 0.58)
 
         if isinstance(self._hero_card, LiquidGlassHeroCard):
-            self._hero_card.set_palette(start, middle, end, border)
+            self._hero_card.set_palette(*stops, border)
 
         self._hero_cover_stage.setStyleSheet(
             "\n".join(
@@ -277,6 +276,15 @@ class DashboardInterface(QWidget):
                 ]
             )
         )
+
+    def _apply_hero_text(self):
+        ink = (
+            self.palette().windowText().color()
+            if preferences().high_contrast
+            else self._hero_ink
+        )
+        for label in (self.title_label, self.subtitle_label, self.version_label):
+            label.setTextColor(ink, ink)
 
     def _update_hero_cover_layout(self) -> None:
         if (

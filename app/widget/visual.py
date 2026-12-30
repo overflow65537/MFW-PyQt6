@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
     BodyLabel,
     IconWidget,
+    PrimaryPushButton,
     SimpleCardWidget,
     ToolButton,
     isDarkTheme,
@@ -76,6 +77,10 @@ def accent():
 
 class PanelCard(SimpleCardWidget):
     """One subtle rim within the original card bounds, including on custom backgrounds."""
+
+    def _updateBackgroundColor(self):
+        # SimpleCardWidget would also run a background animation on every theme change.
+        self.update()
 
     def paintEvent(self, event):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -167,6 +172,42 @@ class ButtonFeedback(Transition):
         elif kind == QEvent.Type.Enter and obj.isEnabled():
             self.to(2.0 if obj.isDown() else 1.0)
         return False
+
+
+class PrimaryAction(PrimaryPushButton):
+    """Keep Fluent's text button sizing, shortcuts and disabled appearance."""
+
+    def _postInit(self):
+        self.feedback = ButtonFeedback(self)
+        self.role = "primary"
+
+    def paintEvent(self, event):
+        if not self.isEnabled() or not self.icon().isNull():
+            return super().paintEvent(event)
+        ink = accent()
+        foreground = QColor("#101619" if isDarkTheme() else "#ffffff")
+        if preferences().high_contrast:
+            foreground = self.palette().highlightedText().color()
+        if self.role == "secondary":
+            foreground, ink = color(TEXT), alpha(color(TEXT), 0.045)
+        elif self.role == "restart" and not preferences().high_contrast:
+            foreground, ink = color(WARNING), alpha(color(WARNING), 0.085)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(alpha(foreground, 0.18))
+            painter.setBrush(ink)
+            painter.drawRoundedRect(rect, 5, 5)
+            if self.feedback.value:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(alpha(foreground, self.feedback.value * 0.035))
+                painter.drawRoundedRect(rect, 5, 5)
+            painter.setPen(foreground)
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+            if self.hasFocus():
+                painter.setPen(QPen(foreground, 1.5))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 3, 3)
 
 
 class ActionButton(ToolButton):
