@@ -1,9 +1,7 @@
-from datetime import datetime
 from html import escape
 import math
 import re
 import time
-from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QSize, QTimer, QByteArray, QBuffer, QIODevice, QEvent
@@ -13,7 +11,6 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QSizePolicy,
-    QSpacerItem,
     QWidget,
     QVBoxLayout,
 )
@@ -73,13 +70,10 @@ class LogoutputWidget(QWidget):
         self._image_similarity_threshold = 0.99
         self._last_image_bytes: QByteArray | None = None
         self._last_image_small_gray = None  # numpy.ndarray(uint8) | None
-        # 占位图标路径缓存，用于检测路径变化
-        self._cached_placeholder_path: str | None = None
-        self._placeholder_icon: QIcon = self._load_placeholder_icon()
+        self._placeholder_icon = QIcon()
         # 级别颜色映射（随主题自动更新）
         self._level_color: dict[str, str] = {}
         self._log_items: list[LogItemWidget] = []
-        self._tail_spacer_item: QSpacerItem | None = None
         self._pending_scroll_to_bottom = False
         self._scroll_to_bottom_retry_count = 0
         self._error_flash_timer = QTimer(self)
@@ -93,7 +87,7 @@ class LogoutputWidget(QWidget):
         self._error_flash_cycle_seconds = 1.8
         self._user_event_filter_installed = False
         self._init_log_output()
-        self._add_tail_spacer()
+        self.log_list_layout.addStretch()
         self._apply_theme_colors()
         qconfig.themeChanged.connect(self._apply_theme_colors)
         self.main_layout = QVBoxLayout(self)
@@ -164,6 +158,7 @@ class LogoutputWidget(QWidget):
         self.logs.reset.connect(self._replace_logs)
         self.logs.added.connect(self._on_runtime_log_entry)
         self.logs.bind()
+        service_coordinator.view_signals.config_changed.connect(self._refresh_log_icon)
         signalBus.log_zip_started.connect(self._on_zip_started)
         signalBus.log_zip_finished.connect(self._on_zip_finished)
 
@@ -331,6 +326,7 @@ class LogoutputWidget(QWidget):
         self.generate_log_zip_button.clicked.connect(signalBus.request_log_zip)
 
     def _replace_logs(self, entries) -> None:
+        self._refresh_log_icon()
         self._clear_log_widgets()
         for entry in entries[-self._visible_limit():]:
             self._render_runtime_log_entry(entry, capture_image=False)
@@ -343,17 +339,12 @@ class LogoutputWidget(QWidget):
 
     def _clear_log_widgets(self):
         """Clear only rendered widgets while switching runtime contexts."""
-        self._remove_tail_spacer()
-        while self.log_list_layout.count():
-            item = self.log_list_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.hide()
-                widget.deleteLater()
+        for widget in self._log_items:
+            self.log_list_layout.removeWidget(widget)
+            widget.retire()
         self._log_items.clear()
         self._last_image_bytes = None
         self._last_image_small_gray = None
-        self._add_tail_spacer()
 
     def _on_runtime_log_entry(self, entry: Any) -> None:
         self._render_runtime_log_entry(entry, capture_image=True)
@@ -479,53 +470,6 @@ class LogoutputWidget(QWidget):
                 self._request_stop_log_zip_attention_effect()
         return super().eventFilter(obj, event)
 
-    def add_structured_log(self, level: str, text: str):
-        # 规范化级别
-        upper = (level or "INFO").upper()
-        if upper not in self._level_color:
-            upper = "INFO"
-        self.append_text_to_log(text, upper)
-        logger.info(f"[{level}] {text}")
-
-    def _has_rich_content_quick_check(self, text: str) -> bool:
-        """快速检测文本是否包含富文本内容（Markdown/HTML/颜色标记）"""
-        # 检测颜色标记
-        if re.search(r"\[color:[^\]]+\].*?\[/color\]", text, re.IGNORECASE | re.DOTALL):
-            return True
-
-        # 检测 HTML 标签
-        if re.search(
-            r"<[a-zA-Z][^>]*(?:/>|>[^<]*</[a-zA-Z]+>|>)",
-            text,
-            re.DOTALL | re.IGNORECASE,
-        ):
-            return True
-
-        # 检测 Markdown 语法
-        md_patterns = [
-            r"#{1,6}\s",  # 标题
-            r"\*\*[^*]+\*\*",  # 粗体
-            r"(?<!\*)\*(?!\*)[^*]+\*(?!\*)",  # 斜体
-            r"`[^`]+`",  # 行内代码
-            r"```",  # 代码块
-            r"\[[^\]]+\]\([^\)]+\)",  # 链接
-            r"^\s*[-*+]\s+",  # 无序列表
-            r"^\s*\d+\.\s+",  # 有序列表
-            r"\|.*\|",  # 表格
-            r"^\s*>\s+",  # 引用
-        ]
-        return any(re.search(pattern, text, re.MULTILINE) for pattern in md_patterns)
-
-    def append_text_to_log(self, msg: str, level: str):
-        """将日志内容追加到滚动区域"""
-        raw_text = str(msg)
-        timestamp = datetime.now().strftime("%H:%M:%S")
-
-        # 将整个文本作为一条日志处理，这样可以：
-        # 1. 保持表格、代码块等Markdown结构的完整性
-        # 2. 正确处理换行符（在同一个日志条目内换行显示）
-        self._add_log_row(timestamp, raw_text, level)
-
     def _add_log_row(
         self,
         timestamp: str,
@@ -538,51 +482,45 @@ class LogoutputWidget(QWidget):
     ):
         """新增一条日志（LogItemWidget）"""
         formatted_text, has_rich_content = self._format_colored_text(text)
-        self._remove_tail_spacer()
-
-        # 检查占位图标路径是否变化（如果bundle path变化，需要重新加载）
-        # 每次添加日志时都检查，确保使用最新的占位图标
-        new_placeholder_icon = self._load_placeholder_icon()
-        if new_placeholder_icon != self._placeholder_icon:
-            self._placeholder_icon = new_placeholder_icon
-
-        # 回放时按写入日志的任务归属显示，没有任务 ID 的是系统日志。
-        task_name = self._get_task_name(task_id)
-
-        # Replayed entries retain their image; only a new runtime entry captures.
-        if image_bytes is None and capture_image and task_name != self.tr("System"):
+        task_name = self.service_coordinator.tasks.task_label(task_id) if task_id else None
+        if image_bytes is None and capture_image and task_name:
             image_bytes = self._try_capture_cached_image_bytes()
         if image_bytes is not None and image_bytes.isEmpty():
             image_bytes = None
 
         data = LogItemData(
             level=level,
-            task_name=task_name,
+            task_name=task_name or self.tr("System"),
             message=formatted_text,
             has_rich_content=has_rich_content,
             timestamp=timestamp,
             image_bytes=image_bytes,
         )
 
-        item = LogItemWidget(
-            data,
-            thumb_box=self._thumb_box,
-            placeholder_icon=self._placeholder_icon,
-            parent=self.log_container,
-        )
-        self._log_items.append(item)
-        self.log_list_layout.addWidget(item, 0)
-
-        # 上限淘汰：删除最旧条目（使用配置中的最大图片数量限制）
-        max_images = self._visible_limit()
-        while len(self._log_items) > max_images:
+        # Keep the existing rows in order. Only an evicted, idle row can be
+        # reused. A pending mouse release must never open a different image.
+        limit = self._visible_limit()
+        item = None
+        while len(self._log_items) >= limit:
             oldest = self._log_items.pop(0)
             self.log_list_layout.removeWidget(oldest)
-            oldest.hide()
-            oldest.deleteLater()
+            if item is None and oldest.can_reuse():
+                item = oldest
+            else:
+                oldest.retire()
 
-        self._add_tail_spacer()
-        base = self._resolve_base_text_color()
+        if item is None:
+            item = LogItemWidget(
+                data,
+                thumb_box=self._thumb_box,
+                placeholder_icon=self._placeholder_icon,
+                parent=self.log_container,
+            )
+        else:
+            item.set_data(data, placeholder_icon=self._placeholder_icon)
+        self.log_list_layout.insertWidget(len(self._log_items), item)
+        self._log_items.append(item)
+        base = self._level_color["INFO"]
         item.apply_theme(base_text_color=base, level_color=self._level_color.get(level, base))
         self._scroll_to_bottom()
 
@@ -729,22 +667,6 @@ class LogoutputWidget(QWidget):
         v_bar = self.log_scroll_area.verticalScrollBar()
         if v_bar:
             v_bar.setValue(maximum)
-
-    def _add_tail_spacer(self):
-        """在底部添加占位以吸收剩余空间"""
-        if self._tail_spacer_item:
-            # 已有则先移除，确保放在最后一行（-1 行）
-            self._remove_tail_spacer()
-        self._tail_spacer_item = QSpacerItem(
-            0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding
-        )
-        self.log_list_layout.addItem(self._tail_spacer_item)
-
-    def _remove_tail_spacer(self):
-        """移除已有的底部占位"""
-        if self._tail_spacer_item:
-            self.log_list_layout.removeItem(self._tail_spacer_item)
-            self._tail_spacer_item = None
 
     def _try_capture_cached_image_bytes(self) -> QByteArray | None:
         """只读取本配置已显示的预览快照，不额外发起截图。"""
@@ -898,123 +820,18 @@ class LogoutputWidget(QWidget):
         except Exception:
             return 0.0
 
-    def _get_task_name(self, task_id: str | None) -> str:
-        if not self.service_coordinator or not task_id:
-            return self.tr("System")
+    def _refresh_log_icon(self):
+        """Reload on binding or resource change, including same-path updates."""
         try:
-            task_api = self.service_coordinator.tasks
-            for task in task_api.get_tasks() or []:
-                if getattr(task, "item_id", None) == task_id:
-                    return self._display_name_for_task(task, task_api) or self.tr("System")
-        except Exception:
-            pass
-        return self.tr("System")
-
-    def _display_name_for_task(self, task, task_api) -> str:
-        """返回日志中显示的任务名，内置任务显示翻译后的 label。"""
-        try:
-            if getattr(task, "is_builtin_task", lambda: False)():
-                label = task_api.get_builtin_task_label(task)
-                if label:
-                    return label
-            interface = task_api.interface
-            for task_def in interface.get("task", []):
-                if task_def.get("name") == getattr(task, "name", ""):
-                    label = task_def.get("label") or task_def.get("name")
-                    if label:
-                        return str(label)
-        except Exception:
-            pass
-        return str(getattr(task, "name", "") or "")
-
-    def _load_placeholder_icon(self) -> QIcon:
-        """加载日志条目的占位图标：优先 interface.log，其次 interface.icon，最后应用 window icon。
-        
-        每次调用时检查路径是否变化，如果完整路径没有变化则不需要重新加载。
-        """
-        # 1) interface.log（相对于 bundle 路径）
-        try:
-            if self.service_coordinator:
-                iface = self.service_coordinator.interface_api.data
-                log_rel = iface.get("log") if isinstance(iface, dict) else None
-                
-                if isinstance(log_rel, str) and log_rel.strip():
-                    # 获取当前配置的 bundle path
-                    try:
-                        config = self.service_coordinator.configs.get_current_config()
-                        bundle_path_str = (
-                            self.service_coordinator.configs.get_bundle_path_for_config(config)
-                            or ""
-                        )
-                        if bundle_path_str:
-                            bundle_path = Path(bundle_path_str)
-                            if not bundle_path.is_absolute():
-                                bundle_path = Path.cwd() / bundle_path
-                            
-                            # 构建完整路径：bundle path + log相对路径
-                            log_path = Path(log_rel.strip())
-                            if not log_path.is_absolute():
-                                log_path = (bundle_path / log_path).resolve()
-                            
-                            # 检查路径是否变化
-                            current_path = str(log_path)
-                            if current_path == self._cached_placeholder_path and self._placeholder_icon is not None:
-                                # 路径没有变化，返回缓存的图标
-                                return self._placeholder_icon
-                            
-                            # 路径变化了，更新缓存并重新加载
-                            if log_path.exists():
-                                ico = QIcon(str(log_path))
-                                if not ico.isNull():
-                                    self._cached_placeholder_path = current_path
-                                    return ico
-                    except Exception as e:
-                        logger.debug(f"[LogPlaceholder] 获取bundle path失败: {e}")
-        except Exception as e:
-            logger.debug(f"[LogPlaceholder] 加载interface.log失败: {e}")
-        
-        # 2) interface.icon（相对于 interface 文件目录，作为fallback）
-        try:
-            if self.service_coordinator:
-                iface = self.service_coordinator.interface_api.data
-                icon_rel = iface.get("icon") if isinstance(iface, dict) else None
-                if isinstance(icon_rel, str) and icon_rel.strip():
-                    base_path = getattr(
-                        self.service_coordinator, "_interface_path", None
-                    )
-                    base_dir = Path(base_path).parent if base_path else Path.cwd()
-                    icon_path = Path(icon_rel.strip())
-                    if not icon_path.is_absolute():
-                        icon_path = (base_dir / icon_path).resolve()
-                    
-                    # 检查路径是否变化
-                    current_path = str(icon_path)
-                    if current_path == self._cached_placeholder_path and self._placeholder_icon is not None:
-                        return self._placeholder_icon
-                    
-                    if icon_path.exists():
-                        ico = QIcon(str(icon_path))
-                        if not ico.isNull():
-                            self._cached_placeholder_path = current_path
-                            return ico
-        except Exception:
-            pass
-
-        # 3) 应用 window icon（不需要路径检测，因为不会变化）
-        try:
-            app = QApplication.instance()
-            if isinstance(app, QApplication):
-                ico = app.windowIcon()
-                if ico and not ico.isNull():
-                    # 使用window icon时，清空路径缓存（因为不是文件路径）
-                    self._cached_placeholder_path = None
-                    return ico
-        except Exception:
-            pass
-
-        # 清空路径缓存
-        self._cached_placeholder_path = None
-        return QIcon()
+            for path in self.service_coordinator.interface_api.log_icons():
+                if path.is_file():
+                    icon = QIcon(str(path))
+                    if not icon.isNull():
+                        self._placeholder_icon = icon
+                        return
+        except (OSError, ValueError) as exc:
+            logger.debug("加载日志占位图标失败: %s", exc)
+        self._placeholder_icon = QApplication.windowIcon()
 
     def snapshot_images(self) -> tuple[LiveImage, ...]:
         """Copy Qt-owned bytes before handing the snapshot to the archive worker."""

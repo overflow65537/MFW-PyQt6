@@ -39,6 +39,16 @@ class InterfaceFacade:
             for key in ("description", "version", "icon")
         }
 
+    def log_icons(self) -> tuple[Path, ...]:
+        """Resolve the log and fallback icons relative to this bundle's Interface."""
+        data = self._manager.get_interface()
+        names = [data.get("log"), data.get("icon")]
+        names = [name.strip() for name in names if isinstance(name, str) and name.strip()]
+        if not names:
+            return ()
+        directory = self.directory
+        return tuple(directory / name for name in names)
+
     def latest_note(self) -> tuple[str, str] | None:
         return latest_release_note(resolve_project_name(self._manager.get_interface()))
 

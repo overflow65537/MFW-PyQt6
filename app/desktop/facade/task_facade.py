@@ -55,14 +55,23 @@ class TaskFacade:
     def reorder(self, target: EditorTarget, previous: list[str], order: list[str]) -> bool:
         return self._service.reorder_tasks(target, previous, order)
 
-    def get_builtin_task_label(self, task: TaskItem) -> str | None:
-        task_snapshot = snapshot(task)
-        definition = self._service.get_builtin_task_definition(task_snapshot)
-        if not definition:
+    def task_label(self, task_id: str) -> str | None:
+        """Look up a log label without copying task options or the Interface."""
+        task = self._service.get_task(task_id)
+        if task is None:
             return None
-        return self._service.builtin_task_loader.i18n_service.translate_text(
-            definition.label
-        )
+        if task.is_builtin_task():
+            definition = self._service.get_builtin_task_definition(task)
+            if definition:
+                label = self._service.builtin_task_loader.i18n_service.translate_text(
+                    definition.label
+                )
+                if label:
+                    return label
+        for spec in self._service.interface.get("task", ()):
+            if spec.get("name") == task.name:
+                return str(spec.get("label") or task.name)
+        return task.name
 
 
 __all__ = ["TaskFacade"]
