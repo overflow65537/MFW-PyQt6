@@ -339,7 +339,6 @@ class MainWindow(MSFluentWindow):
         self._startup_cleanup_scheduled = (
             False  # 启动完成后清理旧图片/旧文件，仅执行一次
         )
-        self._task_page_auto_switch_handled = False
 
         cfg.set(cfg.save_screenshot, False)
         # 高级启动选项（截图/输入方式等）由用户配置持久化，重启后保持生效
@@ -1301,7 +1300,6 @@ class MainWindow(MSFluentWindow):
         signalBus.focus_notification.connect(self._on_focus_notification)
         signalBus.focus_dialog.connect(self._on_focus_dialog)
         signalBus.focus_modal.connect(self._on_focus_modal)
-        signalBus.task_flow_finished.connect(self._on_task_flow_finished)
         signalBus.monitor_page_requested.connect(self._on_monitor_page_requested)
         signalBus.controller_setup_hint_requested.connect(
             self._on_controller_setup_hint_requested
@@ -1317,11 +1315,8 @@ class MainWindow(MSFluentWindow):
         )
 
     def _maybe_switch_home_to_task(self) -> None:
-        if self._task_page_auto_switch_handled:
-            return
         if self.stackedWidget.currentWidget() is not self.DashboardInterface:
             return
-        self._task_page_auto_switch_handled = True
         self._switch_to_interface(self.TaskInterface)
 
     def _resolve_controller_task_row_widget(self) -> QWidget | None:
@@ -1412,9 +1407,6 @@ class MainWindow(MSFluentWindow):
             self._controller_hint_overlay = overlay
 
         QTimer.singleShot(120, _present_overlay)
-
-    def _on_task_flow_finished(self, _payload: dict) -> None:
-        self._task_page_auto_switch_handled = False
 
     def _on_multi_resource_adaptation_enabled(self) -> None:
         """响应设置页开启多资源适配的信号，将 BundleInterface 添加到导航栏。"""

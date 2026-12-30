@@ -33,6 +33,7 @@ from app.common.signal_bus import signalBus
 from app.common.config import cfg
 from app.utils.logger import logger
 from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.task.logs import RuntimeLogBinding
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
@@ -55,13 +56,12 @@ class LogoutputWidget(QWidget):
 
     def __init__(
         self,
-        service_coordinator: ServiceCoordinator | None = None,
+        service_coordinator: ServiceCoordinator,
         monitor_interface=None,
         parent=None,
     ):
         super().__init__(parent)
         self.service_coordinator = service_coordinator
-        self._max_log_entries = 500
         # 缩略图预览框（自动保持比例：16:9 或 9:16）
         self._thumb_box = QSize(54, 54)
         # 图片压缩：PNG格式，质量100，720p分辨率
@@ -78,7 +78,6 @@ class LogoutputWidget(QWidget):
         # 级别颜色映射（随主题自动更新）
         self._level_color: dict[str, str] = {}
         self._log_items: list[LogItemWidget] = []
-        self._bound_log_store: Any | None = None
         self._tail_spacer_item: QSpacerItem | None = None
         self._pending_scroll_to_bottom = False
         self._scroll_to_bottom_retry_count = 0
@@ -149,7 +148,7 @@ class LogoutputWidget(QWidget):
 
         self.main_layout.addLayout(self.log_output_title_layout)
         self.main_layout.addWidget(self.log_output_widget, 1)
-        if self.service_coordinator:
+        if monitor_interface is not None:
             self.main_layout.setStretch(0, 0)
             self.main_layout.setStretch(1, 0)
             self.main_layout.setStretch(2, 0)
@@ -158,21 +157,20 @@ class LogoutputWidget(QWidget):
             self.main_layout.setStretch(0, 0)
             self.main_layout.setStretch(1, 1)
 
-        # 连接日志输出信号
-        if self.service_coordinator:
-            self.service_coordinator.view_signals.config_changed.connect(
-                self._on_runtime_config_changed
-            )
-            self._bind_runtime_log_store()
-        else:
-            signalBus.log_output.connect(self._on_log_output)
-            signalBus.log_clear_requested.connect(self._clear_log_widgets)
-        signalBus.log_zip_started.connect(
-            lambda: self.generate_log_zip_button.setEnabled(False)
+        self.logs = RuntimeLogBinding(
+            service_coordinator.runtime, service_coordinator.view_signals, self
         )
-        signalBus.log_zip_finished.connect(
-            lambda: self.generate_log_zip_button.setEnabled(True)
-        )
+        self.logs.reset.connect(self._replace_logs)
+        self.logs.added.connect(self._on_runtime_log_entry)
+        self.logs.bind()
+        signalBus.log_zip_started.connect(self._on_zip_started)
+        signalBus.log_zip_finished.connect(self._on_zip_finished)
+
+    def _on_zip_started(self):
+        self.generate_log_zip_button.setEnabled(False)
+
+    def _on_zip_finished(self):
+        self.generate_log_zip_button.setEnabled(True)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -335,44 +333,16 @@ class LogoutputWidget(QWidget):
         # 交互信号：由组件发射，外部处理
         self.generate_log_zip_button.clicked.connect(signalBus.request_log_zip)
 
-    def _bind_runtime_log_store(self) -> None:
-        if not self.service_coordinator:
-            return
-        store = self.service_coordinator.runtime.logs
-        if store is self._bound_log_store:
-            self._reload_runtime_logs()
-            return
-        if self._bound_log_store is not None:
-            for signal, slot in (
-                (self._bound_log_store.entry_added, self._on_runtime_log_entry),
-                (self._bound_log_store.cleared, self._clear_log_widgets),
-            ):
-                try:
-                    signal.disconnect(slot)
-                except (RuntimeError, TypeError):
-                    pass
-        self._bound_log_store = store
-        store.set_max_entries(self._max_log_entries)
-        store.entry_added.connect(self._on_runtime_log_entry)
-        store.cleared.connect(self._clear_log_widgets)
-        self._reload_runtime_logs()
-
-    def _on_runtime_config_changed(self, _config_id: str) -> None:
-        self._bind_runtime_log_store()
-
-    def _reload_runtime_logs(self) -> None:
+    def _replace_logs(self, entries) -> None:
         self._clear_log_widgets()
-        if self._bound_log_store is None:
-            return
-        for entry in self._bound_log_store.entries:
+        for entry in entries[-self._visible_limit():]:
             self._render_runtime_log_entry(entry, capture_image=False)
 
     def clear_log(self):
-        """Clear the active configuration's retained logs and widgets."""
-        if self._bound_log_store is not None:
-            self._bound_log_store.clear()
-            return
-        self._clear_log_widgets()
+        self.logs.clear()
+
+    def _visible_limit(self) -> int:
+        return max(1, int(cfg.get(cfg.log_max_images)))
 
     def _clear_log_widgets(self):
         """Clear only rendered widgets while switching runtime contexts."""
@@ -381,18 +351,12 @@ class LogoutputWidget(QWidget):
             item = self.log_list_layout.takeAt(0)
             widget = item.widget()
             if widget:
+                widget.hide()
                 widget.deleteLater()
         self._log_items.clear()
         self._last_image_bytes = None
         self._last_image_small_gray = None
         self._add_tail_spacer()
-
-    def _on_log_output(self, level: str, text: str):
-        """Compatibility handler used without a ServiceCoordinator."""
-        normalized_level = self._normalize_level_by_text(level, text)
-        if normalized_level in {"ERROR", "CRITICAL"}:
-            self._start_log_zip_attention_effect()
-        self.add_structured_log(normalized_level, text)
 
     def _on_runtime_log_entry(self, entry: Any) -> None:
         self._render_runtime_log_entry(entry, capture_image=True)
@@ -401,7 +365,7 @@ class LogoutputWidget(QWidget):
         self, entry: Any, *, capture_image: bool
     ) -> None:
         normalized_level = self._normalize_level_by_text(entry.level, entry.text)
-        if normalized_level in {"ERROR", "CRITICAL"}:
+        if capture_image and normalized_level in {"ERROR", "CRITICAL"}:
             self._start_log_zip_attention_effect()
         self._add_log_row(
             entry.timestamp,
@@ -413,7 +377,8 @@ class LogoutputWidget(QWidget):
         )
         if capture_image and entry.image_bytes is None and self._log_items:
             entry.image_bytes = self._log_items[-1]._data.image_bytes
-        logger.info(f"[{entry.level}] {entry.text}")
+        if capture_image:
+            logger.info(f"[{entry.level}] {entry.text}")
 
     def _normalize_level_by_text(self, level: str, text: str) -> str:
         """根据日志级别与关键词将消息归一化到最终显示级别。
@@ -612,14 +577,16 @@ class LogoutputWidget(QWidget):
         self.log_list_layout.addWidget(item, 0)
 
         # 上限淘汰：删除最旧条目（使用配置中的最大图片数量限制）
-        max_images = cfg.get(cfg.log_max_images) if hasattr(cfg, 'log_max_images') else self._max_log_entries
-        if len(self._log_items) > max_images:
+        max_images = self._visible_limit()
+        while len(self._log_items) > max_images:
             oldest = self._log_items.pop(0)
             self.log_list_layout.removeWidget(oldest)
+            oldest.hide()
             oldest.deleteLater()
 
         self._add_tail_spacer()
-        self._refresh_log_colors()
+        base = self._resolve_base_text_color()
+        item.apply_theme(base_text_color=base, level_color=self._level_color.get(level, base))
         self._scroll_to_bottom()
 
     def _sanitize_color(self, raw: str) -> str:
@@ -733,9 +700,11 @@ class LogoutputWidget(QWidget):
         """自动滚动到底部（布局/富文本渲染完成后再滚动）。"""
         if not self._log_items:
             return
+        if self._pending_scroll_to_bottom:
+            return
         self._pending_scroll_to_bottom = True
         self._scroll_to_bottom_retry_count = 3
-        QTimer.singleShot(0, self._perform_scroll_to_bottom)
+        QTimer.singleShot(0, self, self._perform_scroll_to_bottom)
 
     def _perform_scroll_to_bottom(self) -> None:
         if not self._log_items:
@@ -751,7 +720,7 @@ class LogoutputWidget(QWidget):
 
         if self._scroll_to_bottom_retry_count > 0:
             self._scroll_to_bottom_retry_count -= 1
-            QTimer.singleShot(0, self._perform_scroll_to_bottom)
+            QTimer.singleShot(0, self, self._perform_scroll_to_bottom)
             return
 
         self._pending_scroll_to_bottom = False
@@ -1061,20 +1030,12 @@ class LogoutputWidget(QWidget):
         from hashlib import md5
         
         # 获取配置的最大图片数量，与界面显示保持一致
-        max_images = cfg.get(cfg.log_max_images) if hasattr(cfg, 'log_max_images') else self._max_log_entries
+        max_images = self._visible_limit()
         
         image_map: dict[str, tuple[QByteArray, list[int]]] = {}
         
-        # 只处理最近 max_images 条日志（从最新到最旧）
-        # 注意：_log_items 是从新到旧排列的（新添加的在前面，索引0是最新的）
-        items_to_process = self._log_items[:max_images]
-        
-        for local_idx, item in enumerate(items_to_process):
-            # local_idx 是 items_to_process 中的索引（0 到 max_images-1）
-            # 由于 items_to_process 是 _log_items 的前 max_images 个元素
-            # 所以 local_idx 就是 _log_items 中的原始索引
-            original_idx = local_idx
-            
+        offset = max(0, len(self._log_items) - max_images)
+        for original_idx, item in enumerate(self._log_items[offset:], offset):
             data = getattr(item, "_data", None)
             if not data or not data.image_bytes or data.image_bytes.isEmpty():
                 continue

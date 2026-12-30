@@ -8,7 +8,8 @@ from PySide6.QtWidgets import QApplication
 
 from core_case import CoreCase, fake_native, write_case
 from app.common.config import cfg
-from app.common.signal_bus import signalBus
+from app.desktop.facade.runtime_facade import RuntimeFacade
+from app.presentation.task.logs import RuntimeLogBinding
 from app.core.model import CoreError, Event, Outcome
 from app.core.runner.maafw import TaskRunResult
 from app.desktop.coordinator import ServiceCoordinator, _RunnerUiSignalBridge
@@ -130,19 +131,17 @@ class RuntimeContextIsolationTests(DesktopCase):
         self.a._state(RuntimeState.RUNNING)
         self.b._state(RuntimeState.STOPPING)
         states, logs = [], []
-        collect = lambda level, text: logs.append(text)
-        signalBus.log_output.connect(collect)
-        try:
-            coordinator._activate_runtime_context("A")
-            states.append(self.manager.snapshot("A").phase)
-            self.a.events.log_output.emit("INFO", "a")
-            coordinator._activate_runtime_context("B")
-            states.append(self.manager.snapshot("B").phase)
-            self.a.events.log_output.emit("INFO", "hidden")
-            self.b.events.log_output.emit("INFO", "b")
-            self.app.processEvents()
-        finally:
-            signalBus.log_output.disconnect(collect)
+        runtime = RuntimeFacade(lambda: coordinator._active_runtime_context, self.manager)
+        binding = RuntimeLogBinding(runtime, self.signals)
+        binding.added.connect(lambda entry: logs.append(entry.text))
+        coordinator._activate_runtime_context("A")
+        states.append(self.manager.snapshot("A").phase)
+        self.a.events.log_output.emit("INFO", "a")
+        coordinator._activate_runtime_context("B")
+        states.append(self.manager.snapshot("B").phase)
+        self.a.events.log_output.emit("INFO", "hidden")
+        self.b.events.log_output.emit("INFO", "b")
+        self.app.processEvents()
         self.assertEqual([RuntimeState.RUNNING, RuntimeState.STOPPING], states)
         self.assertEqual(["a", "b"], logs)
         self.assertEqual("hidden", self.a.logs.entries[-1].text)

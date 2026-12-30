@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -15,6 +14,7 @@ from qfluentwidgets import BodyLabel, PrimaryPushButton
 from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
 from app.utils.logger import logger
+from app.presentation.task.logs import RuntimeLogBinding
 
 
 class TestInterface(QWidget):
@@ -24,9 +24,13 @@ class TestInterface(QWidget):
         super().__init__(parent=parent)
         self.setObjectName("TestInterface")
         self.service_coordinator = service_coordinator
-        self._log_buffer: deque[str] = deque(maxlen=500)
         self._init_ui()
-        signalBus.log_output.connect(self._on_log_output)
+        self.logs = RuntimeLogBinding(
+            service_coordinator.runtime, service_coordinator.view_signals, self
+        )
+        self.logs.reset.connect(self._replace_logs)
+        self.logs.added.connect(self._append_log)
+        self.logs.bind()
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -60,6 +64,7 @@ class TestInterface(QWidget):
 
         self._log_view = QPlainTextEdit(self)
         self._log_view.setReadOnly(True)
+        self._log_view.setMaximumBlockCount(500)
         self._log_view.setPlaceholderText("日志输出会在此处展示")
         self._log_view.setMinimumHeight(240)
         layout.addWidget(self._log_view)
@@ -116,9 +121,12 @@ class TestInterface(QWidget):
 
         asyncio.create_task(_run())
 
-    def _on_log_output(self, level: str, message: str) -> None:
-        text = f"[{level}] {message}"
-        self._log_buffer.append(text)
-        self._log_view.setPlainText("\n".join(self._log_buffer))
+    def _replace_logs(self, entries):
+        self._log_view.setPlainText("\n".join(f"[{e.level}] {e.text}" for e in entries))
+        scrollbar = self._log_view.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def _append_log(self, entry):
+        self._log_view.appendPlainText(f"[{entry.level}] {entry.text}")
         scrollbar = self._log_view.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())

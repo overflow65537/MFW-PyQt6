@@ -10,6 +10,8 @@ from app.desktop.runtime_context import (
     RuntimeMonitorState,
 )
 from app.view.monitor_interface.monitor_interface import MonitorInterface
+from app.presentation.task.logs import RuntimeLogBinding
+from app.desktop.signals import ViewSignalBus
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 
 
@@ -24,36 +26,31 @@ class RuntimeUiReplayTests(unittest.TestCase):
         store_a.append("INFO", "from-a")
         store_b.append("WARNING", "from-b")
         rendered = []
-        widget = SimpleNamespace(
-            service_coordinator=SimpleNamespace(
-                runtime=SimpleNamespace(logs=store_a),
-            ),
-            _bound_log_store=None,
-            _max_log_entries=50,
-            _on_runtime_log_entry=Mock(),
-            _clear_log_widgets=Mock(side_effect=lambda: rendered.clear()),
-            _render_runtime_log_entry=Mock(
-                side_effect=lambda entry, capture_image=False: rendered.append(
-                    entry.text
-                )
-            ),
-        )
-        widget._reload_runtime_logs = lambda: LogoutputWidget._reload_runtime_logs(
-            widget
-        )
-
-        LogoutputWidget._bind_runtime_log_store(widget)
+        signals = ViewSignalBus()
+        runtime = SimpleNamespace(logs=store_a)
+        binding = RuntimeLogBinding(runtime, signals)
+        binding.reset.connect(lambda entries: rendered.__setitem__(slice(None), [e.text for e in entries]))
+        binding.added.connect(lambda e: rendered.append(e.text))
+        binding.bind()
+        old = binding.current
         self.assertEqual(["from-a"], rendered)
-
-        widget.service_coordinator.runtime.logs = store_b
-        LogoutputWidget._bind_runtime_log_store(widget)
+        runtime.logs = store_b
+        signals.active_runtime_changed.emit("B")
         self.assertEqual(["from-b"], rendered)
-
         store_a.append("INFO", "stale-a")
-        widget._on_runtime_log_entry.assert_not_called()
         store_b.append("INFO", "live-b")
-        widget._on_runtime_log_entry.assert_called_once()
-        self.assertEqual("live-b", widget._on_runtime_log_entry.call_args.args[0].text)
+        self.assertEqual(["from-b", "live-b"], rendered)
+        runtime.logs = store_a
+        signals.active_runtime_changed.emit("A")
+        signals.active_runtime_changed.emit("A")
+        # Simulate deliveries queued before disconnection.
+        old.clear()
+        old.append(store_b.entries[-1])
+        store_a.append("INFO", "new-a")
+        self.assertEqual(["from-a", "stale-a", "new-a"], rendered)
+        binding.clear()
+        self.assertEqual([], rendered)
+        self.assertEqual(2, len(store_b.entries))
 
     def test_monitor_binding_disconnects_old_state_and_restores_new_state(self):
         state_a = RuntimeMonitorState()
@@ -190,3 +187,40 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
         endpoint.click.assert_not_called()
         await session.click(session.frame, 4, 9)
         endpoint.click.assert_awaited_once_with("B", 4, 9)
+
+
+def test_debug_and_task_logs_follow_the_same_bounded_history(editor, monkeypatch):
+    from app.view.test_interface.test_interface import TestInterface
+    from app.common.config import cfg
+
+    coordinator, _, _ = editor
+    saved = cfg.get
+    monkeypatch.setattr(cfg, "get", lambda key: 2 if key is cfg.log_max_images else saved(key))
+    logs = coordinator.runtime.logs
+    logs.append("INFO", "old")
+    logs.append("INFO", "middle")
+    logs.append("INFO", "**new**")
+    task = LogoutputWidget(coordinator)
+    debug = TestInterface(coordinator)
+    try:
+        assert len(task._log_items) == 2
+        assert task._log_items[-1]._data.has_rich_content
+        assert debug._log_view.blockCount() == 3
+        kept = task._log_items[-1]
+        logs.append("INFO", "live")
+        assert task._log_items[0] is kept
+        assert coordinator.select_config("B")
+        assert not task._log_items
+        assert not debug._log_view.toPlainText()
+        logs.append("INFO", "background")
+        assert not task._log_items
+        assert coordinator.select_config("A")
+        assert len(task._log_items) == 2
+        assert debug._log_view.toPlainText().count("background") == 1
+        task.clear_log()
+        assert not logs.entries
+        assert not task._log_items
+        assert not debug._log_view.toPlainText()
+    finally:
+        task.deleteLater()
+        debug.deleteLater()

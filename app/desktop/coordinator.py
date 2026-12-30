@@ -34,25 +34,9 @@ from app.common.signal_bus import signalBus
 class _RunnerUiSignalBridge(QObject):
     """只转发当前桌面配置的展示信号。"""
 
-    @Slot(dict)
-    def forward_callback(self, payload: dict):
-        signalBus.callback.emit(payload)
-
-    @Slot(str, str)
-    def forward_log_output(self, level: str, text: str):
-        signalBus.log_output.emit(level, text)
-
     @Slot(str)
     def forward_set_window_title(self, title: str):
         signalBus.set_window_title.emit(title)
-
-    @Slot(dict)
-    def forward_task_flow_finished(self, payload: dict):
-        signalBus.task_flow_finished.emit(payload)
-
-    @Slot()
-    def forward_log_clear_requested(self):
-        signalBus.log_clear_requested.emit()
 
     @Slot(str, str)
     def forward_info_bar_requested(self, level: str, message: str):
@@ -77,10 +61,6 @@ class _RunnerUiSignalBridge(QObject):
     @Slot(dict)
     def forward_controller_setup_hint_requested(self, payload: dict):
         signalBus.controller_setup_hint_requested.emit(payload)
-
-    @Slot(dict)
-    def forward_monitor_recognition_roi(self, payload: dict):
-        signalBus.monitor_recognition_roi.emit(payload)
 
 
 class _CoreUiSignalBridge(QObject):
@@ -797,11 +777,7 @@ class ServiceCoordinator:
     def _runtime_signal_bindings(context: RuntimeContext, bridge: _RunnerUiSignalBridge):
         events = context.events
         return (
-            (events.callback, bridge.forward_callback),
-            (events.log_output, bridge.forward_log_output),
             (events.set_window_title, bridge.forward_set_window_title),
-            (events.task_flow_finished, bridge.forward_task_flow_finished),
-            (events.log_clear_requested, bridge.forward_log_clear_requested),
             (events.info_bar_requested, bridge.forward_info_bar_requested),
             (events.focus_toast, bridge.forward_focus_toast),
             (events.focus_notification, bridge.forward_focus_notification),
@@ -811,7 +787,6 @@ class ServiceCoordinator:
                 events.controller_setup_hint_requested,
                 bridge.forward_controller_setup_hint_requested,
             ),
-            (events.monitor_recognition_roi, bridge.forward_monitor_recognition_roi),
         )
 
     def _connect_runtime_context(self, context: RuntimeContext) -> None:

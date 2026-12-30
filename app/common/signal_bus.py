@@ -36,11 +36,6 @@ class SignalBus(QObject):
     agent_info = Signal(dict)  # 智能体信息
     title_changed = Signal()  # 窗口标题改变
     set_window_title = Signal(str)  # 直接设置窗口标题字符串
-    # maa sink 发送信号
-    callback = Signal(dict)
-
-    # 输出到日志组件
-    log_output = Signal(str, str)  # (level,text)
     background_image_changed = Signal(str)
     home_cover_image_changed = Signal(str)
     background_opacity_changed = Signal(int)
@@ -57,7 +52,6 @@ class SignalBus(QObject):
     log_zip_finished = Signal()  # 日志打包结束
 
     config_changed = Signal(str)  # (config_id)
-    log_clear_requested = Signal()
 
     # 外部通知发送完成
     notice_finished = Signal(int, str)  # (result, send_func.__name__)
@@ -84,9 +78,6 @@ class SignalBus(QObject):
     check_auto_run_after_update_cancel = Signal()  # 更新取消后检查是否需要自动运行
     all_updates_completed = Signal()  # 所有更新（设置更新 + bundle更新）完成
 
-    # 任务流结束信号：无论正常结束/异常/手动停止/中止，都会在任务流退出时发射
-    # payload: dict（包含原因/标志位等，字段可扩展）
-    task_flow_finished = Signal(dict)
     # 控制器配置不完整时请求主窗口遮罩引导；payload 包含当前控制器和资源支持控制器列表
     controller_setup_hint_requested = Signal(dict)
     desktop_exit_requested = Signal()
@@ -99,9 +90,6 @@ class SignalBus(QObject):
 
     # 请求切换到监控页面（任务页预览点击等）
     monitor_page_requested = Signal()
-
-    # 任务识别命中 ROI（供监控预览叠加）
-    monitor_recognition_roi = Signal(dict)
 
 
 signalBus = SignalBus()

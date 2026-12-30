@@ -41,6 +41,7 @@ from app.common.fluent_form import form_label
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
+from app.utils.logger import logger
 from app.desktop.facade.schedule_facade import (
     SCHEDULE_DAILY,
     SCHEDULE_MONTHLY,
@@ -767,4 +768,4 @@ class ScheduleInterface(QWidget):
     def _info_with_log(self, level: str, message: str) -> None:
         normalized_level = (level or "info").lower()
         signalBus.info_bar_requested.emit(normalized_level, message)
-        signalBus.log_output.emit(normalized_level.upper(), message)
+        logger.info("[Schedule][%s] %s", normalized_level.upper(), message)
