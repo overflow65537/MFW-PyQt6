@@ -86,8 +86,9 @@ class WindowTheme(QObject):
             cfg.themeChanged.emit(Theme.AUTO)
 
     def after_show(self):
-        if cfg.get(cfg.micaEnabled):
-            QTimer.singleShot(0, self, self._apply_mica)
+        # FluentWindow enables Mica on Windows 11 in its own constructor.
+        # Restore an explicit opt-out as well as an enabled preference.
+        QTimer.singleShot(0, self, self._apply_mica)
 
     def _apply_mica(self):
         self.set_mica(cfg.get(cfg.micaEnabled))

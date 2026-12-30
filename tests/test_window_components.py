@@ -126,6 +126,24 @@ def test_tray_keeps_hidden_window_reachable_and_closing_prevents_recreation(shel
         new_icon.assert_called_once()
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_show_restores_saved_mica_even_when_fluent_defaults_to_on(shell, enabled):
+    shell.setMicaEffectEnabled = Mock()
+    theme = WindowTheme(shell)
+    with (
+        patch.object(cfg, "get", return_value=enabled),
+        patch.object(cfg, "set") as save,
+    ):
+        theme.after_show()
+        QApplication.processEvents()
+        shell.setMicaEffectEnabled.assert_called_once_with(enabled)
+        save.assert_not_called()
+        theme.after_show()
+        theme.close()
+        QApplication.processEvents()
+        shell.setMicaEffectEnabled.assert_called_once_with(enabled)
+
+
 def test_manual_theme_does_not_change_on_system_event_and_mica_can_fail(shell):
     theme = WindowTheme(shell)
     with (
