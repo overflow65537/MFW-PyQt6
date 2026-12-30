@@ -29,6 +29,7 @@ class ViewSignalBus(QObject):
     config_removed = Signal(str)  # config_id
     config_changed = Signal(str)
     bundle_refreshed = Signal(str)
+    resources_enabled = Signal()
     # Synchronous invalidation before a queued editor repaint can run.
     active_runtime_changed = Signal(str)
     mode_changed = Signal()

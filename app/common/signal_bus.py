@@ -57,10 +57,6 @@ class SignalBus(QObject):
 
     hotkey_shortcuts_changed = Signal()
 
-
-    # 多资源适配启用后通知主界面等组件初始化相关 UI
-    multi_resource_adaptation_enabled = Signal()
-
     desktop_exit_requested = Signal()
 
     # 请求将任务页三栏布局恢复为默认 1:1:1

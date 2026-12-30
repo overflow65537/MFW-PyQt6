@@ -24,6 +24,7 @@ class _ConfigFacadeProtocol(Protocol):
 
 class _CoordinatorProtocol(Protocol):
     configs: _ConfigFacadeProtocol
+    migrating: bool
 
     def get_running_config_ids(self) -> list[str]: ...
 
@@ -242,6 +243,10 @@ class AppCommandDispatcher:
                 )
 
         if command == IpcCommand.RUN:
+            if self.ready and getattr(self._coordinator, "migrating", False) is True:
+                return IpcResponse(
+                    status=IpcStatus.BUSY, request_id=request.request_id, code="migrating",
+                )
             config_id = self._optional_config_id(params)
             if config_id is False:
                 return IpcResponse.invalid(

@@ -4,12 +4,11 @@ MFW-ChainFlow Assistant 设置界面
 作者:overflow65537
 """
 
-import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
-from typing import Callable, Optional
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -150,8 +149,8 @@ class SettingInterface(QWidget):
         self._update_button_handler: Callable | None = None
         self._last_progress_time: float | None = None
         self._last_downloaded_bytes = 0
-        self._detail_progress_animation: Optional[QPropertyAnimation] = None
-        self._progress_content_animation: Optional[QPropertyAnimation] = None
+        self._detail_progress_animation: QPropertyAnimation | None = None
+        self._progress_content_animation: QPropertyAnimation | None = None
         self.Setting_scroll_widget = QWidget()
         self.Setting_expand_layout = ExpandLayout(self.Setting_scroll_widget)
         self.scroll_area = ScrollArea(self)
@@ -475,7 +474,7 @@ class SettingInterface(QWidget):
         github_url = self._github_url or "https://github.com/overflow65537/MFW-PyQt6"
         QDesktopServices.openUrl(QUrl(github_url))
 
-    def _apply_header_icon(self, icon_path: Optional[str] = None) -> None:
+    def _apply_header_icon(self, icon_path: str | None = None) -> None:
         """加载 interface 中提供的图标路径，失败时回退到默认 logo。"""
         pixmap: QPixmap | None = None
         if icon_path and not icon_path.startswith(":"):
@@ -581,7 +580,7 @@ class SettingInterface(QWidget):
         effect: QGraphicsOpacityEffect,
         start: float,
         end: float,
-        on_finished: Optional[Callable[[], None]] = None,
+        on_finished: Callable[[], None] | None = None,
         duration: int = 220,
     ) -> QPropertyAnimation:
         animation = QPropertyAnimation(effect, b"opacity", self)
@@ -1546,9 +1545,7 @@ class SettingInterface(QWidget):
         try:
             decrypted = crypto_manager.decrypt_payload(encrypted)
             # 确保返回的是字符串
-            if isinstance(decrypted, bytes):
-                return decrypted.decode("utf-8", errors="ignore")
-            elif isinstance(decrypted, bytearray):
+            if isinstance(decrypted, bytes) or isinstance(decrypted, bytearray):
                 return decrypted.decode("utf-8", errors="ignore")
             elif isinstance(decrypted, memoryview):
                 return bytes(decrypted).decode("utf-8", errors="ignore")
@@ -1858,312 +1855,6 @@ class SettingInterface(QWidget):
             self.tr("UI update feature is not implemented yet."),
         )
 
-    def run_multi_resource_post_enable_tasks(self) -> None:
-        """刷新多资源界面，必要时迁移旧版根目录资源。"""
-        # 启用多资源适配后，显示"更新 UI"按钮，并通知主界面刷新标题等信息，
-        # 同时隐藏多资源适配开关，避免重复误操作。
-        self.multi_resource_adaptation_card.setEnabled(False)
-        self.reset_resource_card.setEnabled(False)
-        signalBus.title_changed.emit()
-        self._refresh_update_header()
-
-        # 检查是否已经迁移过，避免重复执行迁移操作
-        if self._is_bundle_migration_completed():
-            logger.info("检测到 bundle 迁移已完成，跳过迁移操作")
-        else:
-            logger.info("开始执行 bundle 迁移操作")
-            self._move_bundle()
-
-        self._reload_service_interface_after_migration()
-
-    def _is_bundle_migration_completed(self) -> bool:
-        """独立资源包可以直接使用。旧版根目录资源还要核对迁移结果。"""
-        interface_file = Path.cwd() / "interface.json"
-        if not interface_file.exists():
-            # 迁移后入口文件随资源移走，多资源安装也可能从未有过根目录入口。
-            active = self._service_coordinator.interface_api.path
-            return bool(
-                active
-                and Path(active).is_file()
-                and Path(active).resolve().parent != Path.cwd().resolve()
-            )
-
-        try:
-            with open(interface_file, "r", encoding="utf-8") as f:
-                interface = json.load(f)
-        except Exception as e:
-            logger.warning(f"读取 interface.json 失败: {e}，无法检查迁移状态")
-            return False
-
-        name = interface.get("name", "")
-        if not name:
-            logger.debug("interface.json 中未找到 name 字段，无法检查迁移状态")
-            return False
-
-        # 检查 bundle 目录是否存在且包含文件
-        bundle_dir = Path.cwd() / "bundle" / name
-        if bundle_dir.exists() and bundle_dir.is_dir():
-            # 检查目录中是否有文件（排除隐藏文件和目录本身）
-            has_files = any(
-                item.is_file() and not item.name.startswith(".")
-                for item in bundle_dir.iterdir()
-            )
-            if has_files:
-                logger.debug(f"检测到 bundle 目录已存在且包含文件: {bundle_dir}")
-                # 进一步检查配置是否已更新
-                if self._is_bundle_config_updated(name):
-                    logger.debug("bundle 配置已更新，迁移已完成")
-                    return True
-
-        return False
-
-    def _is_bundle_config_updated(self, bundle_name: str) -> bool:
-        """
-        检查 multi_config.json 中是否已配置了指定 bundle 的路径。
-
-        Args:
-            bundle_name: bundle 名称
-
-        Returns:
-            True 如果配置已更新，False 如果未更新
-        """
-        if not self._service_coordinator:
-            return False
-
-        try:
-            expected_path = f"./bundle/{bundle_name}"
-            if self._service_coordinator.configs.is_bundle_path_configured(
-                bundle_name,
-                expected_path,
-            ):
-                logger.debug(
-                    f"检测到 bundle 配置已更新: {bundle_name} -> {expected_path}"
-                )
-                return True
-
-        except Exception as e:
-            logger.warning(f"检查 bundle 配置时出错: {e}")
-            return False
-
-        return False
-
-    def _update_bundle_config_internal(self, name: str, bundle_dir: Path):
-        """
-        更新 multi_config.json 中的 bundle 配置（内部方法）。
-
-        在文件移动到 bundle 目录后，更新主配置文件中对应 bundle 的路径。
-        同时修正仍指向项目根目录（./）的旧 bundle 条目，避免多资源迁移后
-        interface 路径解析失败。
-
-        Args:
-            name: bundle 名称（从 interface.json 中获取）
-            bundle_dir: bundle 目录路径
-        """
-        if not self._service_coordinator:
-            logger.error("service_coordinator 未初始化，无法更新 bundle 配置")
-            return
-
-        if not name:
-            logger.error("bundle 名称为空，无法更新配置")
-            return
-
-        try:
-            results = self._service_coordinator.configs.repair_bundle_paths(
-                name,
-                bundle_dir,
-            )
-        except Exception as exc:
-            logger.warning(f"修正 bundle 路径时出错: {exc}")
-            return
-
-        for bundle_key, success in results.items():
-            if success:
-                logger.info(f"已更新 bundle 配置: {bundle_key} -> {bundle_dir}")
-            else:
-                logger.error(f"更新 bundle 配置失败: {bundle_key}")
-
-    def _reload_service_interface_after_migration(self) -> None:
-        """多资源迁移完成后，按最新 bundle 路径重新加载 interface。"""
-        if not self._service_coordinator:
-            return
-        try:
-            self._service_coordinator.refresh_interface_for_current_config()
-        except Exception as exc:
-            logger.warning(f"多资源迁移后重新加载 interface 失败: {exc}")
-
-    def _move_bundle(self):
-        """
-        移动指定文件到 bundle 目录。
-
-        将当前目录下不在排除列表中的文件移动到 bundle/{name}/ 目录。
-        - 排除列表包括：bundle、release_notes、update、config、debug 等系统目录
-        - 以及 file_list.txt 中列出的文件（这些是 MFW 本体文件，不应移动）
-
-        注意：此方法具有幂等性，如果目标目录已存在且包含文件，会跳过迁移。
-        """
-        import shutil
-
-        # 排除目标（系统目录和关键文件）
-        exclude_names = {
-            "bundle",
-            "release_notes",
-            "update",
-            "config",
-            "debug",
-            "MFW_Updater1.exe",
-            "MFW_Updater1",
-            "file_list.txt",  # 排除列表文件本身
-        }
-
-        # 读取 interface.json 获取项目名称
-        interface_file = Path.cwd() / "interface.json"
-        if not interface_file.exists():
-            logger.error("未找到 interface.json，无法确定 bundle 目录名称")
-            return
-
-        try:
-            with open(interface_file, "r", encoding="utf-8") as f:
-                interface = json.load(f)
-        except Exception as e:
-            logger.error(f"读取 interface.json 失败: {e}")
-            return
-
-        name = interface.get("name", "")
-        if not name:
-            logger.error("interface.json 中未找到 name 字段")
-            return
-
-        bundle_dir = Path.cwd() / "bundle" / name
-
-        # 检查是否已经迁移过：如果目标目录已存在且包含文件，则跳过迁移，但仍需更新配置
-        skip_migration = False
-        if bundle_dir.exists() and bundle_dir.is_dir():
-            has_files = any(
-                item.is_file() and not item.name.startswith(".")
-                for item in bundle_dir.iterdir()
-            )
-            if has_files:
-                logger.info(
-                    f"检测到 bundle 目录已存在且包含文件，跳过迁移: {bundle_dir}"
-                )
-                skip_migration = True
-
-        if not skip_migration:
-            bundle_dir.mkdir(parents=True, exist_ok=True)
-            logger.info(f"准备将文件移动到: {bundle_dir}")
-
-        # 读取 file_list.txt，构建排除文件路径集合
-        # file_list.txt 中包含的是文件路径（相对或绝对），需要转换为规范化的路径集合
-        # 注意：只排除 file_list.txt 中列出的确切路径，不排除同名文件
-        excluded_file_paths = set()
-        file_list_path = Path.cwd() / "file_list.txt"
-        if file_list_path.exists():
-            try:
-                with open(file_list_path, "r", encoding="utf-8") as f:
-                    file_list = [line.strip() for line in f.readlines() if line.strip()]
-                for file_path_str in file_list:
-                    file_path = Path(file_path_str)
-                    # 如果是相对路径，转换为绝对路径
-                    if not file_path.is_absolute():
-                        file_path = Path.cwd() / file_path
-                    # 规范化路径并添加到排除集合
-                    if file_path.exists() and file_path.is_file():
-                        excluded_file_paths.add(file_path.resolve())
-                        logger.debug(f"排除文件（完整路径）: {file_path.resolve()}")
-            except Exception as e:
-                logger.warning(f"读取 file_list.txt 失败: {e}，继续执行")
-
-        def _should_exclude_path(path: Path) -> bool:
-            """检查路径是否应该被排除"""
-            # 首先检查文件名是否在系统排除列表中（系统目录和关键文件）
-            if path.name in exclude_names:
-                return True
-            # 然后检查完整路径是否在 file_list.txt 中（只排除确切路径，不排除同名文件）
-            resolved_path = path.resolve()
-            if resolved_path in excluded_file_paths:
-                return True
-            return False
-
-        def _has_movable_content(dir_path: Path) -> bool:
-            """检查目录内是否有需要移动的内容（不在排除列表且不在 file_list.txt 中）"""
-            try:
-                for item in dir_path.rglob("*"):
-                    # 跳过目录本身
-                    if item == dir_path:
-                        continue
-                    # 只检查文件
-                    if item.is_file():
-                        if not _should_exclude_path(item):
-                            return True
-            except Exception as e:
-                logger.warning(f"检查目录内容时出错 {dir_path}: {e}")
-            return False
-
-        # 遍历当前目录下的所有文件和目录（如果跳过迁移，则不需要移动文件）
-        moved_count = 0
-        if skip_migration:
-            logger.info("跳过文件移动，直接更新配置")
-        else:
-            for item in Path.cwd().iterdir():
-                # 跳过排除列表中的项目
-                if item.name in exclude_names:
-                    logger.debug(f"跳过排除项: {item.name}")
-                    continue
-
-                # 处理目录：检查目录内容，如果有需要移动的内容则移动整个目录
-                if item.is_dir():
-                    if _has_movable_content(item):
-                        # 目录内包含需要移动的内容，移动整个目录
-                        try:
-                            target_path = bundle_dir / item.name
-                            # 如果目标已存在，先删除或重命名
-                            if target_path.exists():
-                                logger.warning(
-                                    f"目标目录已存在: {target_path}，将被覆盖"
-                                )
-                                if target_path.is_dir():
-                                    shutil.rmtree(target_path)
-                                else:
-                                    target_path.unlink()
-
-                            shutil.move(str(item), str(bundle_dir))
-                            moved_count += 1
-                            logger.info(f"已移动目录: {item.name} -> {bundle_dir}")
-                        except Exception as e:
-                            logger.error(f"移动目录失败 {item.name}: {e}")
-                    else:
-                        logger.debug(f"跳过目录（无需要移动的内容）: {item.name}")
-                    continue
-
-                # 移动文件到 bundle 目录
-                try:
-                    # 检查文件是否在 file_list.txt 中（完整路径检查）
-                    if _should_exclude_path(item):
-                        logger.debug(f"跳过文件（在排除列表中）: {item.name}")
-                        continue
-
-                    target_path = bundle_dir / item.name
-                    # 如果目标已存在，先删除或重命名
-                    if target_path.exists():
-                        logger.warning(f"目标文件已存在: {target_path}，将被覆盖")
-                        if target_path.is_file():
-                            target_path.unlink()
-                        else:
-                            shutil.rmtree(target_path)
-
-                    shutil.move(str(item), str(bundle_dir))
-                    moved_count += 1
-                    logger.info(f"已移动: {item.name} -> {bundle_dir}")
-                except Exception as e:
-                    logger.error(f"移动文件失败 {item.name}: {e}")
-
-        if not skip_migration:
-            logger.info(f"文件移动完成，共移动 {moved_count} 个文件到 {bundle_dir}")
-
-        # 文件移动完成后（或跳过迁移时），更新 multi_config.json 中的 bundle 配置
-        # 此时 name 和 bundle_dir 已经确定，可以直接更新配置
-        self._update_bundle_config_internal(name, bundle_dir)
-
     def _confirm_enable_multi_resource(self) -> bool:
         """开启多资源适配前进行二次确认"""
         confirm_dialog = MessageBoxBase(self)
@@ -2279,6 +1970,7 @@ class SettingInterface(QWidget):
     def _render_modes(self, *_):
         available = self._service_coordinator.runtime.can_change_modes()
         enabled = bool(cfg.get(cfg.multi_resource_adaptation))
+        self.reset_resource_card.setEnabled(not enabled)
         for card, item, allowed in (
             (self.multi_instance_card, cfg.multi_instance_enabled, available),
             (self.multi_resource_adaptation_card, cfg.multi_resource_adaptation, available and not enabled),
@@ -2307,13 +1999,12 @@ class SettingInterface(QWidget):
             return
         if not self._confirm_enable_multi_resource():
             return
-        if not runtime.enable_multi_resource(self.run_multi_resource_post_enable_tasks):
+        if not runtime.can_change_modes():
             self._mode_busy()
-            return
+        elif self._service_coordinator.enable_multi_resource():
+            self._refresh_update_header()
+            signalBus.title_changed.emit()
         self._render_modes()
-        self._refresh_update_header()
-        signalBus.title_changed.emit()
-        signalBus.multi_resource_adaptation_enabled.emit()
 
     def _on_save_screenshot_changed(self, checked: bool):
         """保存截图开关，无需二次确认。"""

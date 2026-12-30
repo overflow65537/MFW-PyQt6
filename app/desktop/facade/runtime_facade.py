@@ -77,9 +77,6 @@ class RuntimeFacade:
     def set_multi_instance(self, enabled: bool) -> bool:
         return self._manager.set_multi_instance(enabled)
 
-    def enable_multi_resource(self, migrate: Callable[[], None]) -> bool:
-        return self._manager.enable_multi_resource(migrate)
-
     def request_start(
         self, config_id: str, task_id: str | None = None, *,
         start_task_id: str | None = None, clear_logs: bool = False, target=None,

@@ -439,7 +439,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
         service_coordinator.view_signals.bundle_refreshed.connect(self._refresh_directory)
 
         # 监听多资源适配启用信号，刷新 bundle 列表
-        signalBus.multi_resource_adaptation_enabled.connect(
+        service_coordinator.view_signals.resources_enabled.connect(
             self._on_multi_resource_enabled
         )
 
@@ -931,21 +931,8 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
     def _on_multi_resource_enabled(self):
         """响应多资源适配启用信号，刷新 bundle 列表"""
-        logger.info("收到多资源适配启用信号，刷新 bundle 列表")
-        # 重新加载配置服务的主配置
-        try:
-            self.service_coordinator.configs.load_main_config()
-            logger.debug("已重新加载主配置")
-        except Exception as e:
-            logger.warning(f"重新加载主配置失败: {e}")
-
-        # 重新加载 bundle 列表
         self._load_bundles()
-
-        # 如果多资源适配已开启，检查更新
-        if self._is_multi_resource_enabled():
-            QCoreApplication.processEvents()
-            self._check_all_updates()
+        self._check_all_updates()
 
     def _on_add_bundle_clicked(self):
         """打开添加 bundle 对话框"""

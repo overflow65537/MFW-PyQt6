@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Callable
+from collections.abc import Callable
+from contextlib import contextmanager
 
 from app.common.config import cfg
+from app.core.config.locks import ConfigBusy
 from app.core.config.repository import JsonConfigRepository
 from app.core.model import Interaction
 from app.core.runner.executors import ExecutionPools
-from app.desktop.runtime_context import RuntimeContext
 from app.desktop.contracts import RuntimeSnapshot, RuntimeState, StartResult
+from app.desktop.runtime_context import RuntimeContext
 from app.utils.logger import logger
 
 
@@ -133,17 +135,14 @@ class InstanceManager:
         cfg.set(cfg.multi_instance_enabled, bool(enabled))
         return True
 
-    def enable_multi_resource(self, migrate: Callable[[], None]) -> bool:
-        if not self.can_change_modes() or cfg.get(cfg.multi_resource_adaptation):
-            return False
-        if any(c.monitoring for c in self._contexts.values()):
-            return False
+    @contextmanager
+    def migrating_resources(self):
+        if not self.can_change_modes() or any(c.monitoring for c in self._contexts.values()):
+            raise ConfigBusy("Stop tasks and previews before migrating resources")
         self.migrating = True
         self._signals.mode_changed.emit()
         try:
-            migrate()
-            cfg.set(cfg.multi_resource_adaptation, True)
-            return True
+            yield
         finally:
             self.migrating = False
             self._signals.mode_changed.emit()

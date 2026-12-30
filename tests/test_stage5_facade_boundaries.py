@@ -1,6 +1,5 @@
 import ast
 import inspect
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,12 +8,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
-from app.desktop.coordinator import _CoreUiSignalBridge, ServiceCoordinator
-from app.desktop.facade.config_facade import ConfigFacade
+from app.desktop.coordinator import ServiceCoordinator, _CoreUiSignalBridge
 from app.desktop.facade.runtime_facade import RuntimeFacade
-from app.desktop.signals import ViewSignalBus
 from app.desktop.schedule_service import ScheduleEntry, ScheduleService
-
+from app.desktop.signals import ViewSignalBus
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 VIEW_ROOT = PROJECT_ROOT / "app" / "view"
@@ -127,69 +124,25 @@ class ScheduleBoundaryTests(unittest.TestCase):
         self.assertIsNot(entry, received[0][0])
 
 
-class _FakeConfigStore:
-    def __init__(self):
-        self.loaded = False
-        self.bundles = {
-            "old": {"name": "old", "path": "./"},
-            "valid": {"name": "valid", "path": "./bundle/valid"},
-        }
-
-    def load_main_config(self):
-        self.loaded = True
-        return True
-
-    def list_bundles(self):
-        return list(self.bundles)
-
-    def get_bundle(self, name):
-        if name not in self.bundles:
-            raise FileNotFoundError(name)
-        return self.bundles[name]
-
-    def update_bundle(self, name, path, display_name=None):
-        self.bundles[name] = {
-            "name": display_name or self.bundles.get(name, {}).get("name", name),
-            "path": path,
-        }
-        return True
-
-    def delete_bundle(self, name):
-        self.bundles.pop(name, None)
-        return True
-
-
 class ConfigFacadeBundleTests(unittest.TestCase):
-    def test_load_and_bundle_path_repair_stay_behind_facade(self):
-        original_cwd = Path.cwd()
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            (root / "bundle" / "valid").mkdir(parents=True)
-            (root / "bundle" / "valid" / "interface.json").write_text(
-                "{}", encoding="utf-8"
-            )
-            (root / "bundle" / "new").mkdir(parents=True)
-            store = _FakeConfigStore()
-            facade = ConfigFacade(
-                store,  # type: ignore[arg-type]
-                SimpleNamespace(main_config_path=root / "multi_config.json"),  # type: ignore[arg-type]
-                lambda directory: (
-                    directory / "interface.json"
-                    if (directory / "interface.json").is_file()
-                    else None
-                ),
-            )
-            try:
-                os.chdir(root)
-                self.assertTrue(facade.load_main_config())
-                results = facade.repair_bundle_paths("new", root / "bundle" / "new")
-            finally:
-                os.chdir(original_cwd)
+    def test_bundle_repair_changes_only_missing_and_embedded_paths(self):
+        from app.desktop.resource_migration import migrated_index
 
-        self.assertTrue(store.loaded)
-        self.assertEqual({"new": True, "old": True}, results)
-        self.assertEqual("./bundle/new", store.bundles["new"]["path"])
-        self.assertEqual("./bundle/valid", store.bundles["valid"]["path"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            valid = root / "bundle" / "valid"
+            valid.mkdir(parents=True)
+            (valid / "interface.json").write_text("{}", encoding="utf-8")
+            index = {"bundle": {
+                "old": {"name": "old", "path": "./"},
+                "broken": {"name": "broken", "path": "./missing"},
+                "valid": {"name": "valid", "path": "./bundle/valid"},
+            }}
+            result = migrated_index(index, root, "new", root / "bundle" / "new")
+            for key in ("old", "broken", "new"):
+                self.assertEqual("./bundle/new", result["bundle"][key]["path"])
+            self.assertEqual(index["bundle"]["valid"], result["bundle"]["valid"])
+            self.assertEqual("./", index["bundle"]["old"]["path"])
 
 
 class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):

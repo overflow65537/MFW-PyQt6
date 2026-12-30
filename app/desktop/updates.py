@@ -157,9 +157,14 @@ class UpdateService(QObject):
         self._received = self._total = 0
         self._restart = None
         self.closing = False
+        self.migrating = False
         self.unavailable: dict[Path, Path] = {}
         self._versions: dict[tuple[UpdateKind, Path, str], UpdateResult] = {}
         self.progress.connect(self._record_progress)
+
+    @property
+    def busy(self):
+        return bool(self._restart or self._batches or self.closing)
 
     @property
     def active(self):
@@ -218,7 +223,7 @@ class UpdateService(QObject):
         return bool(self.application(UpdateSource.DROP, Path(package)))
 
     def application(self, source: UpdateSource, local_package=None, *, batch_id=None):
-        if self.closing:
+        if self.closing or self.migrating:
             return None
         config = self.configs.get_current_config()
         bundle = self.configs.get_bundle_info_for_config(config)
@@ -253,7 +258,7 @@ class UpdateService(QObject):
         )
 
     def _single(self, request):
-        if self.closing:
+        if self.closing or self.migrating:
             return None
         target = request.target
         if target.source == UpdateSource.CHECK:
@@ -272,7 +277,7 @@ class UpdateService(QObject):
         return target
 
     def bundles(self, source: UpdateSource, entries, *, batch_id=None):
-        if self.closing:
+        if self.closing or self.migrating:
             return None
         batch_id = batch_id or uuid4().hex
         requests = deque()

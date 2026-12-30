@@ -50,9 +50,9 @@ class ModeChanges(CoreCase):
             multi_resource_adaptation_card=SwitchSettingCard(
                 FluentIcon.SETTING, "Resources"
             ),
-            _service_coordinator=SimpleNamespace(runtime=self.runtime),
+            _service_coordinator=SimpleNamespace(runtime=self.runtime, enable_multi_resource=Mock()),
             _mode_busy=Mock(),
-            run_multi_resource_post_enable_tasks=Mock(),
+            reset_resource_card=Mock(),
             _confirm_enable_multi_resource=Mock(return_value=True),
             _refresh_update_header=Mock(),
         )
@@ -92,7 +92,7 @@ class ModeChanges(CoreCase):
                 assert not self.changes
         assert self.saved.read_text() == "unchanged"
         self.page._confirm_enable_multi_resource.assert_not_called()
-        self.page.run_multi_resource_post_enable_tasks.assert_not_called()
+        self.page._service_coordinator.enable_multi_resource.assert_not_called()
 
     async def test_recheck_after_dialog_and_prevent_new_starts_during_migration(self):
         running = []
@@ -106,11 +106,11 @@ class ModeChanges(CoreCase):
             self.page.multi_resource_adaptation_card.setChecked(True)
             assert not self.changes
             assert self.saved.read_text() == "unchanged"
-            self.page.run_multi_resource_post_enable_tasks.assert_not_called()
+            self.page._service_coordinator.enable_multi_resource.assert_not_called()
             running.clear()
             assert not self.page.multi_resource_adaptation_card.isChecked()
 
-        def migrate():
+        with self.manager.migrating_resources():
             assert not self.runtime.can_change_modes()
             assert self.manager.snapshot("A").unavailable == "migrating"
             # Like a reentrant request delivered during a nested Qt event loop.
@@ -122,17 +122,21 @@ class ModeChanges(CoreCase):
             else:
                 self.fail("An admission ran while the migration was in progress")
 
-        assert self.runtime.enable_multi_resource(migrate)
-        assert self.changes == [(cfg.multi_resource_adaptation, True)]
-        assert not self.page.multi_resource_adaptation_card.isEnabled()
         assert self.runtime.can_change_modes()
-        assert not self.runtime.enable_multi_resource(Mock())
+        self.current[id(cfg.multi_resource_adaptation)] = True
+        self.page._render_modes()
+        assert not self.page.multi_resource_adaptation_card.isEnabled()
+        self.page.reset_resource_card.setEnabled.assert_called_with(False)
+        self.page.multi_resource_adaptation_card.setChecked(False)
+        assert self.page.multi_resource_adaptation_card.isChecked()
+        self.page._service_coordinator.enable_multi_resource.assert_not_called()
 
     async def test_cancel_and_migration_exception_do_not_change_preference(self):
         self.page._confirm_enable_multi_resource.return_value = False
         self.page.multi_resource_adaptation_card.setChecked(True)
         assert not self.changes
         with self.assertRaises(OSError):
-            self.runtime.enable_multi_resource(Mock(side_effect=OSError))
+            with self.manager.migrating_resources():
+                raise OSError
         assert self.runtime.can_change_modes()
         assert not self.changes

@@ -97,57 +97,6 @@ class ConfigFacade:
     def delete_bundle(self, bundle_name: str) -> bool:
         return self._service.delete_bundle(bundle_name)
 
-    def is_bundle_path_configured(
-        self,
-        bundle_name: str,
-        expected_path: str | None = None,
-    ) -> bool:
-        try:
-            bundle_path = str(self._service.get_bundle(bundle_name).get("path", ""))
-        except FileNotFoundError:
-            return False
-        expected = expected_path or f"./bundle/{bundle_name}"
-        normalized_path = bundle_path.replace("\\", "/").rstrip("/")
-        normalized_expected = expected.replace("\\", "/").rstrip("/")
-        return normalized_path == normalized_expected or normalized_path.endswith(
-            normalized_expected.removeprefix(".")
-        )
-
-    def repair_bundle_paths(
-        self,
-        bundle_name: str,
-        bundle_dir: Path,
-    ) -> dict[str, bool]:
-        """将缺失或失效的 bundle 索引修复为迁移后的目录。"""
-        try:
-            relative = bundle_dir.resolve().relative_to(Path.cwd().resolve())
-            new_path = f"./{relative.as_posix()}"
-        except ValueError:
-            new_path = str(bundle_dir.resolve())
-
-        targets: dict[str, str | None] = {bundle_name: bundle_name}
-        for name in self._service.list_bundles():
-            try:
-                current_path = str(
-                    self._service.get_bundle(name).get("path", "")
-                ).strip()
-            except FileNotFoundError:
-                current_path = ""
-            normalized = current_path.replace("\\", "/").rstrip("/")
-            invalid = normalized in ("", ".", "./")
-            if not invalid and self._interface_file_finder is not None:
-                base_dir = Path(current_path)
-                if not base_dir.is_absolute():
-                    base_dir = Path.cwd() / base_dir
-                invalid = self._interface_file_finder(base_dir) is None
-            if invalid:
-                targets[name] = bundle_name if name == bundle_name else None
-
-        return {
-            name: self._service.update_bundle(name, new_path, display_name)
-            for name, display_name in targets.items()
-        }
-
     def get_bundle_info_for_config(
         self, config: ConfigItem
     ) -> dict[str, str] | None:

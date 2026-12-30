@@ -108,6 +108,7 @@ class MainWindow(MSFluentWindow):
         # 初始化配置管理器
         multi_config_path = Path.cwd() / "config" / "multi_config.json"
         self.service_coordinator = ServiceCoordinator(multi_config_path)
+        self.service_coordinator.restore_multi_resource()
         self.startup = StartupFlow(self.service_coordinator, dispatcher)
         self.restart_dialog = RestartDialog(self, self.startup)
         self.startup.run_accepted.connect(self.routes.on_task_start)
@@ -170,12 +171,6 @@ class MainWindow(MSFluentWindow):
         self._apply_auto_minimize_on_startup()
 
         # 程序启动并完成主界面初始化后，如果已开启多资源适配，则执行一次后续操作钩子
-        try:
-            if cfg.get(cfg.multi_resource_adaptation):
-                self.pages.settings.run_multi_resource_post_enable_tasks()
-        except Exception as exc:
-            logger.warning(f"运行多资源适配启动钩子失败: {exc}")
-
         logger.info(" 主界面初始化完成。")
         QTimer.singleShot(0, self.archives, self.archives.cleanup)
 
@@ -272,7 +267,7 @@ class MainWindow(MSFluentWindow):
         """连接信号到槽函数。"""
         signalBus.title_changed.connect(self.set_title)
         signalBus.desktop_exit_requested.connect(self.request_exit, Qt.ConnectionType.QueuedConnection)
-        signalBus.multi_resource_adaptation_enabled.connect(
+        self.service_coordinator.view_signals.resources_enabled.connect(
             self._on_multi_resource_adaptation_enabled
         )
 

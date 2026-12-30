@@ -1,9 +1,9 @@
 """Exercise the complete desktop and qasync loop in a disposable child process."""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -51,12 +51,13 @@ def _exercise_window():
     verify = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(verify))
     root = Path.cwd()
-    from core_case import write_case, fake_native
-    from app.core.runner.maafw import TaskRunResult
+    import qasync
+    from core_case import fake_native, write_case
     from PySide6.QtGui import QPalette
     from PySide6.QtWidgets import QApplication
     from qfluentwidgets import Theme, setTheme
-    import qasync
+
+    from app.core.runner.maafw import TaskRunResult
 
     for k in "AB":
         repo = write_case(root, k, trusted=(k == "A"))
@@ -94,17 +95,18 @@ def _exercise_window():
 
     loop.set_exception_handler(errhandler)
     from types import SimpleNamespace
-    from app.view.main_window.assembly import create_window
-    from app.widget.resource_run_confirm_dialog import ResourceRunConfirmDialog
+
     from app.common.config import cfg, qconfig
     from app.core.item import TaskItem
     from app.core.utils.resource_run_confirm import is_resource_run_acknowledged
-    from app.view.task_interface.components.list_widget import TaskDragListWidget
-    from app.view.task_interface.components.monitor_widget import MonitorWidget
-    from app.view.task_interface.components.logoutput_widget import LogoutputWidget
+    from app.desktop.contracts import UpdateSource
     from app.utils.hotkey_manager import GlobalHotkeyManager
     from app.utils.update import Update
-    from app.desktop.contracts import UpdateSource
+    from app.view.main_window.assembly import create_window
+    from app.view.task_interface.components.list_widget import TaskDragListWidget
+    from app.view.task_interface.components.logoutput_widget import LogoutputWidget
+    from app.view.task_interface.components.monitor_widget import MonitorWidget
+    from app.widget.resource_run_confirm_dialog import ResourceRunConfirmDialog
 
     def create():
         fw = fake_native()
@@ -242,7 +244,8 @@ def _exercise_window():
                 "dashboard and settings B",
             )
             # An existing bundle has no root Interface to move on startup.
-            assert settings_page._is_bundle_migration_completed()
+            assert not c.migration.embedded
+            assert Path(c.interface_path).parent == Path(c.configs.get_current_bundle()["path"]).resolve()
             # A late check from A must not label B or save its changelog under B.
             # A late check must not overwrite B. The real worker runs offline.
             finish_check.set()
