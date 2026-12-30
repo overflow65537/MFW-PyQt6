@@ -27,9 +27,9 @@ from app.view.task_interface.components.start_bar_widget import StartBarWidget
 
 
 class UI_TaskInterface(object):
-    def __init__(self, service_coordinator: ServiceCoordinator, monitor_interface=None, parent=None):
+    def __init__(self, service_coordinator: ServiceCoordinator, preview_feed=None, parent=None):
         self.service_coordinator = service_coordinator
-        self.monitor_interface = monitor_interface
+        self.preview_feed = preview_feed
         self.parent = parent
 
     def setupUi(self, TaskInterface):
@@ -45,7 +45,7 @@ class UI_TaskInterface(object):
 
         self.log_output_widget = LogoutputWidget(
             service_coordinator=self.service_coordinator,
-            monitor_interface=self.monitor_interface,
+            preview_feed=self.preview_feed,
         )
         log_policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.log_output_widget.setSizePolicy(log_policy)

@@ -88,8 +88,5 @@ class SignalBus(QObject):
     # 开发调试：重新播放首次引导教程
     tutorial_replay_requested = Signal()
 
-    # 请求切换到监控页面（任务页预览点击等）
-    monitor_page_requested = Signal()
-
 
 signalBus = SignalBus()

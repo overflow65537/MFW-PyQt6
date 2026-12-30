@@ -9,9 +9,11 @@ from app.desktop.runtime_context import (
     RuntimeLogStore,
     RuntimeMonitorState,
 )
-from app.view.monitor_interface.monitor_interface import MonitorInterface
-from app.presentation.task.logs import RuntimeLogBinding
 from app.desktop.signals import ViewSignalBus
+from app.presentation.monitor.controls import MonitorControls
+from app.presentation.task.logs import RuntimeLogBinding
+from app.view.monitor import MonitorSession
+from app.view.monitor_interface.monitor_interface import MonitorInterface
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 
 
@@ -29,7 +31,9 @@ class RuntimeUiReplayTests(unittest.TestCase):
         signals = ViewSignalBus()
         runtime = SimpleNamespace(logs=store_a)
         binding = RuntimeLogBinding(runtime, signals)
-        binding.reset.connect(lambda entries: rendered.__setitem__(slice(None), [e.text for e in entries]))
+        binding.reset.connect(
+            lambda entries: rendered.__setitem__(slice(None), [e.text for e in entries])
+        )
         binding.added.connect(lambda e: rendered.append(e.text))
         binding.bind()
         old = binding.current
@@ -60,43 +64,29 @@ class RuntimeUiReplayTests(unittest.TestCase):
         state_b.update_frame("frame-b")
         applied_rois = []
         applied_frames = []
-        monitor = SimpleNamespace(
-            service_coordinator=SimpleNamespace(
-                runtime=SimpleNamespace(monitor=state_b),
-            ),
-            _runtime_monitor_state=state_a,
-            _on_preview_ready=Mock(),
-            _on_recognition_roi=Mock(side_effect=lambda roi: applied_rois.append(roi)),
-            _create_monitor_session=Mock(),
-            _clear_preview_widgets=Mock(),
-            _roi_store=SimpleNamespace(
-                update=Mock(side_effect=lambda roi: applied_rois.append(roi))
-            ),
-            _apply_preview_from_pil=Mock(
-                side_effect=lambda frame, persist=False: applied_frames.append(frame)
-            ),
-        )
-        monitor._restore_runtime_monitor_state = lambda: (
-            MonitorInterface._restore_runtime_monitor_state(monitor)
-        )
-        state_a.roi_changed.connect(monitor._on_recognition_roi)
-        state_a.ready_changed.connect(monitor._on_preview_ready)
-
-        MonitorInterface._bind_runtime_context(monitor)
-
-        self.assertIs(state_b, monitor._runtime_monitor_state)
-        self.assertEqual([{"x": 2}], applied_rois)
+        signals = ViewSignalBus()
+        runtime = SimpleNamespace(monitor=state_a, preview=Mock())
+        controls = MonitorControls(runtime, signals, MonitorSession, auto=False)
+        controls.roi_changed.connect(applied_rois.append)
+        controls.image_changed.connect(applied_frames.append)
+        controls.bind()
+        old = controls.current
+        runtime.monitor = state_b
+        signals.active_runtime_changed.emit("B")
+        self.assertIs(state_b, controls.monitor)
+        self.assertEqual([{"x": 1}, {"x": 2}], applied_rois)
         self.assertEqual(["frame-b"], applied_frames)
 
         state_a.update_roi({"x": 3})
-        monitor._on_recognition_roi.assert_not_called()
         state_b.update_roi({"x": 4})
-        monitor._on_recognition_roi.assert_called_once_with({"x": 4})
-
-        state_a.set_ready(True)
-        monitor._on_preview_ready.assert_not_called()
-        state_b.set_ready(True)
-        monitor._on_preview_ready.assert_called_once_with(True)
+        runtime.monitor = state_a
+        signals.active_runtime_changed.emit("A")
+        old.roi({"x": 5})
+        old.capture("stale")
+        self.assertEqual([{"x": 1}, {"x": 2}, {"x": 4}, {"x": 3}], applied_rois)
+        self.assertEqual(["frame-b"], applied_frames)
+        self.assertIsNone(state_a.latest_frame)
+        controls.shutdown()
 
     def test_click_mapping_uses_actual_size_and_rejects_letterbox(self):
         from PySide6.QtCore import QSize
@@ -106,53 +96,135 @@ class RuntimeUiReplayTests(unittest.TestCase):
             _preview_scaled_size=QSize(150, 250),
             preview_label=SimpleNamespace(width=lambda: 250, height=lambda: 250),
         )
-        mapped = lambda x, y: MonitorInterface._map_visual_click_to_device(
-            monitor, x, y
-        )
+
+        def mapped(x, y):
+            return MonitorInterface._map_visual_click_to_device(monitor, x, y)
+
         self.assertIsNone(mapped(42, 100))
         self.assertIsNone(mapped(200, 100))
         self.assertEqual((150, 250), mapped(125, 125))
 
-    def test_manual_preview_survives_end_of_run(self):
-        monitor = SimpleNamespace(
-            _session=SimpleNamespace(auto=False, monitoring_active=True),
-            _request_stop_monitoring=Mock(),
-        )
-        MonitorInterface._on_preview_ready(monitor, False)
-        monitor._request_stop_monitoring.assert_not_called()
-        monitor._session.auto = True
-        MonitorInterface._on_preview_ready(monitor, False)
-        monitor._request_stop_monitoring.assert_called_once()
+
+class PreviewEndpoint:
+    def __init__(self):
+        self.requests = []
+        self.releases = []
+        self.frames = asyncio.Queue()
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.click = AsyncMock()
+
+    async def subscribe(self, *, auto):
+        self.requests.append(auto)
+        self.entered.set()
+        await self.gate.wait()
+        return SimpleNamespace(next_frame=self.frames.get)
+
+    async def unsubscribe(self, sub):
+        self.releases.append(sub)
+        await self.frames.put(None)
 
 
 class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
-    async def test_switch_closes_old_subscription_without_touching_task(self):
-        old = SimpleNamespace(monitoring_active=True, stop=AsyncMock())
-        state = RuntimeMonitorState()
-        state.set_ready(True)
-        runtime = SimpleNamespace(monitor=state, config_id="B")
-        monitor = SimpleNamespace(
-            _session=old,
-            _start_debounce_timer=Mock(),
-            _set_loading=Mock(),
-            _set_monitor_control_running=Mock(),
-            _set_control_button_enabled=Mock(),
-            _runtime_monitor_state=RuntimeMonitorState(),
-            _bind_runtime_context=lambda: setattr(
-                monitor, "_runtime_monitor_state", state
-            ),
-            _on_preview_ready=Mock(),
-            service_coordinator=SimpleNamespace(runtime=runtime),
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.a = RuntimeMonitorState()
+        self.b = RuntimeMonitorState()
+        self.first = PreviewEndpoint()
+        self.second = PreviewEndpoint()
+        self.signals = ViewSignalBus()
+        self.runtime = SimpleNamespace(monitor=self.a, preview=lambda: self.first)
+        self.controls = MonitorControls(
+            self.runtime, self.signals, MonitorSession, auto=True
         )
-        MonitorInterface._on_runtime_config_changed(monitor, "A")
-        old.stop.assert_not_called()
-        MonitorInterface._on_runtime_config_changed(monitor, "B")
-        await asyncio.sleep(0)
-        old.stop.assert_awaited_once()
-        monitor._on_preview_ready.assert_called_once_with(True)
+        self.addAsyncCleanup(self.controls.close)
+        self.controls.bind()
+
+    async def settle(self):
+        for _ in range(12):
+            await asyncio.sleep(0)
+
+    def switch(self, state, endpoint):
+        self.runtime.monitor = state
+        self.runtime.preview = lambda: endpoint
+        self.signals.active_runtime_changed.emit("A" if state is self.a else "B")
+
+    async def test_manual_preview_survives_end_of_run(self):
+        self.controls.start_manual()
+        await self.settle()
+        self.a.set_ready(True)
+        self.a.set_ready(False)
+        self.controls.set_auto(False)
+        await self.settle()
+        self.assertTrue(self.controls.running)
+        self.assertEqual([False], self.first.requests)
+        self.assertEqual([], self.first.releases)
+        self.switch(self.b, self.second)
+        await self.settle()
+        self.assertEqual(1, len(self.first.releases))
+
+    async def test_switch_closes_old_subscription_without_touching_task(self):
+        self.a.set_ready(True)
+        await self.settle()
+        self.assertTrue(self.controls.running)
+        self.b.set_ready(True)
+        self.switch(self.b, self.second)
+        self.signals.active_runtime_changed.emit("B")
+        await self.settle()
+        self.assertEqual(1, len(self.first.releases))
+        self.assertEqual([True], self.second.requests)
+        self.assertTrue(self.controls.running)
+        self.b.set_ready(False)
+        await self.settle()
+        self.assertFalse(self.controls.running)
+        self.assertEqual(1, len(self.second.releases))
+        self.assertTrue(self.a.ready)
+
+    async def test_pending_start_on_aba_switch_and_exit_waits_for_exactly_one_release(
+        self,
+    ):
+        self.first.gate.clear()
+        self.a.set_ready(True)
+        await self.first.entered.wait()
+        old = self.controls.current
+        self.switch(self.b, self.second)
+        self.a.set_ready(False)
+        self.switch(self.a, self.first)
+        await self.settle()
+        old.capture("stale")
+        self.assertIsNone(self.a.latest_frame)
+        closing = asyncio.create_task(self.controls.close())
+        await self.settle()
+        self.assertFalse(closing.done())
+        self.first.gate.set()
+        await asyncio.wait_for(closing, timeout=1)
+        self.assertEqual(1, len(self.first.releases))
+        self.assertFalse(self.controls.running)
+        self.assertFalse(self.controls.starting)
+        self.assertEqual([], self.second.requests)
+
+    async def test_click_and_manual_debounce_do_not_cross_switch(self):
+        self.controls.toggle()
+        self.switch(self.b, self.second)
+        self.assertFalse(self.controls.busy)
+        self.controls.start_manual()
+        frame = SimpleNamespace(connection_id="B", size=(5, 10), image="frame-b")
+        await self.second.frames.put(frame)
+        await self.settle()
+        self.assertIs(frame, self.controls.frame)
+        self.controls.click(frame, 1, 2)
+        self.switch(self.a, self.first)
+        await self.settle()
+        self.first.click.assert_not_called()
+        self.second.click.assert_not_called()
+        self.assertEqual([], self.first.requests)
+        self.assertEqual("frame-b", self.b.latest_frame)
 
     async def test_start_finishes_after_page_switch_releases_without_rendering(self):
-        from app.view.monitor import MonitorSession
 
         gate = asyncio.Event()
         entered = asyncio.Event()
@@ -176,7 +248,6 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
         frame.assert_not_called()
 
     async def test_click_never_uses_a_new_connection_for_the_previous_frame(self):
-        from app.view.monitor import MonitorSession
         from app.core.model import CoreError
 
         endpoint = SimpleNamespace(click=AsyncMock())
@@ -184,18 +255,22 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
         session.frame = SimpleNamespace(connection_id="B", size=(5, 10))
         with self.assertRaisesRegex(CoreError, "STALE_FRAME"):
             await session.click(SimpleNamespace(connection_id="A", size=(5, 10)), 0, 0)
+        with self.assertRaisesRegex(CoreError, "STALE_FRAME"):
+            await session.click(SimpleNamespace(connection_id="B", size=(10, 5)), 0, 0)
         endpoint.click.assert_not_called()
         await session.click(session.frame, 4, 9)
         endpoint.click.assert_awaited_once_with("B", 4, 9)
 
 
 def test_debug_and_task_logs_follow_the_same_bounded_history(editor, monkeypatch):
-    from app.view.test_interface.test_interface import TestInterface
     from app.common.config import cfg
+    from app.view.test_interface.test_interface import TestInterface
 
     coordinator, _, _ = editor
     saved = cfg.get
-    monkeypatch.setattr(cfg, "get", lambda key: 2 if key is cfg.log_max_images else saved(key))
+    monkeypatch.setattr(
+        cfg, "get", lambda key: 2 if key is cfg.log_max_images else saved(key)
+    )
     logs = coordinator.runtime.logs
     logs.append("INFO", "old")
     logs.append("INFO", "middle")

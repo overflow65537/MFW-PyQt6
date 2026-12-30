@@ -57,7 +57,7 @@ class LogoutputWidget(QWidget):
     def __init__(
         self,
         service_coordinator: ServiceCoordinator,
-        monitor_interface=None,
+        preview_feed=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -100,7 +100,7 @@ class LogoutputWidget(QWidget):
         self.main_layout.setSpacing(PANEL_SECTION_SPACING)
 
         # 添加监控预览（镜像主监控页画面）
-        if self.service_coordinator and monitor_interface is not None:
+        if self.service_coordinator and preview_feed is not None:
             # 监控标题栏
             monitor_title_layout = QHBoxLayout()
             monitor_title_layout.setContentsMargins(0, 0, 0, 0)
@@ -134,7 +134,7 @@ class LogoutputWidget(QWidget):
             self.monitor_card.setMaximumHeight(16777215)
 
             # 创建监控组件
-            self.monitor_widget = MonitorWidget(monitor_interface, self)
+            self.monitor_widget = MonitorWidget(preview_feed, self)
 
             # 将监控组件添加到卡片中
             monitor_card_layout = QVBoxLayout(self.monitor_card)
@@ -148,7 +148,7 @@ class LogoutputWidget(QWidget):
 
         self.main_layout.addLayout(self.log_output_title_layout)
         self.main_layout.addWidget(self.log_output_widget, 1)
-        if monitor_interface is not None:
+        if preview_feed is not None:
             self.main_layout.setStretch(0, 0)
             self.main_layout.setStretch(1, 0)
             self.main_layout.setStretch(2, 0)

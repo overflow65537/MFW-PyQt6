@@ -388,7 +388,7 @@ class MainWindow(MSFluentWindow):
 
         self.TaskInterface = TaskInterface(
             self.service_coordinator,
-            monitor_interface=self.MonitorInterface,
+            preview_feed=self.MonitorInterface.feed,
         )
         self.run_controls = self.TaskInterface.run_controls
         self.addSubInterface(self.TaskInterface, FIF.CHECKBOX, self.tr("Task"))
@@ -1300,7 +1300,7 @@ class MainWindow(MSFluentWindow):
         signalBus.focus_notification.connect(self._on_focus_notification)
         signalBus.focus_dialog.connect(self._on_focus_dialog)
         signalBus.focus_modal.connect(self._on_focus_modal)
-        signalBus.monitor_page_requested.connect(self._on_monitor_page_requested)
+        self.MonitorInterface.feed.open_requested.connect(self._on_monitor_page_requested)
         signalBus.controller_setup_hint_requested.connect(
             self._on_controller_setup_hint_requested
         )
@@ -3063,7 +3063,6 @@ class MainWindow(MSFluentWindow):
         self._shutdown_indicator.start()
         if not was_visible:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        QApplication.processEvents()
 
     def _hide_shutdown_overlay(self) -> None:
         was_visible = bool(

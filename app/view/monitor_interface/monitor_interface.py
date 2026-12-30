@@ -1,11 +1,9 @@
-from typing import Optional
-import asyncio
 from datetime import datetime
 from pathlib import Path
 from time import time
 
 from PIL import Image
-from PySide6.QtCore import QSize, Qt, QTimer, Signal, QPoint
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -14,11 +12,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
-    FluentIcon as FIF,
     IconWidget,
     IndeterminateProgressRing,
     PrimaryPushButton,
@@ -27,20 +23,24 @@ from qfluentwidgets import (
     isDarkTheme,
     qconfig,
 )
+from qfluentwidgets import (
+    FluentIcon as FIF,
+)
 
-from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.config import cfg
+from app.common.fluent_tooltip import apply_fluent_tooltip
+from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.monitor.controls import MonitorControls
+from app.utils.logger import logger
 from app.view.monitor import MonitorSession
+from app.view.monitor.preview_feed import PreviewFeed
 from app.view.monitor.recognition_roi_store import RecognitionRoiStore
 from app.view.monitor.roi_overlay import draw_roi_on_pixmap
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
     panel_outer_margins,
 )
-from app.utils.asset_paths import load_app_logo_pixmap
-from app.utils.logger import logger
-from app.common.signal_bus import signalBus
 
 
 class _ClickablePreviewLabel(QLabel):
@@ -59,118 +59,89 @@ class _ClickablePreviewLabel(QLabel):
 class MonitorInterface(QWidget):
     """唯一监控实例：提供截图会话，任务页预览与其共享画面。"""
 
-    preview_pixmap_changed = Signal(QPixmap)
-    preview_cleared = Signal()
-    loading_changed = Signal(bool)
-
     def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
         super().__init__(parent=parent)
         self.setObjectName("MonitorInterface")
-        self.service_coordinator = service_coordinator
-        self._preview_pixmap: Optional[QPixmap] = None
-        self._current_pil_image: Optional[Image.Image] = None
+        self.feed = PreviewFeed(self)
+        self.controls = MonitorControls(
+            service_coordinator.runtime,
+            service_coordinator.view_signals,
+            MonitorSession,
+            auto=bool(cfg.get(cfg.monitor_auto_start)),
+            parent=self,
+        )
+        self._display_frame = None
+        self._preview_pixmap: QPixmap | None = None
+        self._current_pil_image: Image.Image | None = None
         self._preview_scaled_size: QSize = QSize(0, 0)
-        self._image_width: Optional[int] = None
-        self._image_height: Optional[int] = None
-        self._is_landscape: Optional[bool] = None
+        self._image_width: int | None = None
+        self._image_height: int | None = None
+        self._is_landscape: bool | None = None
         self._roi_store = RecognitionRoiStore()
-        self._runtime_monitor_state = None
-
-        self._starting_monitoring = False
-        self._stopping_monitoring = False
-        self._control_debounce_ms = 150
-        self._start_debounce_timer = QTimer(self)
-        self._start_debounce_timer.setSingleShot(True)
-        self._start_debounce_timer.timeout.connect(self._start_monitoring_now)
-
         self._setup_ui()
-
-        self._bind_runtime_context()
-        self._bind_auto_task_monitoring()
-        self._bind_roi_signals()
-        self.service_coordinator.view_signals.config_changed.connect(
-            self._on_runtime_config_changed
-        )
-        self._update_monitor_status()
-        self._update_empty_state()
-        self._reposition_preview_overlays()
-
-    def _create_monitor_session(self):
-        def display(image):
-            if self._session is session:
-                self._apply_preview_from_pil(image)
-
-        def ended():
-            if self._session is session:
-                self._emit_preview_cleared()
-                self._set_monitor_control_running(False)
-
-        session = MonitorSession(
-            self.service_coordinator.runtime.preview(), on_frame=display, on_ended=ended
-        )
-        self._session = session
-
-    def _bind_runtime_context(self):
-        previous = self._runtime_monitor_state
-        if previous is not None:
-            previous.roi_changed.disconnect(self._on_recognition_roi)
-            previous.ready_changed.disconnect(self._on_preview_ready)
-        state = self._runtime_monitor_state = self.service_coordinator.runtime.monitor
-        state.roi_changed.connect(self._on_recognition_roi)
-        state.ready_changed.connect(self._on_preview_ready)
-        self._create_monitor_session()
-        self._restore_runtime_monitor_state()
-
-    def _on_runtime_config_changed(self, config_id: str):
-        runtime = self.service_coordinator.runtime
-        if config_id != runtime.config_id or self._runtime_monitor_state is runtime.monitor:
-            return
-        old = self._session
-        self._start_debounce_timer.stop()
-        self._set_loading(False)
-        self._stopping_monitoring = False
-        self._set_control_button_enabled(True)
-        # A preview only releases its own subscription. Core will decide whether
-        # the old connection is still needed by a task or another subscriber.
-        if old.monitoring_active:
-            asyncio.create_task(old.stop())
-        self._bind_runtime_context()
-        self._set_monitor_control_running(False)
-        self._on_preview_ready(self._runtime_monitor_state.ready)
-
-    def _restore_runtime_monitor_state(self) -> None:
-        self._clear_preview_widgets()
-        state = self._runtime_monitor_state
-        if state is None:
-            return
-        roi = state.latest_roi
-        if roi:
-            self._roi_store.update(roi)
-        frame = state.latest_frame
-        if frame is not None:
-            self._apply_preview_from_pil(frame, persist=False)
-
-    def _bind_roi_signals(self) -> None:
+        self.controls.changed.connect(self._render_controls)
+        self.controls.cleared.connect(self._clear_preview_widgets)
+        self.controls.image_changed.connect(self._apply_preview_from_pil)
+        self.controls.roi_changed.connect(self._on_recognition_roi)
+        self.controls.started.connect(self._on_started)
+        self.controls.failed.connect(self._on_start_error)
+        self.controls.click_failed.connect(self._on_click_error)
+        cfg.monitor_auto_start.valueChanged.connect(self._on_auto_setting)
+        cfg.monitor_capture_fps.valueChanged.connect(self._on_fps_changed)
         cfg.monitor_recognition_roi_enabled.valueChanged.connect(
             self._on_recognition_roi_setting_changed
         )
+        self._control_hint_label.setVisible(self.controls.auto_enabled)
+        self.controls.bind()
+        self._reposition_preview_overlays()
+
+    def _on_started(self):
+        signalBus.info_bar_requested.emit("success", self.tr("Monitoring started"))
+
+    def _on_start_error(self, message):
+        signalBus.info_bar_requested.emit(
+            "error", self.tr("Failed to start monitoring: ") + message
+        )
+
+    def _on_click_error(self, message):
+        signalBus.info_bar_requested.emit("warning", message)
+
+    def _on_fps_changed(self, fps):
+        self.controls.runtime.set_preview_fps(fps)
+        self._update_capture_rate_label()
+
+    def _on_auto_setting(self, enabled):
+        self._control_hint_label.setVisible(bool(enabled))
+        self.controls.set_auto(bool(enabled))
+
+    def _render_controls(self):
+        self.monitor_control_button.setEnabled(not self.controls.busy)
+        self._set_loading(self.controls.starting)
+        self._set_monitor_control_running(self.controls.running)
+
+    @property
+    def frame(self):
+        return self.controls.frame
+
+    @property
+    def monitor_state(self):
+        return self.controls.monitor
+
+    async def release_preview(self):
+        await self.controls.close()
 
     def _is_recognition_roi_enabled(self) -> bool:
         return bool(cfg.get(cfg.monitor_recognition_roi_enabled))
 
     def _on_recognition_roi_setting_changed(self, enabled: bool) -> None:
-        if enabled:
-            return
         self._roi_store.clear()
-        if self._runtime_monitor_state is not None:
-            self._runtime_monitor_state.clear_roi()
+        if self.monitor_state is not None:
+            if enabled and self.monitor_state.latest_roi:
+                self._roi_store.update(self.monitor_state.latest_roi)
+            elif not enabled:
+                self.monitor_state.clear_roi()
         if self._current_pil_image is not None:
             self._render_preview_from_current_frame()
-
-    def _clear_recognition_roi(self) -> None:
-        self._roi_store.clear()
-        if self._runtime_monitor_state is not None:
-            self._runtime_monitor_state.clear_roi()
 
     def _on_recognition_roi(self, payload: dict) -> None:
         """仅缓存最新 ROI，不在此处触发重绘；出图时由 _render_preview_from_current_frame 读取。"""
@@ -179,16 +150,8 @@ class MonitorInterface(QWidget):
         self._roi_store.update(payload)
 
     @property
-    def source_preview_pixmap(self) -> Optional[QPixmap]:
-        return self._preview_pixmap
-
-    @property
-    def is_starting(self) -> bool:
-        return self._starting_monitoring
-
-    @property
     def is_monitoring(self) -> bool:
-        return self._session.monitoring_active
+        return self.controls.running
 
     def _setup_ui(self) -> None:
         self.main_layout = QVBoxLayout(self)
@@ -253,9 +216,7 @@ class MonitorInterface(QWidget):
             self.preview_label,
             self.tr("Click to sync this frame to the device"),
         )
-        container_layout.addWidget(
-            self.preview_label, 0, Qt.AlignmentFlag.AlignCenter
-        )
+        container_layout.addWidget(self.preview_label, 0, Qt.AlignmentFlag.AlignCenter)
         preview_card_layout.addWidget(self.preview_container, 1)
         self.main_layout.addWidget(self.preview_card, 1)
 
@@ -294,9 +255,6 @@ class MonitorInterface(QWidget):
         self._resolution_label = CaptionLabel(self.tr("Resolution: --"), self)
         self._capture_rate_label = CaptionLabel("", self)
         self._update_capture_rate_label()
-        cfg.monitor_capture_fps.valueChanged.connect(
-            lambda *_: self._update_capture_rate_label()
-        )
         info_layout.addWidget(self._resolution_label)
         info_layout.addStretch(1)
         info_layout.addWidget(self._capture_rate_label)
@@ -314,7 +272,7 @@ class MonitorInterface(QWidget):
         )
         self.monitor_control_button.setIcon(FIF.PLAY)
         self.monitor_control_button.setIconSize(QSize(18, 18))
-        self.monitor_control_button.clicked.connect(self._on_monitor_control_clicked)
+        self.monitor_control_button.clicked.connect(self.controls.toggle)
         apply_fluent_tooltip(
             self.monitor_control_button,
             self.tr("Start monitoring task"),
@@ -345,14 +303,16 @@ class MonitorInterface(QWidget):
         self.main_layout.setStretch(3, 0)
         self.main_layout.setStretch(4, 0)
 
-        self._last_frame_timestamp: Optional[float] = None
-        self._last_fps_overlay_update: Optional[float] = None
+        self._last_frame_timestamp: float | None = None
+        self._last_fps_overlay_update: float | None = None
 
         qconfig.themeChanged.connect(self._apply_theme_styles)
         self._apply_theme_styles()
 
     def _apply_theme_styles(self, *_args) -> None:
-        muted = "rgba(128, 128, 128, 0.92)" if isDarkTheme() else "rgba(96, 96, 96, 0.95)"
+        muted = (
+            "rgba(128, 128, 128, 0.92)" if isDarkTheme() else "rgba(96, 96, 96, 0.95)"
+        )
         for label in (
             self._subtitle_label,
             self._resolution_label,
@@ -363,9 +323,7 @@ class MonitorInterface(QWidget):
             label.setStyleSheet(f"color: {muted};")
 
         preview_bg = (
-            "rgba(255, 255, 255, 0.04)"
-            if isDarkTheme()
-            else "rgba(0, 0, 0, 0.03)"
+            "rgba(255, 255, 255, 0.04)" if isDarkTheme() else "rgba(0, 0, 0, 0.03)"
         )
         self.preview_label.setStyleSheet(
             f"""
@@ -407,12 +365,10 @@ class MonitorInterface(QWidget):
         )
 
     def _update_monitor_status(self) -> None:
-        session = getattr(self, "_session", None)
-        monitoring_active = session is not None and session.monitoring_active
-        if self._starting_monitoring:
+        if self.controls.starting:
             self._status_badge.setText(self.tr("Connecting"))
             self._apply_status_badge_style("connecting")
-        elif monitoring_active:
+        elif self.controls.running:
             self._status_badge.setText(self.tr("Running"))
             self._apply_status_badge_style("running")
         else:
@@ -421,9 +377,7 @@ class MonitorInterface(QWidget):
 
     def _update_capture_rate_label(self) -> None:
         fps = max(1, int(cfg.get(cfg.monitor_capture_fps)))
-        self._capture_rate_label.setText(
-            self.tr("Capture rate: {} FPS").format(fps)
-        )
+        self._capture_rate_label.setText(self.tr("Capture rate: {} FPS").format(fps))
 
     def _update_resolution_label(self) -> None:
         if self._image_width and self._image_height:
@@ -467,35 +421,20 @@ class MonitorInterface(QWidget):
             margin = 12
             self._fps_overlay.adjustSize()
             overlay_size = self._fps_overlay.size()
-            x = preview_pos.x() + self.preview_label.width() - overlay_size.width() - margin
+            x = (
+                preview_pos.x()
+                + self.preview_label.width()
+                - overlay_size.width()
+                - margin
+            )
             y = preview_pos.y() + margin
-            if x < preview_pos.x():
-                x = preview_pos.x()
+            x = max(x, preview_pos.x())
             self._fps_overlay.move(x, y)
 
-    def _bind_auto_task_monitoring(self):
-        cfg.monitor_auto_start.valueChanged.connect(self._on_auto_setting)
-        cfg.monitor_capture_fps.valueChanged.connect(
-            self.service_coordinator.runtime.set_preview_fps
-        )
-        self._on_auto_setting(cfg.get(cfg.monitor_auto_start))
-
-    def _on_auto_setting(self, enabled):
-        self._control_hint_label.setVisible(bool(enabled))
-        self._on_preview_ready(self._runtime_monitor_state.ready)
-
-    def _on_preview_ready(self, ready):
-        if ready and cfg.get(cfg.monitor_auto_start):
-            if not self._session.monitoring_active and not self._is_control_busy():
-                self._start_monitoring_impl(auto=True)
-        elif self._session.auto:
-            self._request_stop_monitoring(reason="auto")
-
     def _set_loading(self, loading: bool) -> None:
-        if self._starting_monitoring == loading:
+        if self.feed.loading == loading:
             return
-        self._starting_monitoring = loading
-        self.loading_changed.emit(loading)
+        self.feed.set_loading(loading)
         if loading:
             self._loading_overlay.show()
             self._loading_indicator.start()
@@ -505,16 +444,8 @@ class MonitorInterface(QWidget):
         self._update_monitor_status()
         self._reposition_preview_overlays()
 
-    def _on_capture_failure_clear(self) -> None:
-        self._emit_preview_cleared(persist=True)
-
-    def _emit_preview_cleared(self, *, persist: bool = True) -> None:
-        if persist and self._runtime_monitor_state is not None:
-            self._runtime_monitor_state.clear_frame()
-            self._runtime_monitor_state.clear_roi()
-        self._clear_preview_widgets()
-
     def _clear_preview_widgets(self) -> None:
+        self._display_frame = None
         self._preview_pixmap = None
         self._current_pil_image = None
         self._image_width = None
@@ -528,17 +459,7 @@ class MonitorInterface(QWidget):
         self._update_fps_overlay(None)
         self._update_resolution_label()
         self._update_empty_state()
-        self.preview_cleared.emit()
-
-    def _load_placeholder_image(self) -> None:
-        pixmap = load_app_logo_pixmap()
-        if pixmap is None:
-            logger.warning("无法加载监控子页面的占位图标。")
-            return
-        self._preview_pixmap = pixmap
-        self._refresh_preview_image()
-        self._update_fps_overlay(None)
-        self.preview_pixmap_changed.emit(self._preview_pixmap)
+        self.feed.clear()
 
     def _refresh_preview_image(self) -> None:
         if not self._preview_pixmap:
@@ -558,16 +479,6 @@ class MonitorInterface(QWidget):
         self._preview_scaled_size = scaled.size()
         self._update_empty_state()
         self._reposition_preview_overlays()
-
-    def set_preview_pixmap(self, pixmap: Optional[QPixmap]) -> None:
-        if pixmap is None or pixmap.isNull():
-            self._clear_preview_widgets()
-            return
-        self._preview_pixmap = pixmap
-        self._current_pil_image = None
-        self.save_button.setEnabled(False)
-        self._refresh_preview_image()
-        self.preview_pixmap_changed.emit(pixmap)
 
     def _update_preview_size_policy(
         self, image_width: int, image_height: int, force_update: bool = False
@@ -618,21 +529,18 @@ class MonitorInterface(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
 
-    def _apply_preview_from_pil(
-        self, pil_image: Image.Image, *, persist: bool = True
-    ) -> None:
+    def _apply_preview_from_pil(self, pil_image: Image.Image) -> None:
         image_width, image_height = pil_image.size
         self._update_preview_size_policy(image_width, image_height)
 
         rgb_image = pil_image.convert("RGB")
         self._current_pil_image = rgb_image
         self.save_button.setEnabled(True)
-        if persist and self._runtime_monitor_state is not None:
-            self._runtime_monitor_state.update_frame(rgb_image)
+        self._display_frame = self.frame
         self._render_preview_from_current_frame()
 
         current_timestamp = time()
-        fps_value: Optional[float] = None
+        fps_value: float | None = None
         if self._last_frame_timestamp is not None:
             interval = current_timestamp - self._last_frame_timestamp
             if interval > 0:
@@ -666,9 +574,9 @@ class MonitorInterface(QWidget):
                 )
         self._preview_pixmap = pixmap
         self._refresh_preview_image()
-        self.preview_pixmap_changed.emit(self._preview_pixmap)
+        self.feed.publish(self._preview_pixmap)
 
-    def _update_fps_overlay(self, fps_value: Optional[float]) -> None:
+    def _update_fps_overlay(self, fps_value: float | None) -> None:
         if fps_value is None:
             text = f"{self.tr('FPS')}: --"
             self._last_fps_overlay_update = None
@@ -698,24 +606,6 @@ class MonitorInterface(QWidget):
             self.monitor_control_button.setToolTip(self.tr("Start monitoring task"))
         self._update_monitor_status()
 
-    def _request_stop_monitoring(self, *, reason=""):
-        if self._stopping_monitoring or not (self._session.monitoring_active or self._starting_monitoring):
-            return
-        self._start_debounce_timer.stop()
-        self._set_loading(False)
-        self._stop_monitoring_now()
-
-    def _is_control_busy(self) -> bool:
-        return (
-            self._starting_monitoring
-            or self._stopping_monitoring
-            or self._start_debounce_timer.isActive()
-        )
-
-    def _set_control_button_enabled(self, enabled: bool) -> None:
-        if hasattr(self, "monitor_control_button"):
-            self.monitor_control_button.setEnabled(enabled)
-
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._image_width is not None and self._image_height is not None:
@@ -727,39 +617,28 @@ class MonitorInterface(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        QTimer.singleShot(0, self._reposition_preview_overlays)
+        QTimer.singleShot(0, self, self._reposition_preview_overlays)
 
     def _on_save_screenshot(self) -> None:
         if not self._current_pil_image:
             logger.warning("监控子页面：当前不存在可保存的截图。")
             return
         save_dir = Path("debug") / "save_screen"
-        save_dir.mkdir(parents=True, exist_ok=True)
-        filename = datetime.now().strftime("screenshot_%Y%m%d_%H%M%S.png")
+        filename = datetime.now().astimezone().strftime("screenshot_%Y%m%d_%H%M%S.png")
         save_path = save_dir / filename
         try:
+            save_dir.mkdir(parents=True, exist_ok=True)
             self._current_pil_image.save(save_path)
             message = self.tr("Screenshot saved to ") + str(save_path)
             signalBus.info_bar_requested.emit("success", message)
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             logger.exception("监控子页面：保存截图失败：%s", exc)
 
     def _on_preview_clicked(self, x: int, y: int) -> None:
-        session = self._session
-        frame = session.frame
+        frame = self._display_frame
         coords = self._map_visual_click_to_device(x, y)
-        if not coords or not frame:
-            return
-
-        async def click():
-            if session is not self._session:
-                return
-            try:
-                await session.click(frame, *coords)
-            except Exception as exc:
-                signalBus.info_bar_requested.emit("warning", str(exc))
-
-        asyncio.create_task(click())
+        if coords and frame and frame.size == self._current_pil_image.size:
+            self.controls.click(frame, *coords)
 
     def _map_visual_click_to_device(self, x: int, y: int) -> tuple[int, int] | None:
         if (
@@ -788,93 +667,8 @@ class MonitorInterface(QWidget):
         if self._current_pil_image is None:
             return None
         target_width, target_height = self._current_pil_image.size
-        device_x = int(round(normalized_x * target_width))
-        device_y = int(round(normalized_y * target_height))
+        device_x = round(normalized_x * target_width)
+        device_y = round(normalized_y * target_height)
         device_x = max(0, min(device_x, target_width - 1))
         device_y = max(0, min(device_y, target_height - 1))
         return device_x, device_y
-
-    def _on_monitor_control_clicked(self) -> None:
-        if self._is_control_busy():
-            return
-        if self._session.monitoring_active:
-            self._set_control_button_enabled(False)
-            self._request_stop_monitoring(reason="manual_or_ui")
-        else:
-            self._set_control_button_enabled(False)
-            self._request_start_monitoring(manual=True)
-
-    def _request_start_monitoring(self, *, manual: bool = False) -> None:
-        if manual:
-            if (
-                self._session.monitoring_active
-                or self._starting_monitoring
-                or self._stopping_monitoring
-            ):
-                self._set_control_button_enabled(True)
-                return
-            if self._start_debounce_timer.isActive():
-                self._start_debounce_timer.stop()
-            self._start_debounce_timer.start(self._control_debounce_ms)
-            return
-        self._start_monitoring_impl(auto=True)
-
-    def _start_monitoring_now(self) -> None:
-        self._start_monitoring_impl(auto=False)
-
-    def _start_monitoring(self, *, auto: bool = False) -> None:
-        """任务流自动启动入口。"""
-        self._start_monitoring_impl(auto=auto)
-
-    def _start_monitoring_impl(self, *, auto=False):
-        session = self._session
-        if session.monitoring_active or self._starting_monitoring or self._stopping_monitoring:
-            return
-        session.auto = auto
-        self._set_loading(True)
-
-        async def start():
-            if self._session is not session or not self._starting_monitoring:
-                return
-            try:
-                ok = await session.start(auto=auto)
-                if self._session is not session or not self._starting_monitoring:
-                    if ok:
-                        await session.stop()
-                    return
-                if ok:
-                    self._set_monitor_control_running(True)
-                    if not auto:
-                        signalBus.info_bar_requested.emit("success", self.tr("Monitoring started"))
-            except Exception as exc:
-                logger.warning("[Monitor] Failed to start preview: %s", exc)
-                if self._session is session and not auto and self._starting_monitoring:
-                    signalBus.info_bar_requested.emit("error", self.tr("Failed to start monitoring: ") + str(exc))
-            finally:
-                if self._session is session:
-                    self._set_loading(False)
-                    self._set_control_button_enabled(True)
-
-        asyncio.create_task(start())
-
-    def _stop_monitoring(self):
-        self._request_stop_monitoring(reason="manual_or_ui")
-
-    def _stop_monitoring_now(self):
-        if self._stopping_monitoring:
-            return
-        session = self._session
-        self._stopping_monitoring = True
-        self._set_loading(False)
-
-        async def stop():
-            try:
-                await session.stop()
-            finally:
-                if self._session is session:
-                    self._stopping_monitoring = False
-                    self._emit_preview_cleared()
-                    self._set_monitor_control_running(False)
-                    self._set_control_button_enabled(True)
-
-        asyncio.create_task(stop())

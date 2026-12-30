@@ -184,6 +184,7 @@ class RuntimeContext(QObject):
         self._stopping = asyncio.Event()
         self._stop_task: asyncio.Task | None = None
         self._subscriptions = {}
+        self._releasing = {}
         self._connecting = 0
         self.device_ready = False
         self.current_task: str | None = None
@@ -201,7 +202,7 @@ class RuntimeContext(QObject):
     @property
     def monitoring(self):
         return bool(
-            self._connecting or any(not sub.closed for sub in self._subscriptions)
+            self._connecting or self._releasing or any(not sub.closed for sub in self._subscriptions)
         )
 
     async def subscribe(self, *, auto: bool):
@@ -217,7 +218,9 @@ class RuntimeContext(QObject):
             subscription = await self.core.monitor(
                 connection_id=connection_id if auto else None
             )
-            if self.retired or (auto and not self.device_ready):
+            if self.retired or self.manager.closing or (auto and (
+                not self.device_ready or connection_id != self.core.connection_id
+            )):
                 await subscription.close()
                 raise CoreError("STALE_CONNECTION")
             self._subscriptions[subscription] = auto
@@ -226,10 +229,21 @@ class RuntimeContext(QObject):
             self._connecting -= 1
 
     async def unsubscribe(self, subscription):
+        # Task teardown and the display can notice the end at the same time.
+        if subscription not in self._subscriptions:
+            return
+        if subscription not in self._releasing:
+            self._releasing[subscription] = asyncio.create_task(
+                self._release_subscription(subscription)
+            )
+        await asyncio.shield(self._releasing[subscription])
+
+    async def _release_subscription(self, subscription):
         try:
             await subscription.close()
         finally:
             self._subscriptions.pop(subscription, None)
+            self._releasing.pop(subscription, None)
 
     @property
     def is_running(self):
@@ -550,5 +564,7 @@ class RuntimeContext(QObject):
             await asyncio.shield(task)
         if self._stop_task:
             await self._stop_task
+        if self._releasing:
+            await asyncio.gather(*tuple(self._releasing.values()))
         self._subscriptions.clear()
         self.closed = self.retired = True

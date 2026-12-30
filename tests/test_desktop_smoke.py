@@ -174,7 +174,7 @@ def _exercise_window():
             await wait_for(
                 lambda: (
                     w.MonitorInterface.is_monitoring
-                    and w.MonitorInterface._session.frame
+                    and w.MonitorInterface.frame
                     and c.runtime.monitor.latest_frame is not None
                 ),
                 "A preview",
@@ -187,15 +187,18 @@ def _exercise_window():
             assert c.select_config("B")
             assert start.text() == task_page.tr("Start") and start.isEnabled()
             assert not any(card.isEnabled() for card in modes)
-            await wait_for(
-                lambda: monitor._runtime_monitor_state is c.runtime.monitor, "idle B"
-            )
+            assert monitor.monitor_state is c.runtime.monitor
             assert monitor.preview_label.pixmap().isNull()
             assert mini.preview_label.pixmap().isNull()
             assert monitor._status_badge.text() == monitor.tr("Idle")
-            assert w.DashboardInterface._hero_title_label.text() == "project B"
             settings_page = w.SettingInterface
-            assert settings_page.resource_name_label.text() == "project B"
+            await wait_for(
+                lambda: (
+                    w.DashboardInterface._hero_title_label.text() == "project B"
+                    and settings_page.resource_name_label.text() == "project B"
+                ),
+                "dashboard and settings B",
+            )
             # An existing bundle has no root Interface to move on startup.
             assert settings_page._is_bundle_migration_completed()
             # A late check from A must not label B or save its changelog under B.
@@ -217,7 +220,7 @@ def _exercise_window():
             assert update.project_name == "project B"
             assert c.select_config("A")
             await wait_for(
-                lambda: monitor.is_monitoring and monitor._session.frame, "A resumed"
+                lambda: monitor.is_monitoring and monitor.frame, "A resumed"
             )
             await wait_for(
                 lambda: (
@@ -283,7 +286,7 @@ def _exercise_window():
             await wait_for(
                 lambda: (
                     w.MonitorInterface.is_monitoring
-                    and w.MonitorInterface._session.frame
+                    and w.MonitorInterface.frame
                     and c.runtime.monitor.latest_frame is not None
                 ),
                 "B preview",
@@ -314,7 +317,7 @@ def _exercise_window():
             await wait_for(
                 lambda: (
                     w.MonitorInterface.is_monitoring
-                    and w.MonitorInterface._session.frame
+                    and w.MonitorInterface.frame
                     and c.runtime.monitor.latest_frame is not None
                 ),
                 "A preview back",
