@@ -40,7 +40,7 @@ from app.common.signal_bus import signalBus
 from app.common import __version__ as version_meta
 
 from app.desktop.coordinator import ServiceCoordinator
-from app.view.task_interface.components.list_item import OptionLabel
+from app.widget.marquee_label import OptionLabel
 from app.utils.asset_paths import load_app_logo_pixmap
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html

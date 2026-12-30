@@ -5,13 +5,12 @@ from unittest.mock import Mock, patch
 
 from core_case import CoreCase
 from PySide6.QtWidgets import QApplication
-from qfluentwidgets import FluentIcon, SwitchSettingCard
 
 from app.common.config import cfg
 from app.desktop.facade.runtime_facade import RuntimeFacade
 from app.desktop.instances import InstanceManager
 from app.desktop.signals import ViewSignalBus
-from app.view.setting_interface.setting_interface import SettingInterface
+from app.view.setting_interface.compatibility import CompatibilitySettings
 
 
 class ModeChanges(CoreCase):
@@ -44,30 +43,12 @@ class ModeChanges(CoreCase):
             )
         )
         self.enterContext(patch.object(cfg, "set", side_effect=update))
-        self.page = page = SimpleNamespace(
-            tr=str,
-            multi_instance_card=SwitchSettingCard(FluentIcon.SETTING, "Multi-instance"),
-            multi_resource_adaptation_card=SwitchSettingCard(
-                FluentIcon.SETTING, "Resources"
-            ),
-            _service_coordinator=SimpleNamespace(runtime=self.runtime, enable_multi_resource=Mock()),
-            _mode_busy=Mock(),
-            reset_resource_card=Mock(),
-            _confirm_enable_multi_resource=Mock(return_value=True),
-            _refresh_update_header=Mock(),
+        coordinator = SimpleNamespace(
+            runtime=self.runtime, view_signals=self.events, enable_multi_resource=Mock()
         )
-        page._render_modes = lambda *_: SettingInterface._render_modes(page)
-        page.multi_instance_card.checkedChanged.connect(
-            lambda checked: SettingInterface._on_multi_instance_changed(page, checked)
-        )
-        page.multi_resource_adaptation_card.checkedChanged.connect(
-            lambda checked: SettingInterface._on_multi_resource_adaptation_changed(
-                page, checked
-            )
-        )
-        self.events.runtime_state_changed.connect(page._render_modes)
-        self.events.mode_changed.connect(page._render_modes)
-        page._render_modes()
+        self.page = page = CompatibilitySettings(coordinator)
+        self.addCleanup(page.deleteLater)
+        page._confirm_enable_multi_resource = Mock(return_value=True)
         self.assertFalse(self.changes)
 
     async def test_foreground_and_background_lock_both_directions_until_last_release(
@@ -124,9 +105,8 @@ class ModeChanges(CoreCase):
 
         assert self.runtime.can_change_modes()
         self.current[id(cfg.multi_resource_adaptation)] = True
-        self.page._render_modes()
+        self.events.resources_enabled.emit()
         assert not self.page.multi_resource_adaptation_card.isEnabled()
-        self.page.reset_resource_card.setEnabled.assert_called_with(False)
         self.page.multi_resource_adaptation_card.setChecked(False)
         assert self.page.multi_resource_adaptation_card.isChecked()
         self.page._service_coordinator.enable_multi_resource.assert_not_called()
@@ -135,8 +115,7 @@ class ModeChanges(CoreCase):
         self.page._confirm_enable_multi_resource.return_value = False
         self.page.multi_resource_adaptation_card.setChecked(True)
         assert not self.changes
-        with self.assertRaises(OSError):
-            with self.manager.migrating_resources():
-                raise OSError
+        with self.assertRaises(OSError), self.manager.migrating_resources():
+            raise OSError
         assert self.runtime.can_change_modes()
         assert not self.changes

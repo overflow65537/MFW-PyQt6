@@ -10,7 +10,6 @@ from app.common.config import cfg
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
 from app.desktop.installer import install_pending
 from app.ipc.protocol import IpcCommand, IpcRequest
-from app.utils.local_update import AttemptsExceeded, pending_update
 from app.utils.logger import logger
 from app.utils.version_policy import is_auto_update_permitted
 
@@ -117,7 +116,7 @@ class StartupFlow(QObject):
                 ),
             )
             return
-        pending = self._pending()
+        pending = self.updates.pending()
         if intent.application:
             if pending:
                 self._ask(pending, startup=True, auto_accept=True)
@@ -163,7 +162,7 @@ class StartupFlow(QObject):
             return
         for result in batch.results:
             if result.outcome == UpdateOutcome.RESTART:
-                pending = self._pending()
+                pending = self.updates.pending()
                 if pending:
                     self._ask(
                         pending,
@@ -180,27 +179,13 @@ class StartupFlow(QObject):
         if startup:
             self._bundles()
 
-    def _pending(self):
-        try:
-            return pending_update()
-        except AttemptsExceeded:
-            self.notice.emit(
-                "warning",
-                self.tr(
-                    "Update failed too many times, local update package has been cleared."
-                ),
-            )
-        except OSError as exc:
-            self.notice.emit("error", str(exc))
-        return None
-
     def install_now(self):
         if self.closed or self.prompt:
             return
         if any(t.source != UpdateSource.CHECK for t in self.updates.active):
             self.notice.emit("warning", self.tr("Update is already running"))
             return
-        pending = self._pending()
+        pending = self.updates.pending()
         if pending:
             self._ask(pending, startup=False, auto_accept=False)
         else:
@@ -232,7 +217,7 @@ class StartupFlow(QObject):
         prompt, self.prompt = self.prompt, None
         if accepted:
             try:
-                pending = self._pending()
+                pending = self.updates.pending()
                 if (
                     not pending
                     or pending.package != prompt.package
@@ -295,7 +280,7 @@ class StartupFlow(QObject):
                     ),
                 )
         logger.info("启动运行 %s: %s", intent.config_id, self.outcome)
-        if not intent.application and not self._pending():
+        if not intent.application and not self.updates.pending():
             self.updates.application(UpdateSource.CHECK)
         if intent.multi and not intent.bundles:
             for name, directory, interface in self.coordinator.bundle_entries():

@@ -19,7 +19,9 @@ from app.desktop.contracts import (
     UpdateSource,
     UpdateTarget,
 )
+from app.utils.local_update import AttemptsExceeded, pending_update
 from app.utils.logger import logger
+from app.utils.release_notes import save_release_note
 from app.utils.update import MultiResourceUpdate, Update
 from app.utils.version_policy import version_disallows_auto_update
 
@@ -161,6 +163,20 @@ class UpdateService(QObject):
         self.unavailable: dict[Path, Path] = {}
         self._versions: dict[tuple[UpdateKind, Path, str], UpdateResult] = {}
         self.progress.connect(self._record_progress)
+
+    def pending(self):
+        try:
+            return pending_update()
+        except AttemptsExceeded:
+            self.notice.emit(
+                "warning",
+                self.tr(
+                    "Update failed too many times, local update package has been cleared."
+                ),
+            )
+        except OSError as exc:
+            self.notice.emit("error", str(exc))
+        return None
 
     @property
     def busy(self):
@@ -410,6 +426,8 @@ class UpdateService(QObject):
             self.unavailable[target.directory] = result.recovery
         if result.outcome in {UpdateOutcome.CURRENT, UpdateOutcome.AVAILABLE}:
             self._versions[(target.kind, target.directory, target.version)] = result
+            if result.outcome == UpdateOutcome.AVAILABLE and result.release_note and result.version:
+                save_release_note(target.project, result.version, result.release_note)
         elif result.outcome == UpdateOutcome.APPLIED:
             self._versions.pop((target.kind, target.directory, target.version), None)
         if (

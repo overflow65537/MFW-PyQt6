@@ -25,7 +25,7 @@ from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.utils.logger import logger
-from app.view.task_interface.components.marquee_label import OptionLabel
+from app.widget.marquee_label import OptionLabel
 from app.view.task_interface.components.option_framework.animations import HeightAnimator
 
 if TYPE_CHECKING:

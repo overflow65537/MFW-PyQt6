@@ -34,7 +34,7 @@ from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTIO
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.presentation.task.config_list import ConfigRow
 from app.presentation.task.task_list import TaskRow
-from app.view.task_interface.components.marquee_label import OptionLabel
+from app.widget.marquee_label import OptionLabel
 
 
 class ClickableLabel(BodyLabel):

@@ -121,9 +121,8 @@ def load_release_notes(project_name: str) -> Dict[str, str]:
 def save_release_note(project_name: str, version: str, content: str) -> Path | None:
     """Save a release note file and return its path when successful."""
     file_path = release_note_path(project_name, version)
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-
     try:
+        file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
     except Exception as exc:
         logger.error("保存更新日志失败: %s", exc)

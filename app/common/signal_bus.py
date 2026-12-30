@@ -49,13 +49,8 @@ class SignalBus(QObject):
 
     config_changed = Signal(str)  # (config_id)
 
-    # 外部通知发送完成
-    notice_finished = Signal(int, str)  # (result, send_func.__name__)
-
     # 由信息输出组件发射，外部模块处理
     request_log_zip = Signal()  # 请求生成日志压缩包
-
-    hotkey_shortcuts_changed = Signal()
 
     desktop_exit_requested = Signal()
 

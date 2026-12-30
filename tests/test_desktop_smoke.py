@@ -188,8 +188,8 @@ def _exercise_window():
             assert rows.delegate.selectedRows == {rows.currentRow()}
             task_page = w.pages.tasks
             start = task_page.start_bar.run_button
-            modes = (w.pages.settings.multi_instance_card,
-                     w.pages.settings.multi_resource_adaptation_card)
+            modes = (w.pages.settings.compatibility.multi_instance_card,
+                     w.pages.settings.compatibility.multi_resource_adaptation_card)
             assert all(card.isEnabled() for card in modes)
             with patch.object(c.runtime, "request_start", wraps=c.runtime.request_start) as submit:
                 start.click()
@@ -235,7 +235,7 @@ def _exercise_window():
             assert monitor.preview_label.pixmap().isNull()
             assert mini.preview_label.pixmap().isNull()
             assert monitor._status_badge.text() == monitor.tr("Idle")
-            settings_page = w.pages.settings
+            settings_page = w.pages.settings.header
             await wait_for(
                 lambda: (
                     w.pages.home._hero_title_label.text() == "project B"
@@ -391,7 +391,6 @@ def _exercise_window():
         patch.object(Update, "check_update", offline_check),
         patch.object(Update, "check_ui_update", offline_check),
         patch.object(GlobalHotkeyManager, "setup"),
-        patch.object(GlobalHotkeyManager, "reload", create=True),
         patch(
             "app.core.core.MaaFW",
             side_effect=[b[0], a[0]] if mode == "startup" else [a[0], b[0], fake_native()],
