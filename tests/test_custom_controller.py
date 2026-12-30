@@ -104,7 +104,7 @@ class CustomControllerConnectTests(unittest.IsolatedAsyncioTestCase):
     async def test_connect_device_dispatches_custom_when_trusted(self):
         await self._connect(_interface(config={"port": "COM3"}))
         self.maafw.connect_custom_controller.assert_called_once_with(
-            str(self.base / "controllers" / "device.dll"), {"port": "COM3"}
+            str((self.base / "controllers" / "device.dll").resolve()), {"port": "COM3"}
         )
 
     async def test_untrusted_custom_controller_is_rejected(self):
