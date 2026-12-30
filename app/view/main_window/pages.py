@@ -15,7 +15,7 @@ from app.view.test_interface.test_interface import TestInterface
 
 
 class DesktopPages(QObject):
-    def __init__(self, window, services, *, direct_run, developer):
+    def __init__(self, window, services, *, developer):
         super().__init__(window)
         routes = self.routes = window.routes
         self.home = DashboardInterface(
@@ -38,7 +38,7 @@ class DesktopPages(QObject):
             self.test = TestInterface(services)
             routes.add("test", self.test, FIF.MEGAPHONE, self.tr("test_interface"))
         self.bundles = BundleInterface(services)
-        self.settings = SettingInterface(services, propagate_direct_run_arg=direct_run)
+        self.settings = SettingInterface(services)
         if cfg.get(cfg.multi_resource_adaptation):
             self.enable_bundles()
         else:

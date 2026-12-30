@@ -5,31 +5,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication
+from update_case import Worker, complete
 
 from app.desktop.contracts import UpdateOutcome, UpdateResult, UpdateSource
 from app.desktop.updates import UpdateService
 from app.utils.update import Update
-
-
-class Worker(QObject):
-    progress = Signal(object, object)
-    notice = Signal(str, str)
-    reported = Signal(object)
-    released = Signal()
-    finished = Signal()
-
-    def __init__(self, target, interface, **_):
-        super().__init__()
-        self.target = target
-        self.interface = interface
-        self.files_released = False
-        self.result = None
-        self.start = Mock()
-        self.stop = Mock()
-        self.wait = Mock(return_value=True)
-        self.isFinished = Mock(return_value=False)
 
 
 @pytest.fixture
@@ -50,6 +32,11 @@ def workers(monkeypatch, tmp_path):
     monkeypatch.setattr("app.desktop.updates.Update", create)
     monkeypatch.setattr("app.desktop.updates.MultiResourceUpdate", create)
     yield service, created
+    service.begin_shutdown()
+    if service.active:
+        complete(created[-1], UpdateOutcome.CANCELLED)
+    service.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
 
 
@@ -151,14 +138,6 @@ def test_real_worker_cancel_before_start_does_not_download(workers):
     assert worker.result.outcome == UpdateOutcome.CANCELLED
     assert worker.files_released
     worker.check_update.assert_not_called()
-
-
-def complete(worker, outcome, message=""):
-    result = UpdateResult(worker.target, outcome, message)
-    worker.reported.emit(result)
-    worker.released.emit()
-    worker.finished.emit()
-    return result
 
 
 def entries(tmp_path):

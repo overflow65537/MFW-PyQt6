@@ -156,7 +156,7 @@ class ServiceCoordinator:
             self._find_interface_file_in_dir,
         )
         self._tasks = TaskFacade(self._task_service)
-        self.updates = UpdateService(self._configs, self._tasks)
+        self.updates = UpdateService(self._configs, self._tasks, refresh=self._refresh_updated_bundle)
         self.updates.notice.connect(signalBus.info_bar_requested)
         self._options = OptionFacade(self._option_service)
         self._schedules = ScheduleFacade(self._schedule_service)
@@ -704,7 +704,10 @@ class ServiceCoordinator:
         if config_id != self._config_service.current_config_id:
             return
         if self._active_runtime_context.inputs.changed:
-            self.reinit()
+            try:
+                self._refresh_current_editor()
+            except Exception:
+                logger.exception("重新加载执行后配置失败: %s", config_id)
         else:
             self._task_service.on_config_changed(config_id)
 
@@ -760,7 +763,6 @@ class ServiceCoordinator:
         from app.common.config import cfg
 
         cfg.multi_instance_enabled.valueChanged.connect(self._view_signals.notify_mode_changed)
-        signalBus.coordinator_reinit_requested.connect(self.reinit)
         self._core_signals.editor_error.connect(self._show_editor_error)
         self._core_signals.config_changed.connect(
             self._core_ui_bridge.forward_config_changed,
@@ -1041,31 +1043,39 @@ class ServiceCoordinator:
         return None
 
     # endregion
-    def reinit(self):
-        """重新初始化服务协调器，用于热更新完成后刷新资源"""
-        logger.info("开始重新初始化服务协调器...")
-        try:
-            # 重新加载主配置
-            self._config_repo.load_main_config()
+    def _refresh_current_editor(self):
+        config_id = self._config_service.current_config_id
+        activate = self._prepare_editor(config_id)
+        activate()
+        self._config_service.revision += 1
+        self._core_signals.config_changed.emit(config_id)
 
-            # 刷新 interface 数据
-            self._interface_manager.reload(self._interface_path)
-            self._interface = self._interface_manager.get_interface()
-            self._config_repo.interface = self._interface
+    def _refresh_updated_bundle(self, target):
+        """Refresh a shared directory once, regardless of the submitting config."""
+        path = self._find_interface_file_in_dir(target.directory)
+        if not path:
+            raise FileNotFoundError(f"Missing Interface in {target.directory}")
+        current = self._config_service.get_current_config()
+        info = self._config_service.get_bundle_info_for_config(current)
+        if info and Path(info["path"]).resolve() == target.directory:
+            self._refresh_current_editor()
+        else:
+            InterfaceManager.create_isolated(path)
+        self._view_signals.bundle_refreshed.emit(str(target.directory))
 
-            # 重新初始化任务服务（刷新 interface 数据）
-            self._task_service.reload_interface(self._interface)
-            self._option_service.clear_selection()
-
-            # 通知 UI 配置已更新
-            current_config_id = self._config_service.current_config_id
-            if current_config_id:
-                self._config_service.revision += 1
-                self._core_signals.config_changed.emit(current_config_id)
-
-            logger.info("服务协调器重新初始化完成")
-        except Exception:
-            logger.exception("重新初始化服务协调器失败")
+    def bundle_entries(self):
+        entries = []
+        for name in self.configs.list_bundles():
+            try:
+                directory = Path(self.configs.get_bundle(name)["path"]).resolve()
+                path = self._find_interface_file_in_dir(directory)
+                if not path:
+                    raise FileNotFoundError(directory)
+                interface = self.interface_api.preview_interface(path)
+                entries.append((name, directory, interface))
+            except (OSError, KeyError, ValueError, ConfigLoadError):
+                logger.exception("无法读取资源包 %s", name)
+        return entries
 
     def is_telemetry_forced_disabled(self) -> bool:
         return TelemetryService.is_forced_disabled(self._interface)

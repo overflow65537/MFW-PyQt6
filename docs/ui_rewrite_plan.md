@@ -356,9 +356,9 @@ tests/                          # 沿用现有测试目录和 pytest 发现规�
 
 #### P6d 资源热重载与启动流程
 
-- [ ] 移除更新器直接发送 `coordinator_reinit_requested` 的路径。Desktop 在热更新成功后按实际资源目录刷新信息。当前配置使用该资源时重载 Interface，成功后通知 P6c 继续。重载失败时报告目标和原因，阻止受影响配置自动运行。
-- [ ] 从[主窗口](../app/view/main_window/main_window.py)移出启动流程。按版本策略先检查主程序，再检查资源包。保留启动参数、重启提示和取消后的既有分支。等待重启选择或正在退出时不提交自动运行请求。
-- [ ] 由 Desktop 持有本次启动意图。整批更新完成或按策略跳过后，仅在满足自动运行条件时通过现有 [AppCommandDispatcher](../app/desktop/app_command_dispatcher.py) 提交一次。手动更新和重复、迟到通知不得重新触发启动。
+- [x] 移除更新器直接发送 `coordinator_reinit_requested` 的路径。Desktop 在热更新成功后按实际资源目录刷新信息。当前配置使用该资源时重载 Interface，成功后通知 P6c 继续。重载失败时报告目标和原因，阻止受影响配置自动运行。
+- [x] 从[主窗口](../app/view/main_window/main_window.py)移出启动流程。按版本策略先检查主程序，再检查资源包。保留启动参数、重启提示和取消后的既有分支。等待重启选择或正在退出时不提交自动运行请求。
+- [x] 由 Desktop 持有本次启动意图。整批更新完成或按策略跳过后，仅在满足自动运行条件时通过现有 [AppCommandDispatcher](../app/desktop/app_command_dispatcher.py) 提交一次。手动更新和重复、迟到通知不得重新触发启动。
 
 **验收**时在更新 A 的过程中切到 B。两者使用不同资源目录时保留 B 的表单，使用同一目录时刷新 B 的 Interface。覆盖关闭自动更新、版本策略跳过、无需更新、热更新、失败、重启确认与取消。核对每种情况下的目标配置和自动运行次数，符合条件时一次，否则零次。
 

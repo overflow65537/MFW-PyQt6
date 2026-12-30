@@ -33,6 +33,10 @@ def test_shutdown_with_running_preview(tmp_path, mode):
     assert f"SAFE EXIT {mode}" in _run_desktop(tmp_path, mode)
 
 
+def test_direct_run_switches_and_dispatches_once(tmp_path):
+    assert "STARTUP A ONCE" in _run_desktop(tmp_path, "startup")
+
+
 def _exercise_window():
     import asyncio
     import faulthandler
@@ -57,7 +61,7 @@ def _exercise_window():
     for k in "AB":
         repo = write_case(root, k, trusted=(k == "A"))
     entry = repo.load_main_config()
-    entry["curr_config_id"] = "A"
+    entry["curr_config_id"] = "B" if "startup" in sys.argv else "A"
     repo.save_main_config(entry)
     config = root / "config/config.json"
     settings = json.loads(config.read_text(encoding="utf8"))
@@ -89,7 +93,8 @@ def _exercise_window():
         errors.append(str(ctx.get("message")))
 
     loop.set_exception_handler(errhandler)
-    from app.view.main_window.main_window import MainWindow
+    from types import SimpleNamespace
+    from app.view.main_window.assembly import create_window
     from app.widget.resource_run_confirm_dialog import ResourceRunConfirmDialog
     from app.common.config import cfg, qconfig
     from app.core.item import TaskItem
@@ -142,6 +147,17 @@ def _exercise_window():
                 flush=True,
             )
             assert c.runtime.config_id == "A"
+            if mode == "startup":
+                await wait_for(a[1].is_set, "CLI startup")
+                await dispatcher.wait_idle()
+                assert w.startup.outcome == "submitted"
+                assert c.get_running_config_ids() == ["A"]
+                a[0].run_task.assert_called_once()
+                b[0].run_task.assert_not_called()
+                print("STARTUP A ONCE", flush=True)
+                success = True
+                w.close()
+                return
             rows = w.findChild(TaskDragListWidget)
             await wait_for(
                 lambda: rows.count() and not rows._loading_tasks, "task list"
@@ -373,12 +389,14 @@ def _exercise_window():
         patch.object(Update, "check_ui_update", offline_check),
         patch.object(GlobalHotkeyManager, "setup"),
         patch.object(GlobalHotkeyManager, "reload", create=True),
-        patch("app.core.core.MaaFW", side_effect=[a[0], b[0], fake_native()]),
+        patch(
+            "app.core.core.MaaFW",
+            side_effect=[b[0], a[0]] if mode == "startup" else [a[0], b[0], fake_native()],
+        ),
     ):
         from app.desktop.app_command_dispatcher import AppCommandDispatcher
         dispatcher = AppCommandDispatcher(loop)
-        w = MainWindow(loop=loop, stop_commands=dispatcher.begin_shutdown)
-        dispatcher.attach_window(w)
+        w = create_window(loop, dispatcher, SimpleNamespace(direct_run=mode == "startup", config_id="A" if mode == "startup" else None, enable_dev=False))
         w.show()
         app.aboutToQuit.connect(loop.stop)
         with loop:

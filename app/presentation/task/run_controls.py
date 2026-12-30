@@ -164,6 +164,10 @@ class RunControlsViewModel(QObject):
     def unbind(self):
         if self._bound:
             self._bound = False
+            from shiboken6 import isValid
+
+            if not isValid(self._signals):
+                return
             self._signals.active_runtime_changed.disconnect(self.refresh)
             self._signals.config_changed.disconnect(self.refresh)
             self._signals.runtime_state_changed.disconnect(self.refresh)

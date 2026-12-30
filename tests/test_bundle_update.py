@@ -140,8 +140,7 @@ def hotfix(tmp_path, monkeypatch, request):
         updater.get_proxy_data = Mock(return_value=None)
         return updater
 
-    with patch("app.utils.update.signalBus") as bus:
-        yield create, bundle, bus
+    return create, bundle
 
 
 def files(bundle: Path):
@@ -151,14 +150,13 @@ def files(bundle: Path):
 
 
 def test_busy_bundle_rejects_both_update_paths_and_retry_succeeds(hotfix):
-    create, bundle, bus = hotfix
+    create, bundle = hotfix
     updater = create()
     before = files(bundle)
     with bundle_lock(bundle):
         updater.run()
     assert updater.result.outcome == UpdateOutcome.FAILED
     assert updater.files_released
-    bus.coordinator_reinit_requested.emit.assert_not_called()
     assert files(bundle) == before
 
     updater = create()
@@ -168,7 +166,6 @@ def test_busy_bundle_rejects_both_update_paths_and_retry_succeeds(hotfix):
     ):
         updater.run()
     assert updater.result.outcome == UpdateOutcome.APPLIED
-    bus.coordinator_reinit_requested.emit.assert_called_once()
     assert json.loads((bundle / "interface.json").read_text())["version"] == "v2"
     assert (bundle / "res/keep").read_text() == "old"
     assert (bundle / "agent/new.py").is_file()
@@ -179,7 +176,7 @@ def test_busy_bundle_rejects_both_update_paths_and_retry_succeeds(hotfix):
 
 
 def test_update_failure_restores_old_bundle_before_unlock(hotfix):
-    create, bundle, bus = hotfix
+    create, bundle = hotfix
     updater = create()
     before = files(bundle)
 
@@ -196,13 +193,12 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
     sync.assert_called_once()
     assert updater.result.outcome == UpdateOutcome.FAILED
     assert updater.files_released
-    bus.coordinator_reinit_requested.emit.assert_not_called()
     with bundle_lock(bundle):
         assert files(bundle) == before
 
 
 def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch):
-    create, bundle, _ = hotfix
+    create, bundle = hotfix
     updater = create()
     work = tmp_path / "work"
     staged, backup = work / "staged", work / "backup"
@@ -231,7 +227,7 @@ def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch)
     "outcome", [UpdateOutcome.APPLIED, UpdateOutcome.CANCELLED, UpdateOutcome.FAILED]
 )
 def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, outcome):
-    create, _, _ = hotfix
+    create, _ = hotfix
     with ZipFile(tmp_path / "waiting.zip", "w") as archive:
         archive.writestr("app.exe", "old")
     pending = stage_local_update_package(tmp_path / "waiting.zip", version="v10")
@@ -263,7 +259,7 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
 
 
 def test_incomplete_rollback_returns_real_recovery_path(hotfix, monkeypatch):
-    create, bundle, _ = hotfix
+    create, bundle = hotfix
     updater = create()
     original = (bundle / "interface.json").read_bytes()
     copy = shutil.copy2

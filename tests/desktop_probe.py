@@ -89,7 +89,8 @@ def sample(args):
     from qfluentwidgets import Theme, setTheme
 
     from app.utils.hotkey_manager import GlobalHotkeyManager
-    from app.view.main_window.main_window import MainWindow
+    from types import SimpleNamespace
+    from app.view.main_window.assembly import create_window
     from app.view.task_interface.components.list_widget import TaskDragListWidget
 
     counts = Counter()
@@ -211,7 +212,9 @@ def sample(args):
         loop,
     ):
         started = perf_counter()
-        window = MainWindow(loop=loop)
+        from app.desktop.app_command_dispatcher import AppCommandDispatcher
+        dispatcher = AppCommandDispatcher(loop)
+        window = create_window(loop,dispatcher,SimpleNamespace(direct_run=False, config_id=None, enable_dev=False))
         rows = window.findChild(TaskDragListWidget)
         window.show()
         app.aboutToQuit.connect(loop.stop)
@@ -219,6 +222,7 @@ def sample(args):
         loop.run_forever()
         task.result()
         loop.run_until_complete(window.finish_shutdown())
+        loop.run_until_complete(dispatcher.close())
 
 
 def main():

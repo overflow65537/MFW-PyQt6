@@ -37,6 +37,9 @@ class _Operation(QObject):
         self.files_released = False
         self.thread_finished = False
         self.completed = False
+        self._drain = QTimer(self)
+        self._drain.setSingleShot(True)
+        self._drain.timeout.connect(self.finish)
         worker.progress.connect(self.progress)
         worker.notice.connect(self.notice)
         worker.reported.connect(self.report)
@@ -87,8 +90,9 @@ class _Operation(QObject):
             return
         # Qt may still be running thread-local destructors after finished().
         if not self.worker.wait(0):
-            QTimer.singleShot(10, self, self.finish)
+            self._drain.start(10)
             return
+        self._drain.stop()
         self.thread_finished = True
         self.check_done()
 
@@ -139,6 +143,7 @@ class UpdateService(QObject):
     changed = Signal()
     completed = Signal(object)
     batch_finished = Signal(object)
+    install_requested = Signal()
     notice = Signal(str, str)
 
     def __init__(self, configs, tasks, *, refresh=None):
@@ -153,7 +158,7 @@ class UpdateService(QObject):
         self._restart = None
         self.closing = False
         self.unavailable: dict[Path, Path] = {}
-        self._versions: dict[tuple[Path, str], UpdateResult] = {}
+        self._versions: dict[tuple[UpdateKind, Path, str], UpdateResult] = {}
         self.progress.connect(self._record_progress)
 
     @property
@@ -186,8 +191,8 @@ class UpdateService(QObject):
             self._received, self._total = received, total
             self.changed.emit()
 
-    def version(self, directory, version):
-        return self._versions.get((Path(directory).resolve(), str(version)))
+    def version(self, directory, version, *, kind=UpdateKind.BUNDLE):
+        return self._versions.get((kind, Path(directory).resolve(), str(version)))
 
     def _request(self, batch_id, source, kind, name, directory, interface, local=None):
         target = UpdateTarget(
@@ -203,7 +208,16 @@ class UpdateService(QObject):
         )
         return _Request(target, deepcopy(interface), local)
 
-    def application(self, source: UpdateSource, local_package=None):
+    def drop(self, package):
+        if self._restart or any(
+            t.source != UpdateSource.CHECK and t.kind != UpdateKind.BUNDLE
+            for t in self.active
+        ):
+            self.notice.emit("warning", self.tr("Update is already running"))
+            return False
+        return bool(self.application(UpdateSource.DROP, Path(package)))
+
+    def application(self, source: UpdateSource, local_package=None, *, batch_id=None):
         if self.closing:
             return None
         config = self.configs.get_current_config()
@@ -221,7 +235,7 @@ class UpdateService(QObject):
             directory = Path.cwd()
             interface = {"name": "MFW-PyQt6", "version": __version__}
         request = self._request(
-            uuid4().hex,
+            batch_id or uuid4().hex,
             source,
             kind,
             config.bundle,
@@ -257,10 +271,10 @@ class UpdateService(QObject):
         self._pump()
         return target
 
-    def bundles(self, source: UpdateSource, entries):
+    def bundles(self, source: UpdateSource, entries, *, batch_id=None):
         if self.closing:
             return None
-        batch_id = uuid4().hex
+        batch_id = batch_id or uuid4().hex
         requests = deque()
         skipped = []
         for name, directory, interface in entries:
@@ -372,23 +386,33 @@ class UpdateService(QObject):
         ):
             try:
                 self.refresh(target)
+                self.unavailable.pop(target.directory, None)
+                if not batch.multiple:
+                    self.notice.emit("success", self.tr("Update applied successfully"))
             except Exception as exc:  # noqa: BLE001 - an invalid interface must not stall the queue
                 logger.exception("更新后刷新失败 %s", target.directory)
-                result = replace(result, outcome=UpdateOutcome.FAILED, message=str(exc))
+                result = replace(
+                    result,
+                    outcome=UpdateOutcome.FAILED,
+                    message=self.tr("Unable to reload {path}: {error}").format(
+                        path=target.directory, error=exc
+                    ),
+                )
                 self.unavailable[target.directory] = target.directory
-                self.notice.emit("error", result.message)
+                if not batch.multiple:
+                    self.notice.emit("error", result.message)
         if result.recovery:
             self.unavailable[target.directory] = result.recovery
         if result.outcome in {UpdateOutcome.CURRENT, UpdateOutcome.AVAILABLE}:
-            self._versions[(target.directory, target.version)] = result
+            self._versions[(target.kind, target.directory, target.version)] = result
         elif result.outcome == UpdateOutcome.APPLIED:
-            self._versions.pop((target.directory, target.version), None)
+            self._versions.pop((target.kind, target.directory, target.version), None)
         if (
             result.outcome == UpdateOutcome.RESTART
             and target.kind != UpdateKind.BUNDLE
             and not self.closing
         ):
-            self._restart = target
+            self.hold_restart(target.operation_id)
         batch.results.append(result)
         self.completed.emit(result)
         if not batch.requests:
@@ -420,8 +444,11 @@ class UpdateService(QObject):
         ):
             self.notice.emit("success", self.tr("All updates completed"))
 
+    def hold_restart(self, operation_id):
+        self._restart = operation_id
+
     def resolve_restart(self, operation_id):
-        if self._restart and self._restart.operation_id == operation_id:
+        if self._restart and self._restart == operation_id:
             self._restart = None
             self._pump()
 

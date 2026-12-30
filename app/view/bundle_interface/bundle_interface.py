@@ -436,6 +436,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
 
         # 监听更新停止信号（Update 类会自动发送，用于通知主界面）
         self.updates.completed.connect(self._update_completed)
+        service_coordinator.view_signals.bundle_refreshed.connect(self._refresh_directory)
 
         # 监听多资源适配启用信号，刷新 bundle 列表
         signalBus.multi_resource_adaptation_enabled.connect(
@@ -446,9 +447,6 @@ class BundleInterface(UI_BundleInterface, QWidget):
         self._load_bundles()
         self._render_updates()
 
-        # 启动时自动检查所有资源的更新（仅在多资源适配开启时）
-        if self._is_multi_resource_enabled() and not cfg.get(cfg.bundle_auto_update):
-            self._check_all_updates()
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.LanguageChange:
@@ -841,9 +839,6 @@ class BundleInterface(UI_BundleInterface, QWidget):
         if data and data.get("interface") and name not in self.update_model.bundles:
             self.updates.bundle(UpdateSource.CHECK, name, data["path"], data["interface"])
 
-    def start_auto_update_all(self):
-        return self._update_all(UpdateSource.STARTUP)
-
     def _on_update_all_bundles(self):
         self._update_all(UpdateSource.MANUAL)
 
@@ -871,6 +866,10 @@ class BundleInterface(UI_BundleInterface, QWidget):
             if isinstance(widget, BundleListItem):
                 widget.render_update(self.update_model.bundles.get(item.data(Qt.ItemDataRole.UserRole)))
 
+    def _refresh_directory(self, directory):
+        if any(Path(data["path"]).resolve() == Path(directory) for data in self._bundle_data.values()):
+            self._load_bundles(force_refresh=True)
+
     def _update_completed(self, result):
         if self.updates.closing or result.target.kind != UpdateKind.BUNDLE:
             return
@@ -878,9 +877,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
         data = self._bundle_data.get(name)
         if not data or result.target.directory != Path(data["path"]).resolve():
             return
-        if result.outcome == UpdateOutcome.APPLIED:
-            self._load_bundles(force_refresh=True)
-        elif result.outcome in (UpdateOutcome.AVAILABLE, UpdateOutcome.CURRENT):
+        if result.outcome in (UpdateOutcome.AVAILABLE, UpdateOutcome.CURRENT):
             for i in range(self.list_widget.count()):
                 item = self.list_widget.item(i)
                 if item.data(Qt.ItemDataRole.UserRole) == name:

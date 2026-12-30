@@ -34,7 +34,6 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Any, Callable
 
 from PySide6.QtCore import (
     QEvent,
@@ -58,8 +57,8 @@ from qfluentwidgets import (
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.desktop.archive_service import ArchiveService
-from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
 from app.desktop.coordinator import ServiceCoordinator
+from app.desktop.startup import StartupFlow
 from app.utils.asset_paths import (
     DEFAULT_APP_LOGO_FILE,
     app_logo_icon,
@@ -80,6 +79,7 @@ from app.view.main_window.geometry import (
 from app.view.main_window.navigation import WindowNavigation
 from app.view.main_window.pages import DesktopPages
 from app.view.main_window.prompts import WindowPrompts
+from app.view.main_window.restart import RestartDialog
 from app.view.main_window.tray import WindowTray
 from app.view.main_window.tutorial import Tutorial
 
@@ -88,12 +88,9 @@ class MainWindow(MSFluentWindow):
 
     def __init__(
         self,
-        loop: asyncio.AbstractEventLoop | None = None,
-        auto_run: bool = False,
-        startup_config_id: str | None = None,
+        loop: asyncio.AbstractEventLoop,
+        dispatcher,
         force_enable_test: bool = False,
-        startup_command_submitter: Callable[[str | None], Any] | None = None,
-        stop_commands: Callable[[], None] | None = None,
     ):
         # 在 super().__init__() 之前初始化可能被 resizeEvent 访问的属性，避免属性不存在错误
         self.background = None
@@ -101,13 +98,6 @@ class MainWindow(MSFluentWindow):
         self.appearance = None
         self.exit_flow = None
         super().__init__()
-        self._loop = loop
-        self._cli_auto_run = bool(auto_run)
-        # 只要 CLI 显式指定了配置，就把后续自动运行绑定到该 ID。自动更新可能
-        # 延迟 direct-run；无效 ID 也应拒绝启动，不能回退运行原配置。
-        self._cli_run_config_id = (startup_config_id or "").strip() or None
-        self._startup_command_submitter = startup_command_submitter
-        self._auto_run_scheduled = False  # 标记是否已调度过启动后自动运行，避免重复触发
         cfg.set(cfg.save_screenshot, False)
         # 高级启动选项（截图/输入方式等）由用户配置持久化，重启后保持生效
 
@@ -118,6 +108,11 @@ class MainWindow(MSFluentWindow):
         # 初始化配置管理器
         multi_config_path = Path.cwd() / "config" / "multi_config.json"
         self.service_coordinator = ServiceCoordinator(multi_config_path)
+        self.startup = StartupFlow(self.service_coordinator, dispatcher)
+        self.restart_dialog = RestartDialog(self, self.startup)
+        self.startup.run_accepted.connect(self.routes.on_task_start)
+        self.startup.notice.connect(signalBus.info_bar_requested)
+        self.startup.exit_requested.connect(self.request_exit)
 
         self.prompts = WindowPrompts(
             self, self.service_coordinator.runtime, self.service_coordinator.view_signals, self.tray
@@ -133,7 +128,7 @@ class MainWindow(MSFluentWindow):
         # 初始化窗口
         self.initWindow()
         self.pages = DesktopPages(
-            self, self.service_coordinator, direct_run=self._cli_auto_run,
+            self, self.service_coordinator,
             developer=force_enable_test,
         )
         self.archive_dialog = ArchiveDialogController(
@@ -151,16 +146,13 @@ class MainWindow(MSFluentWindow):
         # 检查是否有待显示的错误信息（配置加载错误等）
         self.prompts.show_pending(self.service_coordinator.get_pending_error_message())
         self._check_updater_error_file()
-        try:
-            event_loop = self._loop or asyncio.get_event_loop()
-        except RuntimeError:
-            event_loop = None
-        self._hotkey_manager = GlobalHotkeyManager(event_loop)
+        self._hotkey_manager = GlobalHotkeyManager(loop)
         self.exit_flow = WindowExit(
             self, self.service_coordinator, self.pages.monitor.controls, self.archives,
             self.service_coordinator.updates,
             (
-                stop_commands or (lambda: None), self._hotkey_manager.shutdown,
+                dispatcher.begin_shutdown, self.startup.close, self.restart_dialog.close,
+                self._hotkey_manager.shutdown,
                 self.routes.remember, self._remember_geometry, self.prompts.shutdown,
                 self.announcements.shutdown, self.tutorial.shutdown,
                 self.archive_dialog.shutdown, self.tray.close, self.appearance.close,
@@ -175,7 +167,6 @@ class MainWindow(MSFluentWindow):
         # 检测快捷键权限（macOS/Linux）
         self._check_hotkey_permission()
         self._reload_global_hotkeys()
-        self._bootstrap_auto_update_and_run()
         self._apply_auto_minimize_on_startup()
 
         # 程序启动并完成主界面初始化后，如果已开启多资源适配，则执行一次后续操作钩子
@@ -251,15 +242,7 @@ class MainWindow(MSFluentWindow):
             super().dropEvent(event)
             return
         event.acceptProposedAction()
-        setting_interface = self.pages.settings
-        if setting_interface is None:
-            logger.warning("SettingInterface 不存在，无法处理拖入的更新包")
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Settings page is not ready, cannot apply update")
-            )
-            return
-        logger.info("收到拖入的更新包: %s", package)
-        setting_interface.apply_dropped_update_package(package)
+        self.service_coordinator.updates.drop(package)
 
     def switchTo(self, interface: QWidget) -> None:
         """FluentWindow's sidebar entry point."""
@@ -288,7 +271,6 @@ class MainWindow(MSFluentWindow):
     def connectSignalToSlot(self):
         """连接信号到槽函数。"""
         signalBus.title_changed.connect(self.set_title)
-        self.service_coordinator.updates.batch_finished.connect(self._on_update_batch)
         signalBus.desktop_exit_requested.connect(self.request_exit, Qt.ConnectionType.QueuedConnection)
         signalBus.multi_resource_adaptation_enabled.connect(
             self._on_multi_resource_adaptation_enabled
@@ -338,93 +320,6 @@ class MainWindow(MSFluentWindow):
         """配置变更后重新注册全局快捷键。"""
         if self.exit_flow and not self.exit_flow.started:
             self._hotkey_manager.reload()
-
-    def _bootstrap_auto_update_and_run(self) -> None:
-        """启动自动更新并串行等待，更新后再执行自动任务。"""
-        if self.exit_flow and self.exit_flow.started:
-            return
-        from app.utils.version_policy import is_auto_update_permitted
-        if is_auto_update_permitted(
-            config_enabled=bool(cfg.get(cfg.auto_update)),
-            interface=self.service_coordinator.tasks.interface,
-        ) and self.pages.settings.start_auto_update():
-            return
-        self._check_and_start_bundle_update()
-
-    def _schedule_auto_run(self) -> None:
-        """Schedule startup auto-run after the update pipeline finishes."""
-        if self.exit_flow and self.exit_flow.started:
-            return
-        if self.service_coordinator.updates.unavailable:
-            logger.warning("更新未完整恢复，跳过自动运行")
-            return
-        if self._auto_run_scheduled:
-            return
-        should_run = self._cli_auto_run or cfg.get(cfg.run_after_startup)
-        if not should_run:
-            return
-        self._auto_run_scheduled = True
-        self.routes.on_task_start()
-
-        submitter = self._startup_command_submitter
-        if submitter is not None:
-            try:
-                response = submitter(self._cli_run_config_id)
-                if getattr(response, "succeeded", True) is False:
-                    logger.warning(
-                        "Startup run request rejected: status=%s code=%s",
-                        getattr(getattr(response, "status", None), "value", None),
-                        getattr(response, "code", ""),
-                    )
-            except Exception as exc:
-                logger.exception("Failed to submit startup run command", exc_info=exc)
-            return
-
-        async def _start_flow():
-            try:
-                target_id = self._cli_run_config_id
-                if target_id:
-                    started = await self.service_coordinator.run_configuration(
-                        target_id
-                    )
-                    if not started:
-                        logger.warning("Startup configuration could not be run: %s", target_id)
-                    return
-                await self.service_coordinator.runtime.run()
-            except Exception as exc:
-                logger.error("Startup auto-run failed: %s", exc)
-
-        QTimer.singleShot(0, lambda: asyncio.create_task(_start_flow()))
-
-    def _on_update_batch(self, batch):
-        if self.exit_flow.started or batch.source == UpdateSource.CHECK:
-            return
-        if batch.kind == UpdateKind.BUNDLE:
-            if batch.source == UpdateSource.STARTUP:
-                self._schedule_auto_run()
-            return
-        for result in batch.results:
-            if result.outcome == UpdateOutcome.RESTART:
-                accepted = self.pages.settings.trigger_instant_update_prompt(
-                    auto_accept=batch.source == UpdateSource.STARTUP
-                )
-                if accepted:
-                    self.service_coordinator.updates.begin_shutdown()
-                    return
-                self.service_coordinator.updates.resolve_restart(result.target.operation_id)
-        if batch.source == UpdateSource.STARTUP:
-            self._check_and_start_bundle_update()
-
-    def _check_and_start_bundle_update(self):
-        if self.exit_flow.started:
-            return
-        from app.utils.version_policy import is_auto_update_permitted
-        if is_auto_update_permitted(
-            config_enabled=bool(cfg.get(cfg.bundle_auto_update)),
-            interface=self.service_coordinator.tasks.interface,
-        ) and self.pages.bundles.start_auto_update_all():
-            return
-        self._schedule_auto_run()
 
     def _apply_auto_minimize_on_startup(self) -> None:
         """在启动完成后根据配置自动最小化窗口。"""

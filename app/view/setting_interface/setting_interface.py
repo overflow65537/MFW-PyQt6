@@ -5,7 +5,6 @@ MFW-ChainFlow Assistant 设置界面
 """
 
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -70,12 +69,6 @@ from app.utils.asset_paths import (
 )
 from app.utils.crypto import crypto_manager
 from app.utils.hotkey_manager import GlobalHotkeyManager
-from app.utils.install_paths import (
-    prepare_updater_runtime_copy,
-    resolve_install_anchor,
-    resolve_install_root,
-    resolve_updater_paths,
-)
 from app.utils.local_update import (
     AttemptsExceeded,
     pending_update,
@@ -107,7 +100,6 @@ from app.view.setting_interface.widget.proxy_setting_card import ProxySettingCar
 from app.view.setting_interface.widget.slider_setting_card import SliderSettingCard
 from app.view.task_interface.components.list_item import OptionLabel
 from app.widget.notice_message import NoticeMessageBox
-from mfw_cli import FLAG_DIRECT_RUN
 
 _CONTACT_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s，,]+")
 # 检测已经是 Markdown 链接格式的文本： [text](url)
@@ -115,183 +107,6 @@ _MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 # 已是 HTML 超链接（避免误处理 href 内的 URL）
 _HTML_ANCHOR_PATTERN = re.compile(r"<a\s+[^>]*href\s*=", re.IGNORECASE)
 UI_VERSION = getattr(version_meta, "__version__", "v0.0.1")
-
-
-def start_auto_confirm_countdown(
-    dialog: MessageBoxBase,
-    label: BodyLabel,
-    seconds: int,
-    yes_button,
-    template: str,
-    *,
-    logger_prefix: str = "",
-) -> None:
-    """通用的自动确认倒计时工具函数。
-
-    由设置页与主界面复用，避免重复实现。
-    """
-    base_yes_text = yes_button.text() if yes_button else ""
-    prefix = f"{logger_prefix} " if logger_prefix else ""
-    logger.info("%s倒计时开始: %ss, 文案模板=%s", prefix.strip(), seconds, template)
-
-    def tick(remaining: int):
-        if not dialog.isVisible():
-            logger.debug("%s倒计时终止：对话框已关闭", prefix.strip())
-            return
-        label.setText(template.replace("%1", str(remaining)))
-        if yes_button:
-            yes_button.setText(
-                f"{base_yes_text} ({remaining}s)" if remaining >= 0 else base_yes_text
-            )
-        if remaining <= 0:
-            if yes_button:
-                yes_button.setText(base_yes_text)
-            logger.info("%s倒计时结束，自动确认/点击", prefix.strip())
-            dialog.accept()
-            return
-        QTimer.singleShot(1000, lambda: tick(remaining - 1))
-
-    QTimer.singleShot(0, lambda: tick(seconds))
-
-
-def _is_running_with_admin_privileges() -> bool:
-    """检查当前进程是否具有管理员/root 权限。"""
-    if sys.platform.startswith("win32"):
-        try:
-            import ctypes
-
-            return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        except Exception as exc:  # pragma: no cover - admin 检测失败日志仍然有价值
-            logger.error("检查管理员权限失败: %s", exc)
-            return False
-
-    get_euid = getattr(os, "geteuid", None)
-    if callable(get_euid):
-        try:
-            return get_euid() == 0
-        except Exception as exc:  # pragma: no cover - 异常比较罕见
-            logger.error("检查 root 权限失败: %s", exc)
-    return False
-
-
-def _start_windows_process_with_admin(
-    executable: Path,
-    args: list[str],
-    *,
-    working_dir: Path | str,
-) -> None:
-    """使用 ShellExecuteW(runas) 在 Windows 上以管理员权限启动更新器。
-
-    ``working_dir`` 必须是安装根：更新器按 cwd 定位 ``update/new_version``，
-    不可用更新器可执行文件所在目录（``MFWUpdater1/``）。
-    """
-    import ctypes
-    import subprocess as _subprocess
-
-    cmdline = _subprocess.list2cmdline(args)
-    working_dir_str = str(working_dir)
-    result = ctypes.windll.shell32.ShellExecuteW(
-        None, "runas", str(executable), cmdline, working_dir_str, 1
-    )
-    if result <= 32:
-        # ShellExecuteW: 2=SE_ERR_FNF, 5=SE_ERR_ACCESSDENIED
-        if result == 2:
-            raise FileNotFoundError(str(executable))
-        if result == 5:
-            raise PermissionError(str(executable))
-        raise RuntimeError(f"以管理员权限启动更新器失败: ShellExecuteW 返回值 {result}")
-
-
-def launch_updater_process(*extra_args: str) -> None:
-    """启动更新器进程的底层实现，由调用方负责异常处理/提示。"""
-    import os
-    import subprocess
-    import sys
-
-    extra_arg_list = list(extra_args)
-    install_root = resolve_install_root()
-    install_anchor = resolve_install_anchor()
-    # 透传“父进程信息”，供更新器跨平台精确等待主程序完全退出
-    # - parent_pid: 当前进程 PID
-    # - parent_create_time: 防止 PID 复用导致误判
-    # - mfw_exe_path: 若为 frozen，可用于更新器更可靠地识别其它残留实例
-    parent_args: list[str] = []
-    try:
-        parent_pid = os.getpid()
-        parent_args.extend(["--parent-pid", str(parent_pid)])
-        try:
-            import psutil  # type: ignore
-
-            parent_args.extend(
-                ["--parent-create-time", str(psutil.Process(parent_pid).create_time())]
-            )
-        except Exception as exc:
-            logger.debug("获取 parent_create_time 失败，降级为仅透传 PID: %s", exc)
-
-        parent_args.extend(["--mfw-exe-path", str(install_anchor)])
-
-        # 透传当前启动入口名称，便于更新完成后恢复用户自定义的启动文件名。
-        current_entry = (
-            install_anchor
-            if install_anchor.exists()
-            else Path(sys.argv[0]).resolve()
-        )
-        if current_entry.name:
-            parent_args.extend(["--startup-executable-name", current_entry.name])
-    except Exception as exc:
-        logger.debug("构造更新器父进程参数失败（将继续尝试启动更新器）: %s", exc)
-
-    _, resolved_executable = resolve_updater_paths(install_root)
-    if not resolved_executable.is_file():
-        raise FileNotFoundError(str(resolved_executable))
-    if sys.platform.startswith("win32"):
-        args = (
-            ["-update"] + parent_args + ["--shutdown-timeout", "180"] + extra_arg_list
-        )
-        command_line = subprocess.list2cmdline([str(resolved_executable)] + args)
-        cmd = [str(resolved_executable)] + args
-        if _is_running_with_admin_privileges():
-            logger.info(
-                "主程序具有管理员权限，使用管理员方式启动更新程序: %s", command_line
-            )
-            try:
-                _start_windows_process_with_admin(
-                    resolved_executable,
-                    args,
-                    working_dir=install_root,
-                )
-                return
-            except (FileNotFoundError, PermissionError):
-                raise
-            except Exception as exc:
-                logger.warning(
-                    "管理员方式启动更新程序失败，回退为普通启动: %s", exc
-                )
-        logger.info("启动更新程序: %s", command_line)
-    elif sys.platform.startswith(("darwin", "linux")):
-        args = (
-            ["-update"] + parent_args + ["--shutdown-timeout", "180"] + extra_arg_list
-        )
-        command_line = subprocess.list2cmdline([str(resolved_executable)] + args)
-        logger.info("启动更新程序: %s", command_line)
-        cmd = [str(resolved_executable)] + args
-    else:
-        raise NotImplementedError("Unsupported platform")
-
-    try:
-        subprocess.Popen(cmd, cwd=str(install_root))
-    except FileNotFoundError as e:
-        raise FileNotFoundError(str(resolved_executable)) from e
-    except PermissionError as e:
-        raise PermissionError(str(resolved_executable)) from e
-    except OSError as e:
-        # Windows: WinError 2=找不到文件，WinError 5=拒绝访问
-        winerror = getattr(e, "winerror", None)
-        if winerror == 2:
-            raise FileNotFoundError(str(resolved_executable)) from e
-        if winerror == 5:
-            raise PermissionError(str(resolved_executable)) from e
-        raise
 
 
 class SettingInterface(QWidget):
@@ -317,14 +132,11 @@ class SettingInterface(QWidget):
         self,
         service_coordinator: ServiceCoordinator,
         parent=None,
-        *,
-        propagate_direct_run_arg: bool = False,
     ):
         super().__init__(parent=parent)
         self.setObjectName("settingInterface")
         self._service_coordinator = service_coordinator
         self.interface_data = self._service_coordinator.tasks.interface
-        self._propagate_direct_run_arg = bool(propagate_direct_run_arg)
 
         self._license_content = self.interface_data.get("license", "")
         self._github_url = self.interface_data.get(
@@ -334,9 +146,7 @@ class SettingInterface(QWidget):
         self.updates = service_coordinator.updates
         self.update_model = UpdateViewModel(self.updates, self)
         self._shown_operation = None
-        self._updater_started = False
         self._local_update_package: Path | None = None
-        self._restart_update_required: bool = False
         self._update_button_handler: Callable | None = None
         self._last_progress_time: float | None = None
         self._last_downloaded_bytes = 0
@@ -349,34 +159,8 @@ class SettingInterface(QWidget):
         service_coordinator.view_signals.config_changed.connect(self._on_config_changed)
         self.connect_notice_card_clicked()
 
-        self._local_update_package = self._refresh_local_update_package(
-            restart_required=True
-        )
+        self._local_update_package = self._refresh_local_update_package()
         self._render_updates()
-        self._init_update_checker()
-        QTimer.singleShot(0, self._read_and_clear_updater_error)
-
-    def _read_and_clear_updater_error(self) -> None:
-        """读取更新器写入的错误文件，展示后删除。"""
-        error_path = Path.cwd() / "update" / "update_error.json"
-        if not error_path.exists():
-            return
-        try:
-            with open(error_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            error_msg = data.get("error", "Unknown error")
-            logger.error("检测到更新器错误: %s", error_msg)
-            from app.common.signal_bus import signalBus
-
-            signalBus.info_bar_requested.emit("error", error_msg)
-        except Exception as exc:
-            logger.warning("读取更新器错误文件失败: %s", exc)
-        finally:
-            try:
-                error_path.unlink()
-                logger.info("已清除更新器错误文件: %s", error_path)
-            except Exception as exc:
-                logger.warning("清除更新器错误文件失败: %s", exc)
 
     def connect_notice_card_clicked(self):
         # 连接通知卡片的点击事件
@@ -1879,7 +1663,7 @@ class SettingInterface(QWidget):
         current_version = metadata.get("version", "0.0.1")
         path = self._service_coordinator.interface_api.path
         directory = Path(path).resolve().parent if path else None
-        check = self.updates.version(directory, current_version) if directory else None
+        check = self.updates.version(directory, current_version, kind=UpdateKind.PROJECT) if directory else None
         last_version = check.version if check and check.version else current_version
         license_value = metadata.get("license", "None License")
         github = metadata.get("github", metadata.get("url", ""))
@@ -2714,12 +2498,6 @@ class SettingInterface(QWidget):
             return True
         return bool(self.updates.application(source))
 
-    def _init_update_checker(self):
-        skip, reason = self._should_skip_update_checker()
-        if skip or self.update_model.application:
-            return
-        self.updates.application(UpdateSource.CHECK)
-
     def _render_updates(self):
         row = self.update_model.application
         if not row:
@@ -2751,27 +2529,6 @@ class SettingInterface(QWidget):
         elif result.outcome == UpdateOutcome.CANCELLED:
             signalBus.info_bar_requested.emit("info", self.tr("User cancelled"))
 
-    def _should_skip_update_checker(self) -> tuple[bool, str]:
-        """根据自动更新和本地包状态决定是否跳过检查线程。"""
-        if self._is_auto_update_enabled():
-            return True, "自动更新已开启"
-        if self._local_update_package:
-            return True, "检测到本地更新包"
-        return False, ""
-
-    def _is_auto_update_enabled(self) -> bool:
-        """读取配置与资源版本判断是否允许自动更新。"""
-        from app.utils.version_policy import is_auto_update_permitted
-
-        try:
-            config_enabled = bool(cfg.get(cfg.auto_update))
-        except Exception:
-            return False
-        return is_auto_update_permitted(
-            config_enabled=config_enabled,
-            interface=self._get_interface_metadata(),
-        )
-
     def _apply_resource_auto_update_policy(self) -> None:
         """ci/alpha 资源版本禁用自动更新开关，仅保留手动更新。"""
         from app.utils.version_policy import version_disallows_auto_update
@@ -2789,15 +2546,7 @@ class SettingInterface(QWidget):
             else self.tr("Automatically download and apply updates once available")
         )
 
-    def apply_dropped_update_package(self, source_path: Path | str) -> bool:
-        if self._updater_started or self.update_model.application:
-            signalBus.info_bar_requested.emit(
-                "warning", self.tr("Update is already running")
-            )
-            return False
-        return bool(self.updates.application(UpdateSource.DROP, Path(source_path)))
-
-    def _refresh_local_update_package(self, restart_required: bool = True) -> Path | None:
+    def _refresh_local_update_package(self) -> Path | None:
         self._local_update_package = None
         try:
             pending = pending_update()
@@ -2811,19 +2560,13 @@ class SettingInterface(QWidget):
             return None
         if pending:
             self._local_update_package = pending.package
-            self._prepare_instant_update_state(restart_required)
+            self._prepare_instant_update_state()
         return self._local_update_package
 
-    def _prepare_instant_update_state(self, restart_required: bool = True) -> None:
+    def _prepare_instant_update_state(self) -> None:
         """准备立即更新状态：按钮直达更新并同步最新版本提示。"""
-        self._restart_update_required = restart_required
         self._bind_instant_update_button(enable=True)
         self._refresh_update_header()
-
-    def start_auto_update(self) -> bool:
-        if self._refresh_local_update_package():
-            return self.trigger_instant_update_prompt(auto_accept=True)
-        return self._start_resource_update(UpdateSource.STARTUP)
 
     def _on_update_check_result(self, result):
         if result.outcome != UpdateOutcome.AVAILABLE or not result.version:
@@ -2836,11 +2579,9 @@ class SettingInterface(QWidget):
             "info", self.tr("New version available: ") + result.version
         )
         if result.release_note:
-            self._save_release_note(result.version, result.release_note)
+            self._save_release_note(result.target.project, result.version, result.release_note)
 
-    def _save_release_note(self, version: str, content: str):
-        """保存更新日志到文件"""
-        project_name = self._get_project_name()
+    def _save_release_note(self, project_name, version: str, content: str):
         saved_path = save_release_note(project_name, version, content)
         if saved_path is not None:
             logger.info("更新日志已保存到: %s", saved_path)
@@ -2851,8 +2592,8 @@ class SettingInterface(QWidget):
 
     def _on_update_start_clicked(self):
         """点击开始更新"""
-        if self._refresh_local_update_package(restart_required=True):
-            self._handle_instant_update()
+        if self._refresh_local_update_package():
+            self.updates.install_requested.emit()
             return
         if not self._start_resource_update() and self._github_url:
             QDesktopServices.openUrl(QUrl(self._github_url))
@@ -2862,7 +2603,7 @@ class SettingInterface(QWidget):
 
     def _on_instant_update_clicked(self):
         """立即更新"""
-        self._handle_instant_update()
+        self.updates.install_requested.emit()
 
     def _on_reset_task_layout_clicked(self):
         """将任务页三栏布局恢复为默认 1:1:1。"""
@@ -2885,184 +2626,8 @@ class SettingInterface(QWidget):
             )
             return
 
-        self._restart_update_required = True
         signalBus.info_bar_requested.emit("info", self.tr("Starting Reset Resource"))
         self._start_resource_update(UpdateSource.RESET)
-
-    def _handle_instant_update(
-        self, *, auto_accept: bool = False
-    ) -> None:
-        """弹框确认后启动外部更新器。"""
-        if self.updates.closing:
-            return False
-        if not self._prompt_instant_update(auto_accept=auto_accept) or self.updates.closing:
-            self._bind_instant_update_button()
-            return
-
-        if self._updater_started:
-            logger.info("更新程序已启动，忽略重复调用。")
-            return
-
-        self._updater_started = True
-
-        import sys
-
-        try:
-            if sys.platform.startswith(("win32", "darwin", "linux")):
-                install_root = resolve_install_root()
-                renamed, updater_copy_dir = prepare_updater_runtime_copy(install_root)
-                if not renamed:
-                    logger.info(
-                        "正式更新器目录不存在，跳过重命名，将尝试启动: %s",
-                        updater_copy_dir,
-                    )
-        except PermissionError as e:
-            self._updater_started = False
-            logger.error("重命名更新器权限不足: %s", e)
-            signalBus.info_bar_requested.emit(
-                "error",
-                self.tr(
-                    "Access denied while preparing the updater: {}. Please check file permissions or run as administrator."
-                ).format(str(e)),
-            )
-            self._bind_instant_update_button()
-            return
-        except Exception as e:
-            self._updater_started = False
-            logger.error(f"重命名更新程序失败: {e}")
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Failed to rename updater: {}").format(str(e))
-            )
-            self._bind_instant_update_button()
-            return
-
-        try:
-            updater_started = self._start_updater()
-        except Exception as e:
-            self._updater_started = False
-            logger.error(f"启动更新程序失败: {e}")
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Failed to start updater: {}").format(str(e))
-            )
-            self._bind_instant_update_button()
-            return
-        if not updater_started:
-            self._updater_started = False
-            self._bind_instant_update_button()
-            return
-        from PySide6.QtWidgets import QApplication
-
-        app = QApplication.instance()
-        if app is not None:
-            QTimer.singleShot(0, app.quit)
-
-    def trigger_instant_update_prompt(self, auto_accept: bool = False) -> bool:
-        if self.updates.closing:
-            return False
-        if not self._refresh_local_update_package():
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Update package not found, please try updating again.")
-            )
-            self._bind_start_button()
-            return False
-        self._handle_instant_update(auto_accept=auto_accept)
-        return self._updater_started
-
-    def _prompt_instant_update(self, *, auto_accept: bool = False) -> bool:
-        """显示立即更新确认框，可选自动确认倒计时，父级指向主界面。"""
-        parent = self.window() or self
-        dialog = MessageBoxBase(parent)
-        dialog.widget.setMinimumWidth(420)
-        dialog.yesButton.setText(self.tr("Update now"))
-        dialog.cancelButton.setText(self.tr("Cancel"))
-
-        title_text = (
-            self.tr("Restart required to update")
-            if self._restart_update_required
-            else self.tr("Update package detected")
-        )
-        desc_text = (
-            self.tr("Hot update is unavailable. A restart update is required. Proceed?")
-            if self._restart_update_required
-            else self.tr(
-                "Found a downloaded update package. Do you want to launch the updater now?"
-            )
-        )
-
-        title = BodyLabel(title_text, dialog)
-        title.setStyleSheet("font-weight: 600;")
-        desc = BodyLabel(desc_text, dialog)
-        desc.setWordWrap(True)
-
-        dialog.viewLayout.addWidget(title)
-        dialog.viewLayout.addSpacing(6)
-        dialog.viewLayout.addWidget(desc)
-
-        if auto_accept:
-            logger.info("立即更新弹窗启用倒计时 10s（auto_accept=True）")
-            countdown_label = BodyLabel("", dialog)
-            countdown_label.setWordWrap(True)
-            dialog.viewLayout.addSpacing(4)
-            dialog.viewLayout.addWidget(countdown_label)
-            self._start_auto_confirm_countdown(
-                dialog,
-                countdown_label,
-                10,
-                self.tr("Auto updating in %1 s"),
-                dialog.yesButton,
-            )
-
-        result = dialog.exec()
-        return result == QDialog.DialogCode.Accepted
-
-    def _start_auto_confirm_countdown(
-        self,
-        dialog: MessageBoxBase,
-        label: BodyLabel,
-        seconds: int,
-        template: str,
-        yes_button,
-    ) -> None:
-        """通用的自动确认倒计时，委托给模块级工具函数实现。"""
-        start_auto_confirm_countdown(
-            dialog,
-            label,
-            seconds,
-            yes_button,
-            template,
-            logger_prefix="立即更新",
-        )
-
-    def _start_updater(self) -> bool:
-        """启动更新程序（允许更新器自行显示界面）。"""
-        try:
-            extra_args = [FLAG_DIRECT_RUN] if self._propagate_direct_run_arg else []
-            launch_updater_process(*extra_args)
-            return True
-        except FileNotFoundError as e:
-            logger.error("更新器未找到，无法启动: %s", e)
-            signalBus.info_bar_requested.emit(
-                "error",
-                self.tr(
-                    "Updater not found: {}. Please ensure the MFWUpdater folder exists in the installation directory."
-                ).format(str(e)),
-            )
-            return False
-        except PermissionError as e:
-            logger.error("启动更新器权限不足: %s", e)
-            signalBus.info_bar_requested.emit(
-                "error",
-                self.tr(
-                    "Access denied while starting the updater: {}. Please check file permissions or run as administrator."
-                ).format(str(e)),
-            )
-            return False
-        except Exception as e:
-            logger.error(f"启动更新程序失败: {e}")
-            signalBus.info_bar_requested.emit(
-                "error", self.tr("Failed to start updater: {}").format(str(e))
-            )
-            return False
 
     def _on_download_progress(self, downloaded: int, total: int):
         """下载进度回调"""

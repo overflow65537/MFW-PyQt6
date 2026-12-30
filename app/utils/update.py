@@ -38,7 +38,6 @@ from PySide6.QtCore import QThread, Signal, SignalInstance
 from requests import HTTPError, Response
 
 from app.common.config import Config, cfg
-from app.common.signal_bus import signalBus
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.desktop.contracts import (
     UpdateKind,
@@ -1145,8 +1144,6 @@ class Update(BaseUpdate):
             logger.warning("%s: %s", message, bundle)
             self._fail(message, "warning")
             return
-        self._emit_info_bar("success", self.tr("Update applied successfully"))
-        signalBus.coordinator_reinit_requested.emit()
         self._report(UpdateOutcome.APPLIED)
 
     def _install_hotfix(self, bundle: Path, staged: Path, backup: Path) -> None:
