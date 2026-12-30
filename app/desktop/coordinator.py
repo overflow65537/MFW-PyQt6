@@ -58,10 +58,6 @@ class _RunnerUiSignalBridge(QObject):
     def forward_focus_modal(self, message: str):
         signalBus.focus_modal.emit(message)
 
-    @Slot(dict)
-    def forward_controller_setup_hint_requested(self, payload: dict):
-        signalBus.controller_setup_hint_requested.emit(payload)
-
 
 class _CoreUiSignalBridge(QObject):
     """将编辑器的状态转发给视图。"""
@@ -783,10 +779,6 @@ class ServiceCoordinator:
             (events.focus_notification, bridge.forward_focus_notification),
             (events.focus_dialog, bridge.forward_focus_dialog),
             (events.focus_modal, bridge.forward_focus_modal),
-            (
-                events.controller_setup_hint_requested,
-                bridge.forward_controller_setup_hint_requested,
-            ),
         )
 
     def _connect_runtime_context(self, context: RuntimeContext) -> None:

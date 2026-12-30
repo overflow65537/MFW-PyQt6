@@ -672,3 +672,6 @@ class MonitorInterface(QWidget):
         device_x = max(0, min(device_x, target_width - 1))
         device_y = max(0, min(device_y, target_height - 1))
         return device_x, device_y
+
+    def tutorial_anchor(self, key):
+        return self if key == "main" else None

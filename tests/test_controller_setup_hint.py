@@ -4,7 +4,7 @@ import unittest
 from PySide6.QtWidgets import QApplication
 
 from app.desktop.preflight import controller_hint
-from app.view.main_window.main_window import MainWindow
+from app.view.main_window.tutorial import Tutorial
 
 
 class _FakeWindow:
@@ -76,7 +76,7 @@ class ControllerSetupHintTests(unittest.TestCase):
         )
 
     def test_hint_message_prefers_controller_display_name(self):
-        message = MainWindow._controller_setup_hint_message(
+        message = Tutorial.hint_message(
             _FakeWindow(),
             {
                 "controller_name": "adb",

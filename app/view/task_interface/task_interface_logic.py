@@ -6,6 +6,7 @@ from qfluentwidgets import (
 )
 
 from app.common.signal_bus import signalBus
+from app.common.constants import _CONTROLLER_
 from app.view.task_interface.task_interface_ui import UI_TaskInterface
 
 
@@ -124,3 +125,14 @@ class TaskInterface(UI_TaskInterface, QWidget):
 
     def snapshot_log_images(self):
         return self.log_output_widget.snapshot_images()
+
+    def tutorial_anchor(self, key):
+        if key == "controller":
+            row = self.task_info.task_list.select_item(_CONTROLLER_)
+            return row if row and row.isVisible() else self.task_info
+        return {
+            "main": self.main_splitter,
+            "config": self.config_selection,
+            "tasks": self.task_info,
+            "archive": self.log_output_widget.generate_log_zip_button,
+        }.get(key)

@@ -769,3 +769,6 @@ class ScheduleInterface(QWidget):
         normalized_level = (level or "info").lower()
         signalBus.info_bar_requested.emit(normalized_level, message)
         logger.info("[Schedule][%s] %s", normalized_level.upper(), message)
+
+    def tutorial_anchor(self, key):
+        return self.scroll_content if key == "main" else None

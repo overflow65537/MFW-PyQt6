@@ -88,6 +88,18 @@ class WindowNavigation(QObject):
         if user_navigation:
             self.visited.emit()
 
+    def is_current(self, key):
+        return (
+            key in self._pages
+            and self.window.stackedWidget.currentWidget() is self._pages[key]
+        )
+
+    def tutorial_anchor(self, page, key):
+        widget = self._pages.get(page)
+        if widget is not None:
+            return widget.tutorial_anchor(key)
+        return None
+
     def on_task_start(self):
         if self.window.stackedWidget.currentWidget() is self._pages.get("home"):
             self.open("task")

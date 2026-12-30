@@ -31,31 +31,20 @@ MFW-ChainFlow Assistant 主界面
 
 
 import asyncio
-import hashlib
 import json
 import sys
 import threading
 
-from collections import OrderedDict
 from pathlib import Path
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 from PySide6.QtCore import (
     QEvent,
     QSize,
     QTimer,
     Qt,
-    QPoint,
-    QRect,
-    QRectF,
-    Signal,
 )
 from PySide6.QtGui import (
-    QPainter,
-    QColor,
-    QPen,
-    QPainterPath,
     QDragEnterEvent,
     QDragMoveEvent,
     QDropEvent,
@@ -93,129 +82,24 @@ from app.view.setting_interface.setting_interface import (
 from app.view.test_interface.test_interface import TestInterface
 from app.view.bundle_interface.bundle_interface import BundleInterface
 from app.common.config import cfg
-from app.common.constants import _CONTROLLER_
 from app.common.signal_bus import signalBus
 from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, app_logo_icon, resolve_window_icon
 from app.utils.hotkey_manager import GlobalHotkeyManager
 from app.utils.logger import logger
 from app.utils.local_update import path_is_update_archive_readable
 from app.desktop.coordinator import ServiceCoordinator
-from app.widget.notice_message import NoticeMessageBox, DelayedCloseNoticeMessageBox
 from app.desktop.archive_service import ArchiveService
 from app.view.main_window.archive import ArchiveDialogController
 
 
-class TutorialHighlightOverlay(QWidget):
-    """覆盖层：突出显示目标控件并附加文字说明。"""
-
-    closed = Signal()
-
-    _HOLE_MARGIN = 6
-    _LABEL_MAX_WIDTH = 300
-
-    def __init__(self, parent, target_widget):
-        super().__init__(parent)
-        self._target_widget = target_widget
-        self._highlight_rect = QRect()
-        self._instruction_label = BodyLabel(self)
-        self._instruction_label.setWordWrap(True)
-        self._instruction_label.setStyleSheet(
-            "color: white; background: transparent; font-size: 12px;"
-        )
-        self._instruction_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self._instruction_label.setMargin(4)
-        self._instruction_label.setMaximumWidth(self._LABEL_MAX_WIDTH)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowFlags(Qt.WindowType.Widget | Qt.WindowType.FramelessWindowHint)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def set_message(self, message: str):
-        self._instruction_label.setText(message)
-
-    def showEvent(self, event):
-        parent = self.parentWidget()
-        if parent:
-            self.resize(parent.size())
-        self.raise_()
-        self._update_geometry()
-        super().showEvent(event)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._update_geometry()
-
-    def _update_geometry(self):
-        if not self._target_widget or not self._target_widget.isVisible():
-            self._highlight_rect = QRect()
-            self._instruction_label.hide()
-            self.update()
-            return
-
-        global_top_left = self._target_widget.mapToGlobal(QPoint(0, 0))
-        top_left = self.mapFromGlobal(global_top_left)
-        highlight = QRect(top_left, self._target_widget.size())
-        highlight = highlight.adjusted(
-            -self._HOLE_MARGIN,
-            -self._HOLE_MARGIN,
-            self._HOLE_MARGIN,
-            self._HOLE_MARGIN,
-        )
-        self._highlight_rect = highlight
-        label_width = min(self._LABEL_MAX_WIDTH, max(highlight.width(), 220))
-        label_height = self._instruction_label.sizeHint().height()
-
-        label_x = max(8, min(highlight.left(), self.width() - label_width - 8))
-        label_y = highlight.bottom() + 10
-        if label_y + label_height > self.height() - 8:
-            label_y = highlight.top() - 10 - label_height
-        label_y = max(8, label_y)
-
-        self._instruction_label.setGeometry(label_x, label_y, label_width, label_height)
-        self._instruction_label.show()
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        path = QPainterPath()
-        path.setFillRule(Qt.FillRule.OddEvenFill)
-        path.addRect(QRectF(self.rect()))
-        if self._highlight_rect.isValid():
-            path.addRoundedRect(QRectF(self._highlight_rect), 8, 8)
-        painter.fillPath(path, QColor(0, 0, 0, 160))
-        if self._highlight_rect.isValid():
-            painter.setPen(QPen(QColor(255, 255, 255, 200), 2))
-            painter.drawRoundedRect(self._highlight_rect, 8, 8)
-        painter.end()
-
-    def mousePressEvent(self, event):
-        self.close()
-        event.accept()
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape:
-            self.close()
-        else:
-            super().keyPressEvent(event)
-
-    def closeEvent(self, event):
-        self.closed.emit()
-        super().closeEvent(event)
-
-
-@dataclass
-class TutorialStep:
-    target_getter: Callable[[], QWidget | None]
-    message: str
-    interface_getter: Callable[[], QWidget | None] | None = None
+from app.view.main_window.announcements import Announcements
+from app.view.main_window.tutorial import Tutorial
 
 
 ENABLE_TEST_INTERFACE_PAGE = cfg.get(cfg.enable_test_interface_page)
 
 
 class MainWindow(MSFluentWindow):
-
-    _TUTORIAL_PAGE_SWITCH_DELAY_MS = 500
 
     def __init__(
         self,
@@ -229,8 +113,6 @@ class MainWindow(MSFluentWindow):
         self.background = None
         self.tray = None
         self.appearance = None
-        self._tutorial_overlay = None
-        self._controller_hint_overlay = None
         self._shutdown_overlay = None
         self._shutdown_indicator = None
         self._shutdown_label = None
@@ -257,11 +139,6 @@ class MainWindow(MSFluentWindow):
         self._auto_run_scheduled = False  # 标记是否已调度过启动后自动运行，避免重复触发
         self._setting_update_completed = False  # 设置更新是否完成
         self._bundle_update_in_progress = False  # bundle 更新是否正在进行
-        self._tutorial_steps: list[TutorialStep] = []
-        self._tutorial_index = 0
-        self._tutorial_any_step_shown = False
-        self._tutorial_pending = False
-        # _tutorial_overlay 已在 super().__init__() 之前初始化
 
         cfg.set(cfg.save_screenshot, False)
         # 高级启动选项（截图/输入方式等）由用户配置持久化，重启后保持生效
@@ -269,18 +146,18 @@ class MainWindow(MSFluentWindow):
         self.appearance = WindowTheme(self)
         self.tray = WindowTray(self)
         self.routes = WindowNavigation(self, super().switchTo)
-        self.routes.visited.connect(self._on_user_navigation)
 
         # 初始化配置管理器
         multi_config_path = Path.cwd() / "config" / "multi_config.json"
         self.service_coordinator = ServiceCoordinator(multi_config_path)
 
-        self._announcement_pending_show = False
-        # 多资源适配开启时：公告功能彻底关闭（不加载、不比对、不自动弹窗、无入口）
-        self._announcement_enabled = not bool(cfg.get(cfg.multi_resource_adaptation))
+        self.announcements = Announcements(self, self.service_coordinator.interface_api)
+        self.tutorial = Tutorial(
+            self, self.routes, self.service_coordinator.runtime, self.service_coordinator.view_signals
+        )
+        self.announcements.ready.connect(self.tutorial.start)
         self.archives = ArchiveService(Path.cwd(), self)
 
-        self._init_announcement()
 
         # 初始化窗口
         self.initWindow()
@@ -344,7 +221,7 @@ class MainWindow(MSFluentWindow):
         if cfg.get(cfg.multi_resource_adaptation):
             self.routes.show_bundles(self.BundleInterface, self.tr("Bundle"))
         else:
-            self.routes.add_announcement(self.tr("Announcement"), self._on_announcement_button_clicked)
+            self.routes.add_announcement(self.tr("Announcement"), self.announcements.show)
         self.routes.add(
             "setting", self.SettingInterface, FIF.SETTING, self.tr("Setting"),
             position=NavigationItemPosition.BOTTOM,
@@ -353,7 +230,7 @@ class MainWindow(MSFluentWindow):
 
         # 添加导航项
         self.splashScreen.finish()
-        self._maybe_show_pending_announcement()
+        self.announcements.schedule()
 
         # 连接公共信号
         self.connectSignalToSlot()
@@ -471,9 +348,6 @@ class MainWindow(MSFluentWindow):
         """FluentWindow's sidebar entry point."""
         self.routes.open(interface, user_navigation=True)
 
-    def _on_user_navigation(self):
-        self._maybe_start_pending_tutorial_on_user_navigation(user_initiated=True)
-
     def _start_tasks_from_dashboard(self) -> None:
         if self.run_controls.start() is not None:
             self.routes.on_task_start()
@@ -558,116 +432,17 @@ class MainWindow(MSFluentWindow):
         signalBus.focus_dialog.connect(self._on_focus_dialog)
         signalBus.focus_modal.connect(self._on_focus_modal)
         self.MonitorInterface.feed.open_requested.connect(self.routes.open_monitor)
-        signalBus.controller_setup_hint_requested.connect(
-            self._on_controller_setup_hint_requested
-        )
         signalBus.desktop_exit_requested.connect(self.close, Qt.ConnectionType.QueuedConnection)
         self.service_coordinator.runtime.set_confirmation_handler(
             self._on_resource_run_confirmation_requested
         )
-        signalBus.tutorial_replay_requested.connect(self._replay_tutorial_sequence)
         # 多资源适配启用后，将 BundleInterface 添加到导航栏
         signalBus.multi_resource_adaptation_enabled.connect(
             self._on_multi_resource_adaptation_enabled
         )
 
-    def _resolve_controller_task_row_widget(self) -> QWidget | None:
-        """任务列表中「控制器」所在行，用于遮罩框选。"""
-        task_interface = getattr(self, "TaskInterface", None)
-        task_list = getattr(getattr(task_interface, "task_info", None), "task_list", None)
-        if not task_list:
-            return None
-        for i in range(task_list.count()):
-            li = task_list.item(i)
-            widget = task_list.itemWidget(li)
-            row_item = getattr(widget, "item", None)
-            if (
-                widget is not None
-                and row_item is not None
-                and getattr(row_item, "item_id", None) == _CONTROLLER_
-            ):
-                return widget
-        return None
-
-    def _dismiss_controller_hint_overlay(self) -> None:
-        overlay = getattr(self, "_controller_hint_overlay", None)
-        if overlay is None:
-            return
-        try:
-            overlay.closed.disconnect(self._on_controller_hint_overlay_closed)
-        except TypeError:
-            pass
-        overlay.close()
-        self._controller_hint_overlay = None
-
-    def _on_controller_hint_overlay_closed(self) -> None:
-        self._controller_hint_overlay = None
-
-    def _controller_setup_hint_message(self, payload: dict) -> str:
-        controller_name = str(
-            payload.get("controller_display_name")
-            or payload.get("controller_name", "")
-            or ""
-        ).strip()
-        if not controller_name:
-            controller_name = self.tr("(empty)")
-
-        supported = payload.get("supported_controllers", [])
-        if isinstance(supported, str):
-            supported_names = [supported.strip()] if supported.strip() else []
-        elif isinstance(supported, list):
-            supported_names = [
-                str(item or "").strip()
-                for item in supported
-                if str(item or "").strip()
-            ]
-        else:
-            supported_names = []
-        supported_text = ", ".join(supported_names) if supported_names else self.tr("(none)")
-
-        return self.tr(
-            "Controller information is missing. Verify that {controller} is the expected controller.\nSupported controllers in the current resource: {controllers}"
-        ).format(
-            controller=controller_name,
-            controllers=supported_text,
-        )
-
-    def _on_controller_setup_hint_requested(self, payload: dict) -> None:
-        """控制器配置未就绪时，复用首次引导同款遮罩指向控制器。"""
-        self.routes.open("task")
-
-        def _present_overlay() -> None:
-            task_interface = getattr(self, "TaskInterface", None)
-            task_list = getattr(getattr(task_interface, "task_info", None), "task_list", None)
-            if task_list and hasattr(task_list, "select_item"):
-                task_list.select_item(_CONTROLLER_)
-
-            target = self._resolve_controller_task_row_widget()
-            task_info = getattr(task_interface, "task_info", None)
-            if (not target or not target.isVisible()) and task_info is not None:
-                target = task_info
-
-            if not target or not target.isVisible():
-                logger.warning("控制器引导遮罩：未找到有效目标控件，已跳过")
-                return
-
-            self._dismiss_controller_hint_overlay()
-            overlay = TutorialHighlightOverlay(self, target)
-            overlay.set_message(self._controller_setup_hint_message(payload))
-            overlay.closed.connect(self._on_controller_hint_overlay_closed)
-            overlay.show()
-            self._controller_hint_overlay = overlay
-
-        QTimer.singleShot(120, _present_overlay)
-
-    def _on_multi_resource_adaptation_enabled(self) -> None:
-        """响应设置页开启多资源适配的信号，将 BundleInterface 添加到导航栏。"""
-        self._announcement_enabled = False
-        self._announcement_pending_show = False
-        self._announcement_content = {}
-        self._pending_announcement_sections = []
-        self._announcement_signature = ""
-        self._current_welcome_text = ""
+    def _on_multi_resource_adaptation_enabled(self):
+        self.announcements.disable()
         self.routes.show_bundles(self.BundleInterface, self.tr("Bundle"))
 
     def _check_hotkey_permission(self):
@@ -714,410 +489,6 @@ class MainWindow(MSFluentWindow):
     def _invoke_in_ui(self, func):
         """在 UI 线程异步执行回调。"""
         QTimer.singleShot(0, self, func)
-
-    def _init_announcement(self):
-        self._announcement_title = self.tr("Announcement")
-        self._announcement_content: Dict[str, str] = {}
-        self._announcement_empty_hint = self.tr(
-            "There is no announcement at the moment."
-        )
-        self._pending_announcement_sections: list[tuple[str, str]] = []
-        self._announcement_signature = ""
-        self._current_welcome_text = ""
-        self._current_welcome_md5 = ""
-
-        # 公告功能被禁用时（多资源适配开启），彻底跳过加载/比对/自动弹窗
-        if not getattr(self, "_announcement_enabled", True):
-            self._announcement_pending_show = False
-            return
-
-        self._refresh_announcement_sections()
-        # 启动时根据“总公告签名”比对（welcome + resource/announcement/*.md）决定是否自动弹出
-        if (
-            self._announcement_content
-            and self._is_announcement_mismatch()
-            and self._is_welcome_announcement_auto_show_permitted()
-        ):
-            # 公告内容不一致，在界面准备好后弹出对话框
-            # 注意：此时不更新配置，只有在用户关闭对话框时才更新
-            self._announcement_pending_show = True
-        elif self._announcement_content and not self._is_welcome_announcement_auto_show_permitted():
-            logger.info("CI 资源版本，跳过 welcome 公告自动弹窗")
-
-    def _compute_text_md5(self, text: str) -> str:
-        """计算文本的 MD5（用于 welcome 公告变更判断），为空返回空字符串。"""
-        if not text:
-            return ""
-        return hashlib.md5(text.encode("utf-8")).hexdigest()
-
-    def _get_stored_welcome_md5(self) -> str:
-        """读取已保存的 welcome MD5（不做兼容迁移；用于新存储格式）。"""
-        raw_value = cfg.get(cfg.announcement) or ""
-        if not raw_value:
-            return ""
-
-        try:
-            parsed = json.loads(raw_value)
-        except json.JSONDecodeError:
-            return ""
-
-        if isinstance(parsed, dict):
-            # 新版：只存 welcome_md5
-            welcome_md5 = parsed.get("welcome_md5") or parsed.get("welcomeMd5")
-            if isinstance(welcome_md5, str) and welcome_md5:
-                return welcome_md5
-            return ""
-
-        return ""
-
-    def _get_stored_announcement_signature(self) -> str:
-        """读取已保存的“总公告签名”，兼容旧版 welcome-only 格式。"""
-        raw_value = cfg.get(cfg.announcement) or ""
-        if not raw_value:
-            return ""
-        try:
-            parsed = json.loads(raw_value)
-        except json.JSONDecodeError:
-            # 旧版：直接存 welcome 文本
-            return ""
-        if isinstance(parsed, dict):
-            sig = parsed.get("sig") or parsed.get("signature")
-            return str(sig) if isinstance(sig, str) else ""
-        # 旧版 list/tuple 格式不包含总签名
-        return ""
-
-    def _compute_announcement_signature(self, sections: list[tuple[str, str]]) -> str:
-        """计算公告总内容签名（用于判断是否需要弹窗）。"""
-        try:
-            payload = json.dumps(
-                sections,
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-        except TypeError:
-            payload = repr(sections)
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-    def _get_current_announcement_signature(self) -> str:
-        return getattr(self, "_announcement_signature", "") or ""
-
-    def _is_announcement_mismatch(self) -> bool:
-        """判断当前公告（总内容）是否与已保存记录不一致。"""
-        current_sig = self._get_current_announcement_signature()
-        if not current_sig:
-            return False
-
-        # 本次更新强制弹一次：旧格式没有 welcome_md5，直接判定不一致
-        stored_welcome_md5 = self._get_stored_welcome_md5()
-        if not stored_welcome_md5:
-            return True
-
-        stored_sig = self._get_stored_announcement_signature()
-        if stored_sig:
-            return stored_sig != current_sig
-
-        # 兼容旧版：仅比较 welcome（使用 MD5，不保存 welcome 原文）
-        current_welcome_md5 = getattr(self, "_current_welcome_md5", "") or ""
-        if (
-            stored_welcome_md5
-            and current_welcome_md5
-            and stored_welcome_md5 != current_welcome_md5
-        ):
-            return True
-
-        has_non_welcome_sections = any(
-            title != self.tr("Welcome")
-            for title, _ in (self._pending_announcement_sections or [])
-        )
-        return bool(has_non_welcome_sections)
-
-    def _refresh_announcement_sections(self) -> None:
-        """重新读取欢迎信息和 resource/announcement.md，更新公告内容。"""
-        welcome_content = self.service_coordinator.tasks.interface.get("welcome", "")
-        sections: list[tuple[str, str]] = []
-        if welcome_content:
-            sections.append((self.tr("Welcome"), welcome_content))
-        sections.extend(self._load_resource_announcements())
-        if sections:
-            ordered_content = OrderedDict((title, body) for title, body in sections)
-            self.set_announcement_content(self._announcement_title, ordered_content)
-        else:
-            self.set_announcement_content(self._announcement_title, {})
-        self._pending_announcement_sections = sections
-        self._announcement_signature = self._compute_announcement_signature(sections)
-        self._current_welcome_text = welcome_content
-        self._current_welcome_md5 = self._compute_text_md5(welcome_content or "")
-
-    def _load_resource_announcements(self) -> list[tuple[str, str]]:
-        """按名称顺序读取 resource/announcement 目录下的 Markdown 文件。"""
-        announcement_dir = Path.cwd() / "resource" / "announcement"
-        if not announcement_dir.is_dir():
-            return []
-        sections = []
-        for file_path in sorted(announcement_dir.glob("*.md")):
-            try:
-                raw_text = file_path.read_text(encoding="utf-8")
-            except Exception:
-                logger.warning("加载公告文件失败: %s", file_path)
-                continue
-            content = raw_text.strip()
-            if not content:
-                continue
-            title = self._extract_markdown_title(content) or file_path.stem
-            sections.append((title, content))
-        return sections
-
-    def _extract_markdown_title(self, content: str) -> str | None:
-        """从 Markdown 内容中提取第一个标题，作为章节名称。"""
-        for line in content.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                title = stripped.lstrip("#").strip()
-                if title:
-                    return title
-        return None
-
-    def _is_welcome_announcement_auto_show_permitted(self) -> bool:
-        from app.utils.version_policy import is_welcome_announcement_auto_show_permitted
-
-        interface = self.service_coordinator.tasks.interface
-        return is_welcome_announcement_auto_show_permitted(interface=interface)
-
-    def _maybe_show_pending_announcement(self):
-        """在主界面完成初始化后延迟展示公告对话框。"""
-        # 公告功能被禁用时（多资源适配开启），跳过公告但仍可展示首次教程
-        if not getattr(self, "_announcement_enabled", True):
-            QTimer.singleShot(0, self._begin_tutorial_after_announcement)
-            return
-        if not self._is_welcome_announcement_auto_show_permitted():
-            self._announcement_pending_show = False
-            QTimer.singleShot(0, self._maybe_start_tutorial_for_no_announcement)
-            return
-        if self._announcement_pending_show:
-            self._announcement_pending_show = False
-            QTimer.singleShot(
-                0, lambda: self._on_announcement_button_clicked(auto_show=True)
-            )
-        else:
-            QTimer.singleShot(0, self._maybe_start_tutorial_for_no_announcement)
-
-    def _maybe_start_tutorial_for_no_announcement(self):
-        self._begin_tutorial_after_announcement()
-
-    def _defer_tutorial_until_task_visit(self) -> None:
-        """标记待播放教程，等用户主动切换页面后再展示。"""
-        if cfg.get(cfg.special_task_tutorial_shown):
-            return
-        self._tutorial_pending = True
-
-    def _begin_tutorial_after_announcement(self) -> None:
-        """公告流程结束后：自动切到任务页并播放教程。"""
-        if cfg.get(cfg.special_task_tutorial_shown):
-            return
-        if self._tutorial_overlay:
-            return
-        task_interface = getattr(self, "TaskInterface", None)
-        if task_interface is not None:
-            self.routes.open(task_interface)
-        self._tutorial_pending = False
-        QTimer.singleShot(
-            self._TUTORIAL_PAGE_SWITCH_DELAY_MS, self._start_tutorial_sequence
-        )
-
-    def _maybe_start_pending_tutorial_on_user_navigation(
-        self, *, user_initiated: bool = False
-    ) -> None:
-        if not user_initiated:
-            return
-        if not self._tutorial_pending:
-            return
-        if cfg.get(cfg.special_task_tutorial_shown):
-            self._tutorial_pending = False
-            return
-        self._tutorial_pending = False
-        QTimer.singleShot(
-            self._TUTORIAL_PAGE_SWITCH_DELAY_MS, self._start_tutorial_sequence
-        )
-
-    def _build_tutorial_steps(self) -> list[TutorialStep]:
-        def get_task_interface():
-            return getattr(self, "TaskInterface", None)
-
-        def get_monitor_interface():
-            return getattr(self, "MonitorInterface", None)
-
-        def get_schedule_interface():
-            return getattr(self, "ScheduleInterface", None)
-
-        def get_task_main_area():
-            task_interface = get_task_interface()
-            return getattr(task_interface, "main_splitter", None)
-
-        def get_config_area():
-            task_interface = get_task_interface()
-            return getattr(task_interface, "config_selection", None)
-
-        def get_task_area():
-            task_interface = get_task_interface()
-            return getattr(task_interface, "task_info", None)
-
-        def get_monitor_main_area():
-            return get_monitor_interface()
-
-        def get_schedule_main_area():
-            schedule = get_schedule_interface()
-            return getattr(schedule, "scroll_content", None)
-
-        def get_log_button():
-            log_widget = getattr(get_task_interface(), "log_output_widget", None)
-            return getattr(log_widget, "generate_log_zip_button", None)
-
-        return [
-            TutorialStep(
-                target_getter=get_task_main_area,
-                message=self.tr(
-                    "This is the Task page. Here you can manage configurations, "
-                    "set up tasks, and start runs."
-                ),
-                interface_getter=get_task_interface,
-            ),
-            TutorialStep(
-                target_getter=get_config_area,
-                message=self.tr(
-                    "This is the configuration area. Each configuration maps to different task sets."
-                ),
-                interface_getter=get_task_interface,
-            ),
-            TutorialStep(
-                target_getter=get_task_area,
-                message=self.tr(
-                    "This is the task area. Set the controller and resource configurations first; aside from those two, every task can be dragged to reorder before running."
-                ),
-                interface_getter=get_task_interface,
-            ),
-            TutorialStep(
-                target_getter=get_log_button,
-                message=self.tr(
-                    "When you encounter issues while running, click this button and send the generated log zip file in the report folder to the developers."
-                ),
-                interface_getter=get_task_interface,
-            ),
-            TutorialStep(
-                target_getter=get_monitor_main_area,
-                message=self.tr(
-                    "This is the Monitor page. It displays live footage once tasks are running."
-                ),
-                interface_getter=get_monitor_interface,
-            ),
-            TutorialStep(
-                target_getter=get_schedule_main_area,
-                message=self.tr(
-                    "This is the Schedule page. Create timed triggers to run configurations automatically."
-                ),
-                interface_getter=get_schedule_interface,
-            ),
-        ]
-
-    def _start_tutorial_sequence(self, force: bool = False):
-        if not force and cfg.get(cfg.special_task_tutorial_shown):
-            return
-        if self._tutorial_overlay:
-            if not force:
-                return
-            self._dismiss_tutorial_overlay()
-        if getattr(self, "TaskInterface", None) is None:
-            return
-        start_delay_ms = 0
-        if force:
-            task_interface = getattr(self, "TaskInterface", None)
-            if (
-                task_interface is not None
-                and self.stackedWidget.currentWidget() is not task_interface
-            ):
-                self.routes.open(task_interface)
-                start_delay_ms = self._TUTORIAL_PAGE_SWITCH_DELAY_MS
-        self._tutorial_pending = False
-        self._tutorial_steps = self._build_tutorial_steps()
-        self._tutorial_index = 0
-        self._tutorial_any_step_shown = False
-        QTimer.singleShot(start_delay_ms, self._show_next_tutorial_step)
-
-    def _dismiss_tutorial_overlay(self) -> None:
-        overlay = getattr(self, "_tutorial_overlay", None)
-        if overlay is None:
-            return
-        try:
-            overlay.closed.disconnect(self._on_tutorial_overlay_closed)
-        except (TypeError, RuntimeError):
-            pass
-        overlay.close()
-        self._tutorial_overlay = None
-
-    def _replay_tutorial_sequence(self) -> None:
-        """开发调试：忽略已完成标记，重新播放引导教程。"""
-        self._dismiss_tutorial_overlay()
-        self._start_tutorial_sequence(force=True)
-
-    def _show_next_tutorial_step(self):
-        if self._tutorial_index >= len(self._tutorial_steps):
-            self._complete_tutorial_sequence()
-            return
-
-        step = self._tutorial_steps[self._tutorial_index]
-        delay_ms = 0
-        if step.interface_getter is not None:
-            interface = step.interface_getter()
-            if interface is not None:
-                if self.stackedWidget.currentWidget() is not interface:
-                    self.routes.open(interface)
-                    delay_ms = self._TUTORIAL_PAGE_SWITCH_DELAY_MS
-
-        QTimer.singleShot(delay_ms, self._present_current_tutorial_step)
-
-    def _present_current_tutorial_step(self):
-        if self._tutorial_index >= len(self._tutorial_steps):
-            self._complete_tutorial_sequence()
-            return
-
-        step = self._tutorial_steps[self._tutorial_index]
-        target = step.target_getter()
-        if not target or not target.isVisible():
-            logger.warning(
-                "教程步骤目标不可用，已跳过: index=%s message=%s",
-                self._tutorial_index,
-                step.message,
-            )
-            self._tutorial_index += 1
-            self._show_next_tutorial_step()
-            return
-
-        overlay = TutorialHighlightOverlay(self, target)
-        overlay.set_message(step.message)
-        overlay.closed.connect(self._on_tutorial_overlay_closed)
-        overlay.show()
-        self._tutorial_overlay = overlay
-        self._tutorial_any_step_shown = True
-        logger.info("展示教程步骤: %s", step.message)
-
-    def _on_tutorial_overlay_closed(self):
-        self._tutorial_overlay = None
-        self._tutorial_index += 1
-        self._show_next_tutorial_step()
-
-    def _complete_tutorial_sequence(self):
-        if cfg.get(cfg.special_task_tutorial_shown):
-            return
-        if not self._tutorial_any_step_shown:
-            logger.warning("教程步骤均未成功展示，暂不标记为已完成")
-            return
-        task_interface = getattr(self, "TaskInterface", None)
-        if task_interface is not None:
-            self.routes.open(task_interface)
-        cfg.set(cfg.special_task_tutorial_shown, True)
-        logger.info("所有教程步骤已完成，配置已记录")
-
-    def _on_announcement_closed(self):
-        QTimer.singleShot(0, self._begin_tutorial_after_announcement)
 
     def _bootstrap_auto_update_and_run(self) -> None:
         """启动自动更新并串行等待，更新后再执行自动任务。"""
@@ -1386,91 +757,6 @@ class MainWindow(MSFluentWindow):
             return
         QTimer.singleShot(0, self.showMinimized)
 
-    def _on_announcement_button_clicked(self, auto_show: bool = False):
-        """处理公告按钮点击，弹出公告对话框或提示无内容。
-
-        Args:
-            auto_show: 如果为 True，表示是通过方法自动唤醒的（第一次打开或公告更新），
-                      将使用带延迟关闭功能的对话框；如果为 False，表示用户手动点击，
-                      使用普通对话框。
-        """
-        # 如果公告功能被禁用，直接返回
-        if not getattr(self, "_announcement_enabled", True):
-            return
-        if auto_show and not self._is_welcome_announcement_auto_show_permitted():
-            logger.info("CI 资源版本，跳过 welcome 公告自动弹窗")
-            QTimer.singleShot(0, self._maybe_start_tutorial_for_no_announcement)
-            return
-
-        self._refresh_announcement_sections()
-
-        if not self._announcement_content:
-            self.show_info_bar("info", self._announcement_empty_hint)
-            return
-
-        # 检查当前记录的公告与当前运行的“总公告内容”是否一致
-        announcement_mismatch = self._is_announcement_mismatch()
-
-        # 根据公告内容是否一致决定使用哪个对话框类
-        if announcement_mismatch:
-            # 公告内容不一致，使用带延迟关闭功能的对话框
-            dialog = DelayedCloseNoticeMessageBox(
-                parent=self,
-                title=self._announcement_title,
-                content=self._announcement_content,
-                enable_delay=True,
-            )
-        else:
-            # 公告内容一致，使用普通对话框（无延迟）
-            dialog = NoticeMessageBox(
-                parent=self,
-                title=self._announcement_title,
-                content=self._announcement_content,
-            )
-
-        dialog.button_yes.hide()
-        dialog.button_cancel.setText(self.tr("Close"))
-        result = dialog.exec()
-
-        # 只有在公告内容不一致且用户关闭对话框时，才更新配置
-        # 这样如果用户不关闭对话框，下次启动时还会弹出
-        if announcement_mismatch and self._announcement_content:
-            # 用户关闭了对话框，更新配置，下次不会再弹出
-            payload = {
-                "v": 3,
-                "sig": self._get_current_announcement_signature(),
-                # 不保存 welcome 原文，只保存 md5 用于判断是否变更
-                "welcome_md5": getattr(self, "_current_welcome_md5", "") or "",
-            }
-            cfg.set(cfg.announcement, json.dumps(payload, ensure_ascii=False))
-            logger.info("用户关闭公告对话框，已更新公告配置（总公告签名）")
-        self._on_announcement_closed()
-
-    def set_announcement_content(self, title: Optional[str], content) -> None:
-        """更新公告数据，外部可以通过调用该方法传入内容。"""
-        self._announcement_title = title or self.tr("Announcement")
-        self._announcement_content = self._normalize_announcement_content(content)
-
-    def _normalize_announcement_content(self, content) -> Dict[str, str]:
-        """将各种形式的公告内容规整为路由标题字典。"""
-        if not content:
-            return {}
-        if isinstance(content, dict):
-            return {
-                str(key): str(value)
-                for key, value in content.items()
-                if value is not None
-            }
-
-        if isinstance(content, (list, tuple, set)):
-            normalized = {}
-            for index, entry in enumerate(content, start=1):
-                label = self.tr("Item ") + str(index)
-                normalized[label] = str(entry)
-            return normalized
-
-        return {self.tr("Detail"): str(content)}
-
     def show_info_bar(self, level: str, message: str, position: int | None = None):
         """根据等级显示 InfoBar 提示。"""
         level_name = (level or "").lower()
@@ -1621,8 +907,6 @@ class MainWindow(MSFluentWindow):
             self.splashScreen.resize(self.size())
         if self.background:
             self.background.resize()
-        if hasattr(self, "_tutorial_overlay") and self._tutorial_overlay:
-            self._tutorial_overlay.resize(self.size())
         if self._shutdown_overlay:
             self._shutdown_overlay.setGeometry(self.rect())
 
@@ -1689,6 +973,8 @@ class MainWindow(MSFluentWindow):
         self._shutdown_ui_cleanup_completed = True
 
         cleanup_steps: list[tuple[str, Callable[[], None]]] = [
+            ("公告", self.announcements.shutdown),
+            ("引导", self.tutorial.shutdown),
             ("日志打包", self.archive_dialog.shutdown),
             ("托盘图标", self.tray.close),
             ("主题监听", self.appearance.close),

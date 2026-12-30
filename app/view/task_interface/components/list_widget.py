@@ -70,7 +70,8 @@ class BaseListWidget(ListWidget):
             ):
                 self.setCurrentItem(li)
                 self.scrollToItem(li, QAbstractItemView.ScrollHint.PositionAtCenter)
-                break
+                return widget
+        return None
 
     def set_hover_item_widget(self, widget: QWidget | None) -> None:
         """把 qfluentwidgets 的悬浮高亮同步到指定行组件。

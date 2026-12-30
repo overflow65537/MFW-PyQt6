@@ -78,8 +78,6 @@ class SignalBus(QObject):
     check_auto_run_after_update_cancel = Signal()  # 更新取消后检查是否需要自动运行
     all_updates_completed = Signal()  # 所有更新（设置更新 + bundle更新）完成
 
-    # 控制器配置不完整时请求主窗口遮罩引导；payload 包含当前控制器和资源支持控制器列表
-    controller_setup_hint_requested = Signal(dict)
     desktop_exit_requested = Signal()
 
     # 请求将任务页三栏布局恢复为默认 1:1:1
