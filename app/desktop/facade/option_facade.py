@@ -100,6 +100,11 @@ class OptionFacade:
             )
         )
 
+    def device_search(self):
+        from app.desktop.device_discovery import DeviceSearch
+
+        return DeviceSearch(lambda target: target == self.binding)
+
     def controllers(self):
         return controller_profiles(self._service.task_service.interface)
 

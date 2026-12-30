@@ -377,6 +377,7 @@ class RuntimePreviewTests(DesktopCase):
         coord._instances = self.manager
         coord._view_signals = self.signals
         coord._config_service = Mock()
+        coord._options = Mock()
         from app.core.config.locks import ConfigBusy
 
         coord._config_service.delete_config.side_effect = ConfigBusy("A")
@@ -385,10 +386,12 @@ class RuntimePreviewTests(DesktopCase):
         sub = await self.a.subscribe(auto=False)
         self.assertFalse(coord.delete_config("A"))
         coord._config_service.delete_config.assert_not_called()
+        coord._options.forget.assert_not_called()
         await self.a.unsubscribe(sub)
         coord._config_service.delete_config.side_effect = None
         coord._config_service.delete_config.return_value = True
         self.assertTrue(coord.delete_config("A"))
+        coord._options.forget.assert_called_once_with("A")
         self.assertTrue(self.a.retired)
 
     async def test_missing_target_does_not_switch_or_create_an_instance(self):

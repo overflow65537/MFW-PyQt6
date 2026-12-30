@@ -198,3 +198,84 @@ def test_other_fields_do_not_change_falsy_siblings_or_recreate_old_branches(form
     assert values["text"]["value"]["false"] is False
     assert values["pick"]["value"] == []
     assert values["switch"]["value"] == "No"
+
+
+def test_old_animation_cannot_mount_a_previous_form_or_clear_unread(form, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from app.view.task_interface.components.option_widget import OptionWidget
+
+    c, _, _ = form
+    widget = OptionWidget(c)
+    callbacks = []
+    monkeypatch.setattr(widget._option_animator, "play", callbacks.append)
+    widget._on_options_loaded()
+    first = callbacks.pop()
+    assert c.options.select_task(c.tasks.target, "Controller")
+    QApplication.processEvents()
+    controller = callbacks.pop()
+    assert c.options.select_task(c.tasks.target, "T")
+    QApplication.processEvents()
+    current = callbacks.pop()
+    with patch.object(
+        c.tasks, "mark_options_read", wraps=c.tasks.mark_options_read
+    ) as read:
+        first()
+        controller()
+        assert not widget.option_form_widget.option_items
+        assert widget._panel is None
+        current()
+        assert "choice" in widget.option_form_widget.option_items
+        read.assert_not_called()
+    widget.deleteLater()
+
+
+def test_controller_mapping_refresh_keeps_description_and_focus(editor, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from app.view.task_interface.components.option_widget import OptionWidget
+
+    c, _, _ = editor
+    spec = c._task_service.interface
+    spec["controller"].append(
+        {"name": "Mobile", "type": "Adb", "description": "Controller details"}
+    )
+    spec["resource"][0]["controller"] = "Offline"
+    spec["resource"].append(
+        {
+            "name": "MobileResource",
+            "controller": "Mobile",
+            "description": "Resource details",
+        }
+    )
+    widget = OptionWidget(c)
+    monkeypatch.setattr(widget._option_animator, "play", lambda cb: cb())
+    widget.show()
+    assert c.options.select_task(c.tasks.target, "Controller")
+    QApplication.processEvents()
+    panel = widget._panel
+    combo = panel.resource_setting_widgets["ctrl_combo"]
+    combo.setFocus()
+    with patch.object(
+        c._config_repo, "save_config", wraps=c._config_repo.save_config
+    ) as save:
+        combo.setCurrentIndex(combo.findData("Mobile"))
+        QApplication.processEvents()
+        save.assert_called_once()
+    assert c.options.binding.resource == "MobileResource"
+    assert widget._panel is panel
+    assert "Controller details" in widget.description_content.text()
+    assert "Resource details" not in widget.description_content.text()
+    assert combo.hasFocus()
+    widget.close()
+    widget.deleteLater()
+
+
+def test_remove_task_drops_only_its_drafts_and_rejects_late_text(form):
+    c, _, binding = form
+    assert not c.options.edit(binding, field("account"), "invalid")
+    assert c.options.has_drafts
+    assert c.tasks.remove(c.tasks.target, "T")
+    assert not c.options.has_drafts
+    assert not c.options.edit(binding, field("account"), "late")
+    assert not c.options.has_drafts

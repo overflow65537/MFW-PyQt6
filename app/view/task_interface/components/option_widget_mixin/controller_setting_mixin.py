@@ -130,13 +130,7 @@ class ControllerSettingWidget(QWidget):
                     widget.setCurrentIndex(max(0, index))
             if profile:
                 search = fields["search_combo"]
-                search.change_controller_type(
-                    "win32" if profile.kind == "gamepad" else profile.kind
-                )
-                search.set_win32_filters(profile.class_regex, profile.window_regex)
-                search.set_macos_filters(profile.title_regex)
-                search.combo_box.clear()
-                search.combo_box.addItem(device)
+                search.bind(self.model.binding, profile, device)
         finally:
             self._syncing = False
 
@@ -157,12 +151,8 @@ class ControllerSettingWidget(QWidget):
                 "gpu", self.resource_setting_widgets["gpu_combo"].itemData(index)
             )
 
-    def _on_search_combo_changed(self, name):
-        if self._syncing or not self.model.current:
-            return
-        search = self.resource_setting_widgets["search_combo"]
-        device = search.device_mapping.get(name)
-        if device is not None:
+    def _on_search_combo_changed(self, name, device):
+        if not self._syncing and self.model.current:
             self.model.choose_device(name, device)
             self._render()
 
@@ -208,12 +198,12 @@ class ControllerSettingWidget(QWidget):
         self.parent_layout.addWidget(search_label)
         self.resource_setting_widgets["search_combo_label"] = search_label
 
-        search_combo = DeviceFinderWidget()
+        search_combo = DeviceFinderWidget(self.model.options.device_search())
         self.resource_setting_widgets["search_combo"] = search_combo
 
         search_combo.no_device_found.connect(self._on_no_device_found)
         self.parent_layout.addWidget(search_combo)
-        search_combo.combo_box.currentTextChanged.connect(self._on_search_combo_changed)
+        search_combo.selected.connect(self._on_search_combo_changed)
 
     def _create_agent_timeout_option(self):
         """创建 Agent 启动超时时间输入"""

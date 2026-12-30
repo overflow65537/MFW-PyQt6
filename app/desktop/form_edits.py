@@ -234,6 +234,16 @@ class FormEdits:
         if saved:
             self._drafts.pop(key, None)
             return True
+        if not current:
+            # A delayed callback must not resurrect drafts for deleted records.
+            try:
+                original = configs.get_config(key.config_id)
+            except (RuntimeError, OSError, ValueError):
+                original = None
+            if not original or not any(
+                task.item_id == key.task_id for task in original.tasks
+            ):
+                return False
         first = key not in self._drafts
         if (
             saved is not None
