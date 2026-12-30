@@ -112,6 +112,11 @@ class WindowTheme(QObject):
         super().__init__(window)
         self.window = window
         self._closed = False
+        # Fluent changes text immediately. A crossfade of the window underneath
+        # translucent panels would briefly pair it with the previous theme.
+        background = getattr(window, "backgroundColorAni", None)
+        if background is not None:
+            background.setDuration(0)
         signalBus.micaEnableChanged.connect(self.set_mica)
         hints = QApplication.styleHints()
         if hasattr(hints, "colorSchemeChanged"):
