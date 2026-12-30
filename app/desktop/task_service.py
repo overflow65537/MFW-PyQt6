@@ -128,7 +128,6 @@ class TaskService:
     def publish_config(self, config: ConfigItem) -> None:
         self._set_current_tasks(config.tasks)
         self.know_task = config.know_task
-        self.signal_bus.tasks_loaded.emit(self.current_tasks)
 
     def _append_default_tasks(self, config: ConfigItem, interface: dict) -> None:
         """保留旧配置中已经存在或用户主动移除的任务，按声明顺序一次插入。"""
@@ -339,7 +338,6 @@ class TaskService:
         ok = self.config_service.update_config(config_id, config)
         if ok:
             self._set_current_tasks(config.tasks)
-            self.signal_bus.tasks_loaded.emit(self.current_tasks)
         return bool(ok)
 
     def _apply_preset_option(
@@ -885,7 +883,6 @@ class TaskService:
         if self.config_service.update_config(config_id, config):
             # 更新本地任务列表
             self._set_current_tasks(config.tasks)
-            self.signal_bus.tasks_loaded.emit(self.current_tasks)
             self.signal_bus.task_removed.emit(task_id)
             return True
 

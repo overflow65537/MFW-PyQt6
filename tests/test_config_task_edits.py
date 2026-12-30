@@ -253,7 +253,7 @@ def test_create_config_writes_complete_task_list_once(services, tmp_path, source
     co._view_signals = Mock()
     configs.register_on_change(tasks.on_config_changed)
     events = []
-    tasks.signal_bus.tasks_loaded.connect(events.append)
+    tasks.signal_bus.config_changed.connect(events.append)
     item = ConfigItem("New", "new", [], [], "Test")
     with patch.object(configs.repo, "save_config", wraps=configs.repo.save_config) as save:
         assert co.add_config(
@@ -263,7 +263,8 @@ def test_create_config_writes_complete_task_list_once(services, tmp_path, source
         ) == "new"
         save.assert_called_once()
     saved = configs.get_current_config()
-    assert len(events) == 1
+    assert events == ["new"]
+    assert tasks.current_tasks == saved.tasks
     assert len(saved.tasks) == count + 4
     assert len({task.item_id for task in saved.tasks}) == len(saved.tasks)
     assert saved.tasks[-1].item_id == "Post-Action"

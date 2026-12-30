@@ -150,7 +150,7 @@ class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.context = SimpleNamespace(config_id="A", run_task=object(), current_task="a",
                                        is_running=True, stop=AsyncMock(return_value=True),
-                                       monitor=Mock(), logs=Mock(), subscribe=AsyncMock(),
+                                       monitor=Mock(), logs=Mock(), events=Mock(), subscribe=AsyncMock(),
                                        unsubscribe=AsyncMock(), core=Mock(), statuses={"a":"running"})
         self.manager = Mock(start_result=AsyncMock(return_value=True))
         self.facade = RuntimeFacade(lambda: self.context, self.manager)
@@ -178,9 +178,8 @@ class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.facade.monitor, self.context.monitor)
         self.assertIs(endpoint.click, self.context.core.click)
         self.assertFalse(hasattr(endpoint, "maafw"))
-        self.assertEqual("a", self.facade.current_running_task_id)
-        self.facade.clear_logs()
-        self.context.logs.clear.assert_called_once_with()
+        self.assertIs(self.facade.logs, self.context.logs)
+        self.assertIs(self.facade.events, self.context.events)
         self.assertTrue(self.facade.is_running)
         self.assertEqual("running", self.facade.task_status("a"))
         self.assertIsNone(self.facade.task_status("b"))

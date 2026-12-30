@@ -55,18 +55,6 @@ class TaskFacade:
     def reorder(self, target: EditorTarget, previous: list[str], order: list[str]) -> bool:
         return self._service.reorder_tasks(target, previous, order)
 
-    def build_speedrun_config(
-        self,
-        task_name: str,
-        existing: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        return snapshot(
-            self._service.build_speedrun_config(
-                task_name,
-                snapshot(existing),
-            )
-        )
-
     def get_builtin_task_label(self, task: TaskItem) -> str | None:
         task_snapshot = snapshot(task)
         definition = self._service.get_builtin_task_definition(task_snapshot)

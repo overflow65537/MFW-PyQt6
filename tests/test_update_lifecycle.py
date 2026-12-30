@@ -44,9 +44,8 @@ def test_cancelling_twice_keeps_the_original_worker_until_files_released(
     workers, tmp_path
 ):
     service, created = workers
-    results, cancelling, progress = [], [], []
+    results, progress = [], []
     service.completed.connect(results.append)
-    service.cancelling.connect(cancelling.append)
     service.progress.connect(lambda *values: progress.append(values))
     target = service.application(UpdateSource.MANUAL)
     (worker,) = created
@@ -58,7 +57,8 @@ def test_cancelling_twice_keeps_the_original_worker_until_files_released(
     assert worker.interface["version"] == "v1"
     assert service.cancel(target.operation_id)
     assert not service.cancel(target.operation_id)
-    assert cancelling == [target]
+    (state,) = service.progress_snapshot
+    assert state.target == target and state.cancelling and state.active
     worker.stop.assert_called_once()
     # Too late to cancel. It is the worker's outcome, not stop(), that matters.
     result = UpdateResult(target, UpdateOutcome.APPLIED)

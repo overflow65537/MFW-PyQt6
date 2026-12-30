@@ -150,7 +150,6 @@ class ServiceCoordinator:
 
         self._configs = ConfigFacade(
             self._config_service,
-            self._config_repo,
             find_interface,
         )
         self._tasks = TaskFacade(self._task_service)
@@ -165,7 +164,6 @@ class ServiceCoordinator:
         self._interface_api = InterfaceFacade(
             self._interface_manager,
             lambda: self._interface_path,
-            find_interface,
         )
 
         self._core_ui_bridge = _CoreUiSignalBridge(

@@ -62,7 +62,6 @@ class _Operation(QObject):
             return False
         self.cancel_requested = True
         self.worker.stop()
-        self.owner.cancelling.emit(self.target)
         return True
 
     @Slot(object, object)
@@ -141,7 +140,6 @@ class UpdateService(QObject):
     """One FIFO across application, resource, background and drag/drop requests."""
 
     progress = Signal(object, object, object)
-    cancelling = Signal(object)
     changed = Signal()
     completed = Signal(object)
     batch_finished = Signal(object)
@@ -383,8 +381,6 @@ class UpdateService(QObject):
                     request.cancelled = True
                     if self._current and self._current.target == request.target:
                         self._current.cancel()
-                    else:
-                        self.cancelling.emit(request.target)
                     self.changed.emit()
                     return True
         return False

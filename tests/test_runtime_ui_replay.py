@@ -57,6 +57,18 @@ class RuntimeUiReplayTests(unittest.TestCase):
         self.assertEqual([], rendered)
         self.assertEqual(2, len(store_b.entries))
 
+    def test_monitor_copies_once_on_receipt_and_isolates_each_replay(self):
+        state = RuntimeMonitorState()
+        incoming = Mock()
+        stored = incoming.copy.return_value
+        stored.copy.side_effect = [object(), object()]
+
+        state.update_frame(incoming)
+
+        incoming.copy.assert_called_once_with()
+        stored.copy.assert_not_called()
+        self.assertIsNot(state.latest_frame, state.latest_frame)
+
     def test_monitor_binding_disconnects_old_state_and_restores_new_state(self):
         state_a = RuntimeMonitorState()
         state_b = RuntimeMonitorState()

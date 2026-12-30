@@ -116,7 +116,7 @@ def test_reload_follows_real_directory_not_name_or_selected_id(
     s = session
     path = tmp_path / "bundle A"
     if shared:
-        assert s.c.configs.update_bundle_path("B", str(path / "."))
+        assert s.c._config_service.update_bundle("B", str(path / "."))
     s.c.updates.bundle(UpdateSource.MANUAL, "A", path, s.c.tasks.interface)
     assert s.c.select_config("B")
     assert s.c.options.select_task(s.c.tasks.target, "T")

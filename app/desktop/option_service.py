@@ -708,14 +708,6 @@ class OptionService:
         """获取当前表单结构"""
         return self.form_structure
 
-    def get_form_field(self, field_name: str) -> Optional[Dict[str, Any]]:
-        """获取特定表单字段的配置"""
-        if isinstance(self.form_structure, dict):
-            field_value = self.form_structure.get(field_name)
-            # 确保返回的是字典类型，如果不是则返回None
-            return field_value if isinstance(field_value, dict) else None
-        return None
-
     def _copy_icon_from_source(
         self, target: Dict[str, Any], source: Dict[str, Any]
     ) -> None:

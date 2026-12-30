@@ -50,7 +50,7 @@ def embedded(editor, mode, tmp_path):
         child.rename(tmp_path / child.name)
     source.rmdir()
     (tmp_path / "res/item").write_text("data")
-    assert c.configs.update_bundle_path("A", "./")
+    assert c._config_service.update_bundle("A", "./")
     c._refresh_current_editor()
     QApplication.processEvents()
     events.clear()

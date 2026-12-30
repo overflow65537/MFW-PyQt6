@@ -55,10 +55,6 @@ class OptionFacade:
     def current_task_id(self) -> str | None:
         return self._service.current_task_id
 
-    @property
-    def current_options(self) -> dict[str, Any]:
-        return snapshot(self._service.get_options())
-
     def clear_selection(self) -> None:
         self._service.clear_selection()
 
@@ -77,28 +73,8 @@ class OptionFacade:
     def get_setting_form_structure(self) -> dict[str, Any]:
         return snapshot(self._service.get_setting_form_structure())
 
-    def get_form_field(self, field_name: str) -> dict[str, Any] | None:
-        return snapshot(self._service.get_form_field(field_name))
-
-    def is_option_visible(self, option_def: dict[str, Any]) -> bool:
-        return self._service.is_option_visible(snapshot(option_def))
-
     def get_visible_unread_options(self, task_id: str) -> list[str]:
         return self._service.get_visible_unread_options(task_id)
-
-    def process_option_def(
-        self,
-        option_def: dict[str, Any],
-        all_options: dict[str, Any],
-        option_name: str = "",
-    ) -> dict[str, Any]:
-        return snapshot(
-            self._service.process_option_def(
-                snapshot(option_def),
-                snapshot(all_options),
-                option_name,
-            )
-        )
 
     def device_search(self):
         from app.desktop.device_discovery import DeviceSearch

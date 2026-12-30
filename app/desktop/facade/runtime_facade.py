@@ -31,45 +31,34 @@ class RuntimeFacade:
         self._manual_check = manual_check
 
     @property
-    def context(self) -> RuntimeContext:
-        return self._context_provider()
-
-    @property
     def config_id(self) -> str:
-        return self.context.config_id
+        return self._context_provider().config_id
 
     @property
     def events(self) -> RuntimeSignals:
-        return self.context.events
+        return self._context_provider().events
 
     @property
     def logs(self):
-        return self.context.logs
+        return self._context_provider().logs
 
     @property
     def monitor(self):
-        return self.context.monitor
+        return self._context_provider().monitor
 
     def preview(self):
-        context = self.context
+        context = self._context_provider()
         return Preview(context.subscribe, context.unsubscribe, context.core.click)
 
     def set_preview_fps(self, fps: int) -> None:
         self._manager.set_preview_fps(fps)
 
-    def clear_logs(self) -> None:
-        self.logs.clear()
-
     @property
     def is_running(self) -> bool:
-        return self.context.is_running
-
-    @property
-    def current_running_task_id(self) -> str | None:
-        return self.context.current_task
+        return self._context_provider().is_running
 
     def task_status(self, task_id: str) -> str | None:
-        return self.context.statuses.get(task_id)
+        return self._context_provider().statuses.get(task_id)
 
     def snapshot(self) -> RuntimeSnapshot:
         return self._manager.snapshot(self.config_id)
@@ -109,7 +98,7 @@ class RuntimeFacade:
 
     def restart(self, target):
         """Restart only the run selected at click time, after its cleanup finishes."""
-        context = self.context
+        context = self._context_provider()
         run = context.run_task
         rejection = self._check_manual(target.config_id, target=target)
 
@@ -132,7 +121,7 @@ class RuntimeFacade:
         return restart_selected()
 
     def stop(self, *, manual: bool = True):
-        context = self.context
+        context = self._context_provider()
         run = context.run_task
 
         async def stop_selected():

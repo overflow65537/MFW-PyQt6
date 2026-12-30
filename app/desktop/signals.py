@@ -11,7 +11,6 @@ class EditorSignals(QObject):
     editor_error = Signal(str)
 
     # 任务相关信号
-    tasks_loaded = Signal(object)  # List[TaskItem]
     task_updated = Signal(object)  # TaskItem
     task_removed = Signal(str)
 

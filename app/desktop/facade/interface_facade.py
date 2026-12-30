@@ -13,26 +13,17 @@ class InterfaceFacade:
         self,
         manager: InterfaceManager,
         path_provider: Callable[[], Path | str | None],
-        interface_file_finder: Callable[[Path], Path | None],
     ) -> None:
         self._manager = manager
         self._path_provider = path_provider
-        self._interface_file_finder = interface_file_finder
 
     @property
     def data(self) -> dict[str, Any]:
         return snapshot(self._manager.get_interface())
 
     @property
-    def original_data(self) -> dict[str, Any]:
-        return snapshot(self._manager.get_original_interface())
-
-    @property
     def path(self) -> Path | str | None:
         return self._path_provider()
-
-    def get_current_language(self) -> str:
-        return self._manager.get_language()
 
     def resolve_display_title(
         self, default_name: str = "ChainFlow Assistant"
@@ -60,10 +51,7 @@ class InterfaceFacade:
         language: str | None = None,
     ) -> dict[str, Any]:
         """翻译未激活 bundle 的 interface 快照，不改变全局 InterfaceManager。"""
-        i18n_service = I18nService(language=language or self.get_current_language())
+        i18n_service = I18nService(language=language or self._manager.get_language())
         data = snapshot(interface_data)
         i18n_service.load_translations_from_interface(data, base_dir)
         return snapshot(i18n_service.translate_any(data))
-
-    def find_interface_file(self, base_dir: Path) -> Path | None:
-        return self._interface_file_finder(base_dir)

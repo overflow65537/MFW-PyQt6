@@ -47,7 +47,6 @@ def test_failure_does_not_publish_or_pollute_the_next_write(
     for event in (
         c._core_signals.option_updated,
         c._core_signals.task_updated,
-        c._core_signals.tasks_loaded,
     ):
         event.connect(events.append)
     with patch.object(

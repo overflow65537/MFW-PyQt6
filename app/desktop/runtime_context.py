@@ -88,7 +88,6 @@ class RuntimeLogStore(QObject):
 class RuntimeMonitorState(QObject):
     """Latest monitor frame/ROI state for one configuration context."""
 
-    frame_changed = Signal(object)
     frame_cleared = Signal()
     roi_changed = Signal(object)
     ready_changed = Signal(bool)
@@ -118,7 +117,6 @@ class RuntimeMonitorState(QObject):
     def update_frame(self, frame: Any) -> None:
         copy = getattr(frame, "copy", None)
         self._latest_frame = copy() if callable(copy) else frame
-        self.frame_changed.emit(self.latest_frame)
 
     @Slot()
     def clear_frame(self) -> None:
