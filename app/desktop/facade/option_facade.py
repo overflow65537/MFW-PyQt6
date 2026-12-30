@@ -3,6 +3,8 @@ from typing import Any
 from app.desktop.facade._snapshot import snapshot
 from app.core.item import TaskItem
 from app.desktop.option_service import OptionService
+from app.desktop.form_edits import FormEdits
+from app.desktop.contracts import FormField, FormTarget
 
 
 class OptionFacade:
@@ -10,9 +12,31 @@ class OptionFacade:
 
     def __init__(self, service: OptionService) -> None:
         self._service = service
+        self._edits = FormEdits(service)
 
     def _bind(self, service: OptionService) -> None:
         self._service = service
+        self._edits.service = service
+
+    @property
+    def binding(self) -> FormTarget:
+        return self._edits.binding
+
+    @property
+    def has_drafts(self) -> bool:
+        return self._edits.pending
+
+    def edit(self, target: FormTarget, field: FormField, value: Any) -> bool:
+        return self._edits.edit(target, field, snapshot(value))
+
+    def form_values(self, target, area="task", saved=None):
+        return self._edits.values(target, area, saved)
+
+    def flush(self, target):
+        return self._edits.flush(target)
+
+    def forget(self, config_id, task_id=None):
+        self._edits.forget(config_id, task_id)
 
     def select_task(self, target, task_id: str) -> bool:
         service = self._service
@@ -68,12 +92,6 @@ class OptionFacade:
                 option_name,
             )
         )
-
-    def update_option(self, option_key: str, option_value: Any) -> bool:
-        return self._service.update_option(option_key, snapshot(option_value))
-
-    def update_options(self, options: dict[str, Any]) -> bool:
-        return self._service.update_options(snapshot(options))
 
     def update_controller_options(self, options: dict[str, Any]) -> bool:
         return self._service.update_controller_options(snapshot(options))

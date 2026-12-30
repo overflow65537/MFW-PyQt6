@@ -3,6 +3,11 @@
 从 form_structure 生成选项表单，包含多个选项项组件
 """
 import warnings
+from copy import deepcopy
+
+from PySide6.QtCore import QSignalBlocker
+
+from app.desktop.contracts import FormField
 from typing import Dict, Any, Optional, TYPE_CHECKING
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from app.utils.logger import logger
@@ -257,6 +262,43 @@ class OptionFormWidget(QWidget):
                         self._apply_children_config(child, payload["branches"])
                 elif not isinstance(payload, dict) or child.config_type in ("input", "inputs"):
                     child.set_value(payload)
+
+    def bind_fields(self, submit, *, area="task"):
+        """Bind after initial fill. Each signal reports only its own changed input."""
+        def bind(item, path):
+            previous = deepcopy(item.current_value)
+            kind = item.config_type
+            secrets = {v.get("name", path[-1]) for v in item.config.get("inputs", []) if v.get("password")}
+
+            def changed(_key, value):
+                nonlocal previous
+                if isinstance(value, dict):
+                    for name, text in value.items():
+                        if name in previous and previous[name] == text:
+                            continue
+                        field = FormField(path, name, kind, name in secrets, area)
+                        if submit(field, text) or kind in ("input", "inputs"):
+                            previous[name] = text
+                        else:
+                            with QSignalBlocker(item):
+                                item.set_value(deepcopy(previous))
+                    return
+                if value == previous and type(value) is type(previous):
+                    return
+                field = FormField(path, kind=kind, area=area)
+                if submit(field, value) or kind == "input":
+                    previous = deepcopy(value)
+                else:
+                    with QSignalBlocker(item):
+                        item.set_value(deepcopy(previous))
+
+            item.option_changed.connect(changed)
+            for key, child in item.child_options.items():
+                case = item.get_option_value_for_child_key(key)
+                bind(child, (*path, case, child.config["name"]))
+
+        for key, item in self.option_items.items():
+            bind(item, (key,))
 
     def get_options(self) -> Dict[str, Any]:
         """

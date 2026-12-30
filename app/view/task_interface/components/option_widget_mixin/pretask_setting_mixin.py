@@ -76,6 +76,8 @@ class PreTaskSettingMixin:
                             widget_key = f"entry_{idx}_{option_name}"
                             flat_config[widget_key] = value
 
+        options = self.service_coordinator.options
+        flat_config = options.form_values(options.binding, "pretask", flat_config)
         self.option_form_widget.build_from_structure(flat_form, flat_config)
-        self._connect_option_signals()
+        self._connect_option_signals("pretask")
         self._update_options_enabled()

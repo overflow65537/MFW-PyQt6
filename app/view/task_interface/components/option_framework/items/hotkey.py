@@ -1,6 +1,6 @@
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import PrimaryPushButton
@@ -12,6 +12,7 @@ from .base import OptionItemBase
 class _HotkeyCaptureButton(QWidget):
     """快捷键捕获按钮"""
 
+    captured = Signal(str)
     CAPTURE_TEXT = "..."
 
     def __init__(
@@ -103,6 +104,7 @@ class _HotkeyCaptureButton(QWidget):
 
         self._current_key = key_text
         self._finish_capture()
+        self.captured.emit(key_text)
         event.accept()
 
     def key(self) -> str:
@@ -162,22 +164,15 @@ class HotkeyOptionItem(OptionItemBase):
             container.addWidget(capture_btn)
             self.main_option_layout.addLayout(container)
 
-            capture_btn._finish_capture = self._make_capture_finish_handler(
-                hotkey_name, capture_btn
+            capture_btn.captured.connect(
+                lambda text, key=hotkey_name: self._changed(key, text)
             )
             self.control_widget[hotkey_name] = capture_btn
             self._capture_buttons[hotkey_name] = capture_btn
 
-    def _make_capture_finish_handler(self, name: str, btn: _HotkeyCaptureButton):
-        original = btn._finish_capture
-
-        def wrapped():
-            original()
-            if isinstance(self.current_value, dict):
-                self.current_value[name] = btn.key()
-            self.option_changed.emit(self.key, self.current_value)
-
-        return wrapped
+    def _changed(self, name, text):
+        self.current_value[name] = text
+        self.option_changed.emit(self.key, self.current_value)
 
     def init_config(self):
         if isinstance(self.control_widget, dict):

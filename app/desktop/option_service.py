@@ -82,48 +82,50 @@ class OptionService:
         self.selection += 1
         self.form_structure = {}
 
-    def _on_option_updated(self, option_data: Dict[str, Any]) -> bool:
-        """当选项更新时保存到当前任务"""
-        if not self.current_task_id:
-            return False
-
-        task = deepcopy(self.task_service.get_task(self.current_task_id))
+    def save_task_options(self, task_id: str, option_data: dict) -> bool:
+        """Apply a sealed delta to this specific task, including a background draft."""
+        task = deepcopy(self.task_service.get_task(task_id))
         if not task:
             return False
-
         if task.item_id == _PRETASK_:
             return self._on_pretask_option_updated(task, option_data)
-
-        # 更新任务中的选项并持久化
-        task.task_option = merge_option_edits(task.task_option, option_data)
-
-        # 基础任务不应该包含 speedrun_config
-
         if task.is_base_task():
-            for key in ("_speedrun_config", STATE_KEY, "_speedrun_state"):
-                task.task_option.pop(key, None)
+            return False
+        task.task_option = merge_option_edits(task.task_option, option_data)
+        if not self.task_service.update_task(task):
+            return False
+        self.signal_bus.task_updated.emit(self.task_service.get_task(task_id))
+        # The list receives the addressed task above. Option values can be sensitive.
+        self.signal_bus.option_updated.emit({})
+        return True
 
-        success = self.task_service.update_task(task)
+    def scoped_form(self, area: str) -> dict:
+        interface = self.task_service.interface
+        selected = self.get_current_controller_name() if area == "controller" else self.get_current_resource_name()
+        scope = next((item for item in interface.get(area, []) if item.get("name") == selected), {})
+        fields = interface.get("option", {})
+        names = scope.get("option", [])
+        return {
+            name: self.process_option_def(fields[name], fields, name)
+            for name in ([names] if isinstance(names, str) else names)
+            if name in fields and self.is_option_visible(fields[name])
+        }
 
-        # 发出选项更新信号，通知UI层更新显示
-        if success:
-            # 若更新了资源/控制器类型，则刷新所有任务的 is_hidden（供 runner 直接使用）
-            if "resource" in option_data or "controller_type" in option_data:
-                try:
-                    self.task_service.refresh_hidden_flags()
-                except Exception:
-                    pass
-            # 资源/控制器变化时，重新计算当前任务的 form_structure（按 option.controller/resource 过滤）
-            if (
-                ("controller_type" in option_data or "resource" in option_data)
-                and task
-                and not task.is_base_task()
-            ):
-                self._refresh_current_task_form_structure()
-            self.signal_bus.option_updated.emit(option_data)
+    def pretask_form(self):
+        return {
+            item["key"]: item["field"]
+            for entry in self._build_pretask_form_structure()["entries"]
+            for item in entry["options"]
+        }
 
-        return success
-
+    @staticmethod
+    def pretask_values(options):
+        return {
+            f"entry_{index}_{name}": value
+            for index, entry in enumerate(options.get("pretask_entries", []))
+            if isinstance(entry, dict) and isinstance(entry.get("options"), dict)
+            for name, value in entry["options"].items()
+        }
 
     def get_setting_form_structure(self) -> Dict[str, Any]:
         """构建 v2.8 Setting 页面表单结构，按 section 顺序去重 option。"""
@@ -197,14 +199,14 @@ class OptionService:
         sealed = self.seal_options({option_key: option_value})
         if not isinstance(sealed, dict):
             sealed = {option_key: option_value}
-        return self._on_option_updated(sealed)
+        return self.save_task_options(self.current_task_id, sealed)
 
     def update_options(self, options: Dict[str, Any]) -> bool:
         """批量更新选项"""
         sealed = self.seal_options(options)
         if not isinstance(sealed, dict):
             sealed = options
-        return self._on_option_updated(sealed)
+        return self.save_task_options(self.current_task_id, sealed)
 
     @staticmethod
     def _normalize_json_value(value: Any) -> Any:

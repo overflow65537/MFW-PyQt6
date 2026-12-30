@@ -18,6 +18,7 @@ from qfluentwidgets import (
     qconfig,
 )
 
+from app.presentation.options.form import FormViewModel
 from app.utils.logger import logger
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html
@@ -74,6 +75,9 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         # 先调用QWidget的初始化
         self.service_coordinator = service_coordinator
         QWidget.__init__(self, parent)
+        self.forms = FormViewModel(service_coordinator.options)
+        self._rendering = None
+        self._opened_target = None
         self._opened_task_id: str | None = None
         self._displayed_task_id: str | None = None
 
@@ -556,6 +560,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
     def reset(self, animate: bool = False):
         """重置选项区域和描述区域"""
         self._opened_task_id = None
+        self._rendering = None
         self._clear_options()
         self.description_content.setText("")
         self._toggle_description(visible=False, animate=animate)
@@ -647,6 +652,8 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         task_id = self._opened_task_id
         if (
             task_id
+            and self._rendering is not None
+            and self.forms.current(self._rendering)
             and task_id == self._displayed_task_id
             and task_id == self.service_coordinator.options.current_task_id
             and self.option_form_widget.isVisible()
@@ -683,14 +690,14 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         if has_valid_options:
             self.option_area_card.show()
             task_id = self.service_coordinator.options.current_task_id
-            self._option_animator.play(
+            self._play(
                 lambda: self._apply_form_structure_with_animation(
                     form_structure_copy, config, task_id
                 )
             )
         else:
             # 没有有效选项，使用动画清空选项区域
-            self._option_animator.play(lambda: self._clear_options())
+            self._play(lambda: self._clear_options())
             # 保持选项区域可见
             self.option_area_card.show()
 
@@ -726,14 +733,14 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self._displayed_task_id = task_id
         self._acknowledge_displayed_options()
 
-    def get_current_form_config(self):
-        """
-        获取当前表单的配置
-        :return: 当前选择的配置字典
-        """
-        # 使用新的OptionFormWidget框架获取配置
-        return self.option_form_widget.get_options()
+    def _play(self, render):
+        binding = self._rendering
 
+        def guarded():
+            if binding and binding == self._rendering and self.forms.current(binding):
+                render()
+
+        self._option_animator.play(guarded)
 
     def _apply_setting_settings_with_animation(self, form_structure: Dict[str, Any], config: Dict[str, Any]):
         """渲染 v2.8 Setting 页面。"""
@@ -777,48 +784,16 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
         self._update_options_enabled()
         self.set_description("", has_options=True)
 
-    def _connect_option_signals(self):
-        """
-        连接选项变化信号以实现自动保存
-        """
-        # 遍历所有选项项，连接它们的信号
-        for option_item in self.option_form_widget.option_items.values():
-            # 连接选项变化信号
-            option_item.option_changed.connect(self._on_option_changed)
+    def _connect_option_signals(self, area="task"):
+        binding = self._rendering
 
-            # 递归连接子选项的信号
-            self._connect_child_option_signals(option_item)
+        def submit(field, value):
+            saved = self.forms.edit(binding, field, value)
+            if saved and field.kind in ("combobox", "switch", "checkbox"):
+                self._acknowledge_displayed_options()
+            return saved
 
-    def _connect_child_option_signals(self, option_item):
-        """
-        递归连接子选项的信号
-
-        :param option_item: 选项项组件
-        """
-        for child_widget in option_item.child_options.values():
-            child_widget.option_changed.connect(self._on_option_changed)
-            # 递归连接子选项的子选项
-            self._connect_child_option_signals(child_widget)
-
-    def _on_option_changed(self, key: str, value: Any):
-        """
-        选项变化时的回调函数，用于自动保存
-
-        :param key: 选项键名
-        :param value: 选项值
-        """
-        try:
-            # 获取当前所有配置
-            all_config = self.get_current_form_config()
-            form_structure = self.service_coordinator.options.get_form_structure() or {}
-            if form_structure.get("type") == "setting":
-                self.service_coordinator.options.update_setting_options(all_config)
-            else:
-                if self.service_coordinator.options.update_options(all_config):
-                    self._acknowledge_displayed_options()
-        except Exception as e:
-            # 如果保存失败，记录错误但不影响用户操作
-            logger.error(f"自动保存选项失败: {e}")
+        self.option_form_widget.bind_fields(submit, area=area)
 
     def _on_options_loaded(self):
         """
@@ -828,12 +803,14 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             self._opened_task_id = None
         self._displayed_task_id = None
         # 先从OptionService获取form_structure
-        form_structure = self.service_coordinator.options.get_form_structure()
+        state = self.forms.snapshot()
+        self._rendering = state.binding
+        form_structure = state.structure
 
         # 只使用form_structure更新表单
         if form_structure:
             # 获取最新配置并更新到共享字典中（保持字典引用不变）
-            new_config = self.service_coordinator.options.get_options()
+            new_config = state.values
             self.current_config.clear()
             self.current_config.update(new_config)
             # 同步更新控制器组件的 current_config（Resource 和 PostAction 现在直接使用 self.current_config）
@@ -849,27 +826,27 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
 
             if is_resource:
                 # 资源任务 - 只显示资源下拉框
-                self._option_animator.play(
+                self._play(
                     lambda: self._apply_resource_settings_with_animation()
                 )
                 # 资源类型的描述会在 create_settings 中设置
 
             elif is_setting:
                 # 全局设置任务 - 显示 setting 分区
-                self._option_animator.play(
+                self._play(
                     lambda: self._apply_setting_settings_with_animation(form_structure, self.current_config)
                 )
 
             elif is_controller:
                 # 控制器任务 - 显示控制器设置
-                self._option_animator.play(
+                self._play(
                     lambda: self._apply_controller_settings_with_animation()
                 )
                 # 控制器类型的描述会在 create_settings 中设置
 
             elif is_post_action:
                 # 完成后操作 - 使用动画过渡
-                self._option_animator.play(
+                self._play(
                     lambda: self._apply_post_action_settings_with_animation()
                 )
                 # 从 form_structure 中获取描述（如果有的话）
@@ -878,7 +855,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
 
             elif is_pretask:
                 # PreTask - 使用动画过渡
-                self._option_animator.play(
+                self._play(
                     lambda: self._apply_pretask_settings_with_animation()
                 )
                 description = form_structure.get("description", "")
@@ -907,16 +884,7 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             self.segmented_switcher.setCurrentItem("options")
             return
 
-        # 普通任务：根据是否有选项决定是否显示分段控件
-        has_valid_options = False
-        if isinstance(form_structure, dict):
-            for k, v in form_structure.items():
-                if k == "description":
-                    continue
-                if isinstance(v, dict) and ("type" in v):
-                    has_valid_options = True
-                    break
-
+        has_valid_options = state.has_fields
         if has_valid_options:
             # 有选项：显示分段，默认落在选项页
             self.segmented_switcher.setVisible(True)

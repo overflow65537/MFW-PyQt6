@@ -42,3 +42,27 @@ class EditorTarget:
 
     config_id: str
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class FormTarget:
+    editor: EditorTarget
+    task_id: str
+    selection: int
+    controller: str
+    resource: str
+
+
+@dataclass(frozen=True, slots=True)
+class FormField:
+    """Alternating option names and cases, followed by the optional input key."""
+
+    path: tuple[str, ...]
+    part: str = ""
+    kind: str = ""
+    secret: bool = False
+    area: str = "task"
+
+    @property
+    def label(self) -> str:
+        return " / ".join(filter(None, (*self.path, self.part)))

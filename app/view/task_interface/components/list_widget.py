@@ -457,7 +457,7 @@ class TaskDragListWidget(BaseListWidget):
             else:
                 self._pending_restore_item_id = _RESOURCE_
             self.update_list()
-        else:
+        elif options:
             key = self.service_coordinator.options.current_task_id
             if key and self.rows.current:
                 self._refresh_row(key)

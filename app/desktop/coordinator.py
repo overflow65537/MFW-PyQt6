@@ -221,7 +221,7 @@ class ServiceCoordinator:
 
         self._runner_ui_bridge = _RunnerUiSignalBridge()
         self._core_ui_bridge = _CoreUiSignalBridge(
-            self._view_signals, lambda: (self.tasks.target, self.options.current_task_id)
+            self._view_signals, lambda: (self.tasks.target, self.options.binding)
         )
 
         # 连接信号
@@ -863,7 +863,7 @@ class ServiceCoordinator:
         self._core_signals.option_updated.connect(
             self._core_ui_bridge.forward_option_updated,
         )
-        self._core_signals.task_removed.connect(self._view_signals.task_removed)
+        self._core_signals.task_removed.connect(self._on_task_removed)
         self._core_signals.task_updated.connect(
             self._core_ui_bridge.forward_task_updated,
         )
@@ -876,6 +876,12 @@ class ServiceCoordinator:
             Qt.ConnectionType.QueuedConnection,
         )
         self._connect_runtime_context(self._active_runtime_context)
+
+    def _on_task_removed(self, task_id: str):
+        self.options.forget(self.tasks.target.config_id, task_id)
+        if task_id == self.options.current_task_id:
+            self.options.clear_selection()
+        self._view_signals.task_removed.emit(task_id)
 
     def _show_editor_error(self, message: str) -> None:
         if self._config_service.editing_blocked:
@@ -1098,6 +1104,7 @@ class ServiceCoordinator:
             logger.warning("Configuration %s is busy", config_id)
             return False
         if ok:
+            self.options.forget(config_id)
             self._instances.discard(config_id)
             self._view_signals.config_removed.emit(config_id)
         return ok
@@ -1122,6 +1129,8 @@ class ServiceCoordinator:
             current = self._config_service.get_config(key)
             if not current or not any(t.item_id == task_id and not t.is_base_task() for t in current.tasks):
                 return StartResult(key, False, "task_missing")
+        if not self.options.flush(target):
+            return StartResult(key, False, "unsaved", notified=True)
         return None
 
     # endregion
