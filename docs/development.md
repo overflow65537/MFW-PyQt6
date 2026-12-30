@@ -28,6 +28,8 @@ MFW.exe --direct-run --force-restart --config-id c_08b08298fcf340d8a028ee6350312
 
 ## 桌面 UI 开发
 
+改动界面时先核对[视觉与动效规范](ui_visual_motion_plan.md)。[布局与性能验收](ui_visual_motion_validation.md#复现步骤)提供七页截图对照、加载耗时、静态模式和 Windows 绘制检查的复现命令。
+
 [main.py](../main.py) 先区分 CLI、内嵌 Agent 与桌面进程。桌面入口在创建启动对话框前安装翻译，然后通过 [assembly.py](../app/view/main_window/assembly.py) 装配主窗口、启动请求和 IPC 分发器。退出时等待异步清理，最后在 Qt 仍可用时销毁窗口树。
 
 | 改动 | 从这里开始 | 约束 |
