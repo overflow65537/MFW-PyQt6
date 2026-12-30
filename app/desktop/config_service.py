@@ -369,27 +369,24 @@ class ConfigService(ConfigDefaults):
         revealed = decrypt_option_tree(stored, self._interface_options())
         return revealed if isinstance(revealed, dict) else {}
 
-    def update_current_setting_options(self, setting_options: Dict[str, Any]) -> bool:
+    def update_current_setting_options(self, setting_options: Dict[str, Any]) -> ConfigItem | None:
         """更新当前配置的 setting 选项（写入 Resource.task_option.setting_options）。"""
         config = self.get_current_config()
         self.prepare_config(config, self.repo.interface)
         resource_task = next((task for task in config.tasks if task.item_id == _RESOURCE_), None)
         if resource_task is None:
-            return False
+            return None
         if not isinstance(resource_task.task_option, dict):
             resource_task.task_option = {}
         # 表单仅提交当前资源/控制器可见的字段，保留其他环境下的选择。
         if not isinstance(setting_options, dict):
-            return False
+            return None
         resource_task.task_option["setting_options"] = merge_option_edits(
             resource_task.task_option.get("setting_options", {}), setting_options
         )
         resource_task.task_option.pop("global_options", None)
         config.global_options = {}
-        success = self.update_config(config.item_id, config)
-        if success:
-            self.signal_bus.option_updated.emit(dict(setting_options))
-        return success
+        return config if self.update_config(config.item_id, config) else None
 
     def delete_config(self, config_id: str) -> bool:
         if self.editing_blocked or self._main_config is None:

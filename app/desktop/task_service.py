@@ -122,10 +122,10 @@ class TaskService:
         if changed and not self.config_service.update_config(config_id, config):
             logger.warning("保存任务配置失败: %s", config_id)
             return False
-        self._publish_config(config)
+        self.publish_config(config)
         return True
 
-    def _publish_config(self, config: ConfigItem) -> None:
+    def publish_config(self, config: ConfigItem) -> None:
         self._set_current_tasks(config.tasks)
         self.know_task = config.know_task
         self.signal_bus.tasks_loaded.emit(self.current_tasks)
@@ -229,7 +229,7 @@ class TaskService:
         self.build_initial_tasks(config, self.interface, preset, shared_tasks)
         if not self.config_service.update_config(config.item_id, config):
             return False
-        self._publish_config(config)
+        self.publish_config(config)
         return True
 
     def init_new_config(self) -> bool:
@@ -638,7 +638,7 @@ class TaskService:
     def _merge_task_edit(self, saved: TaskItem, incoming: TaskItem) -> TaskItem:
         """保留由其他命令独立写入的字段。"""
         if saved.item_id == _CONTROLLER_:
-            # 表单直接修改缓存对象。只写入相对上次加载发生的变化，保留 CLI 刚探测的设备字段。
+            # 只写入相对上次加载发生的变化，保留 CLI 刚探测的设备字段。
             incoming.task_option = merge_edits(
                 self._controller_original, incoming.task_option, saved.task_option
             )
@@ -667,7 +667,7 @@ class TaskService:
                 config.tasks[i] = self._merge_task_edit(task, deepcopy(task_data))
                 if not self.config_service.update_config(config_id, config):
                     return False
-                self._publish_config(config)
+                self.publish_config(config)
                 return True
         return False
 
@@ -693,7 +693,7 @@ class TaskService:
         config.tasks = self._normalize_task_order(config.tasks)
         if not self.config_service.update_config(target.config_id, config):
             return False
-        self._publish_config(config)
+        self.publish_config(config)
         for task in config.tasks:
             if task.item_id in additions:
                 self.signal_bus.task_updated.emit(task)
@@ -856,7 +856,7 @@ class TaskService:
                 config.tasks[i] = self._merge_task_edit(task, deepcopy(change))
         if changes or not self.config_service.update_config(config_id, config):
             return False
-        self._publish_config(config)
+        self.publish_config(config)
         return True
 
     def delete_task(self, task_id: str) -> bool:

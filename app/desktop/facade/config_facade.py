@@ -160,6 +160,3 @@ class ConfigFacade:
 
     def get_current_setting_options(self) -> dict[str, Any]:
         return snapshot(self._service.get_current_setting_options())
-
-    def update_current_setting_options(self, options: dict[str, Any]) -> bool:
-        return self._service.update_current_setting_options(snapshot(options))

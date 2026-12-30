@@ -112,8 +112,8 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
         self.assertEqual(1, task_service.update_calls)
         self.assertEqual(1, task_service.refresh_calls)
-        self.assertEqual("demo", resource_task.task_option["resource"])
-        self.assertNotIn("gpu", resource_task.task_option)
+        self.assertEqual("demo", task_service.resource_task.task_option["resource"])
+        self.assertNotIn("gpu", task_service.resource_task.task_option)
         self.assertEqual([{"resource": "demo"}], received)
 
     def test_resource_options_preserve_inactive_values_as_hidden(self):
@@ -137,7 +137,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
         self.assertTrue(service.update_resource_options({"mode": "new"}, ["mode"]))
 
-        stored = resource_task.task_option["resource_options"]
+        stored = task_service.resource_task.task_option["resource_options"]
         self.assertEqual("new", stored["mode"])
         self.assertEqual({"value": "kept", "hidden": True}, stored["legacy"])
         self.assertEqual([{"mode": "new"}], received)
@@ -164,6 +164,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
             def update_task(self, task: TaskItem) -> bool:
                 self.update_calls += 1
+                self.saved = task
                 return True
 
             def refresh_hidden_flags(self):
@@ -188,7 +189,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
                 "gpu": 2,
                 "demo": {"address": "127.0.0.1"},
             },
-            controller_task.task_option,
+            task_service.saved.task_option,
         )
         self.assertEqual(
             [{"gpu": 2, "demo": {"address": "127.0.0.1"}}],
@@ -214,6 +215,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
             def update_task(self, task: TaskItem) -> bool:
                 self.update_calls += 1
+                self.saved = task
                 return True
 
         task_service = _ControllerTaskService()
@@ -232,7 +234,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
         )
 
         self.assertEqual(1, task_service.update_calls)
-        self.assertEqual({"wait_time": 0}, controller_task.task_option["demo"])
+        self.assertEqual({"wait_time": 0}, task_service.saved.task_option["demo"])
         self.assertEqual([{"demo": {"wait_time": 0}}], received)
 
     def test_post_action_is_normalized_and_persisted_once(self):
@@ -254,6 +256,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
             def update_task(self, task: TaskItem) -> bool:
                 self.update_calls += 1
+                self.saved = task
                 return True
 
         task_service = _PostTaskService()
@@ -275,7 +278,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
         )
 
         self.assertEqual(1, task_service.update_calls)
-        state = post_task.task_option["post_action"]
+        state = task_service.saved.task_option["post_action"]
         self.assertTrue(state["shutdown"])
         self.assertFalse(state["run_other"])
         self.assertEqual("", state["target_config"])
