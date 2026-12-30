@@ -91,36 +91,11 @@ class TaskInterface(UI_TaskInterface, QWidget):
             task_list.setCurrentRow(-1)
             task_list.update()
 
-    def _on_start_button_clicked(self):
-        """处理开始按钮点击事件"""
-        # 启动任务流
-        asyncio.create_task(self.service_coordinator.runtime.run())
-
-    def _on_stop_button_clicked(self):
-        """处理停止按钮点击事件"""
-        # 停止任务流
-        asyncio.create_task(self.service_coordinator.runtime.stop())
-
     def _on_run_button_clicked(self):
-        """处理启动/停止按钮点击事件"""
-        # 检查按钮当前状态并执行相应操作
-        if self.start_bar.run_button.text() == self.tr("Start"):
-            # 立即禁用按钮
-            self.start_bar.run_button.setDisabled(True)
-            def _start_task():
-                self.log_output_widget.clear_log()
-                asyncio.create_task(self.service_coordinator.runtime.run())
-
-            # 使用 QTimer 延迟执行，避免阻塞UI更新
-            QTimer.singleShot(0, _start_task)
-        else:
-            # 立即禁用按钮
-            self.start_bar.run_button.setDisabled(True)
-            def _stop_task():
-                asyncio.create_task(self.service_coordinator.runtime.stop())
-
-            # 使用 QTimer 延迟执行
-            QTimer.singleShot(0, _stop_task)
+        """点击时固定配置和运行实例，获得执行锁后再清空该配置的日志。"""
+        runtime = self.service_coordinator.runtime
+        command = runtime.stop() if runtime.is_running else runtime.run(clear_logs=True)
+        return asyncio.create_task(command)
 
     def _on_button_status_changed(self, status):
         """处理按钮状态变化信号"""

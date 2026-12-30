@@ -107,6 +107,7 @@ class TaskService:
         config = self.config_service.get_config(config_id)
         if not config:
             return
+        config = self.config_service.repo.assign_task_ids(config)
         changed = ConfigService.prepare_config(config, self.interface)
         changed = sync_task_options(config.tasks, self.interface, self.default_option) or changed
         if not config.interface_task_list_materialized:

@@ -142,6 +142,9 @@ class Core:
                 for_execution=True,
             )
             run.cancel.check()
+            if inputs.check_plan:
+                await asyncio.to_thread(inputs.check_plan, plan)
+                run.cancel.check()
             if on_snapshot:
                 try:
                     on_snapshot(run.id, inputs.public_config())

@@ -231,6 +231,36 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.native.begin_run.assert_not_called()
         self.assertEqual("CONFIG_BUSY", self.a.last_result.code)
 
+    async def test_run_button_binds_at_click_and_clears_only_after_acceptance(self):
+        from types import SimpleNamespace
+
+        from app.desktop.facade.runtime_facade import RuntimeFacade
+        from app.view.task_interface.task_interface_logic import TaskInterface
+
+        self.trust_both()
+        current = self.a
+        runtime = RuntimeFacade(lambda: current, self.manager)
+        view = SimpleNamespace(service_coordinator=SimpleNamespace(runtime=runtime))
+        self.a.logs.append("INFO", "old")
+        self.b.logs.append("INFO", "untouched")
+        with self.repo.execution("A"):
+            self.assertFalse(await TaskInterface._on_run_button_clicked(view))
+            self.assertIn("old", [entry.text for entry in self.a.logs.entries])
+
+        entered, _ = self.block(self.native)
+        start = TaskInterface._on_run_button_clicked(view)
+        current = self.b
+        self.assertTrue(await start)
+        await self.wait_for(entered)
+        self.assertNotIn("old", [entry.text for entry in self.a.logs.entries])
+        current = self.a
+        stop = TaskInterface._on_run_button_clicked(view)
+        current = self.b
+        self.assertTrue(await stop)
+        self.assertEqual(Outcome.CANCELLED, (await self.drain(self.a)).outcome)
+        self.assertEqual(["untouched"], [entry.text for entry in self.b.logs.entries])
+        self.other.begin_run.assert_not_called()
+
     async def test_failure_is_reported_once_without_repeat_on_cleanup(self):
         self.trust_both()
         self.native.load_resource.return_value = False
@@ -401,6 +431,61 @@ class RuntimePreviewTests(DesktopCase):
         self.native.load_resource.assert_not_called()
         self.assertTrue((await self.core.run()).ok)
         self.native.load_resource.assert_called_once()
+
+    async def test_legacy_task_ids_are_persisted_by_desktop_before_counting_success(
+        self,
+    ):
+        from app.core.run_rule import STATE_KEY, default_run_rule_config
+
+        self.trust_both()
+        raw = self.repo.load_config("A")
+        task = raw["tasks"][-1]
+        task.pop("item_id")
+        task["extra"] = "preserved"
+        task["task_option"]["_speedrun_config"] = {
+            **default_run_rule_config(),
+            "enabled": True,
+        }
+        self.repo.save_config("A", raw)
+        before = self.repo.config_path("A").read_bytes()
+        self.assertEqual("INVALID_TASK_ID", (await self.core.run()).code)
+        self.assertEqual(before, self.repo.config_path("A").read_bytes())
+        self.native.run_task.assert_not_called()
+
+        self.assertTrue(await self.manager.start("A"))
+        result = await self.drain(self.a)
+        self.assertTrue(result.ok, result)
+        saved = next(
+            t for t in self.repo.load_config("A")["tasks"] if t["name"] == "Daily"
+        )
+        self.assertEqual(saved["item_id"], result.tasks[0].task_id)
+        self.assertEqual("preserved", saved["extra"])
+        self.assertIn(STATE_KEY, saved["task_option"])
+        self.assertEqual(Outcome.SKIPPED, (await self.core.run()).outcome)
+        self.native.run_task.assert_called_once()
+
+    async def test_desktop_skips_pipeline_checks_for_builtin_only_execution_plan(self):
+        from app.core.item import TaskItem
+        from test_cli import wait
+
+        path = self.root / "bundle A/res/pipeline"
+        path.mkdir()
+        (path / "a.json").write_text('{"bad":1,"bad":2}')
+        for start in (None, "W"):
+            with self.subTest(start_from=start):
+                task = {"name": "Daily", "entry": "Entry"}
+                if start is None:
+                    task["controller"] = ["Android"]
+                write_case(
+                    self.root,
+                    tasks=[TaskItem("Daily", "T", True, {}), wait(0)],
+                    interface={"task": [task]},
+                )
+                self.assertTrue(await self.manager.start("A", start_task_id=start))
+                result = await self.drain(self.a)
+                self.assertTrue(result.ok, result)
+                self.assertEqual(["W"], [t.task_id for t in result.tasks])
+        self.native.load_resource.assert_not_called()
 
     async def test_manual_and_background_logs_stay_with_their_run(self):
         self.trust_both()

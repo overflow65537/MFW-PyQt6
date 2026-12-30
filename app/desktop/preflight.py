@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.common.constants import _CONTROLLER_, _RESOURCE_
 from app.core.model import CoreError
-from app.core.plan import resolve_device
+from app.core.plan import ExecutionPlan, resolve_device
 from app.core.runner.inputs import read_inputs
 from app.core.utils.active_options import is_applicable, selection_name
 from app.desktop.resource_pipeline_check import (
@@ -61,7 +61,7 @@ class DesktopInputs:
     def __call__(self, repo, root, config_id, mode):
         self.changed = False
         self.hint = {}
-        inputs = read_inputs(repo, root, config_id)
+        inputs = read_inputs(repo, root, config_id, mode, assign_ids=True)
         config, interface = inputs.config, inputs.interface
         base = {t.item_id: t.task_option for t in config.tasks if t.is_base_task()}
         self.hint = controller_hint(
@@ -78,7 +78,7 @@ class DesktopInputs:
             self.changed = True
 
         try:
-            device = resolve_device(config, interface, inputs.bundle)
+            resolve_device(config, interface, inputs.bundle)
         except CoreError as exc:
             if exc.code not in (
                 "INVALID_CONTROLLER",
@@ -94,30 +94,28 @@ class DesktopInputs:
 
         if sync_task_options(config.tasks, interface):
             save()
-        if any(
-            not task.is_builtin_task()
-            and not task.is_base_task()
-            and task.is_checked
-            and (not mode.task_id or mode.task_id == task.item_id)
-            for task in config.tasks
-        ):
-            for paths in (
-                device.resource.get("path"),
-                device.controller.get("attach_resource_path"),
-            ):
-                if isinstance(paths, str):
-                    paths = [paths]
-                for raw in paths or []:
-                    relative = (
-                        str(raw).replace("{PROJECT_DIR}", "").strip().lstrip("\\/")
-                    )
-                    directory = (inputs.bundle / relative).resolve()
-                    if not directory.is_dir():
-                        continue
-                    issues = check_resource_pipeline(directory)
-                    if issues:
-                        raise CoreError(
-                            "PIPELINE_CHECK_FAILED",
-                            "\n".join(map(format_pipeline_issue, issues)),
-                        )
+        inputs.check_plan = _check_pipeline
         return inputs
+
+
+def _check_pipeline(plan: ExecutionPlan) -> None:
+    if all(item.task.is_builtin_task() for item in plan.tasks):
+        return
+    device = plan.device
+    for paths in (
+        device.resource.get("path"),
+        device.controller.get("attach_resource_path"),
+    ):
+        if isinstance(paths, str):
+            paths = [paths]
+        for raw in paths or []:
+            relative = str(raw).replace("{PROJECT_DIR}", "").strip().lstrip("\\/")
+            directory = (device.bundle / relative).resolve()
+            if not directory.is_dir():
+                continue
+            issues = check_resource_pipeline(directory)
+            if issues:
+                raise CoreError(
+                    "PIPELINE_CHECK_FAILED",
+                    "\n".join(map(format_pipeline_issue, issues)),
+                )

@@ -12,7 +12,14 @@ import shutil
 
 import jsonc
 
-from app.core.item import ConfigItem
+from app.common.constants import (
+    POST_ACTION,
+    _CONTROLLER_,
+    _PRETASK_,
+    _RESOURCE_,
+    _SETTING_,
+)
+from app.core.item import ConfigItem, TaskItem
 from .locks import execution_lock, validate_id, write_lock
 
 Json = dict[str, Any]
@@ -156,7 +163,9 @@ class JsonConfigRepository:
     ) -> bool:
         with write_lock(self.main_config_path):
             if original is not None:
-                config_data = merge_edits(original, config_data, self.load_main_config())
+                config_data = merge_edits(
+                    original, config_data, self.load_main_config()
+                )
             return self._save_json(self.main_config_path, config_data)
 
     def load_config(self, config_id: str) -> Json:
@@ -191,6 +200,25 @@ class JsonConfigRepository:
         except ValueError as exc:
             raise ConfigLoadError(self.config_path(config_id), exc) from exc
 
+    def assign_task_ids(self, config: ConfigItem) -> ConfigItem:
+        """Desktop migration only. Recheck under the write lock before assigning IDs."""
+        if not config._missing_task_ids:
+            return config
+        path = self.config_path(config.item_id)
+        with write_lock(path):
+            raw = self._load_json(path)
+            current = self._decode(config.item_id, raw)
+            if not current._missing_task_ids:
+                return current
+            base = {_PRETASK_, _CONTROLLER_, _RESOURCE_, _SETTING_, POST_ACTION}
+            for task in raw["tasks"]:
+                if not task.get("item_id"):
+                    name = task.get("name")
+                    task["item_id"] = name if name in base else TaskItem.generate_id()
+            current = self._decode(config.item_id, raw)
+            self._save_json(path, raw)
+            return current
+
     def replace_broken(self, replacement: ConfigItem) -> Path | None:
         """Back up and replace only a still-invalid, unclaimed configuration."""
         config_id = replacement.item_id
@@ -223,6 +251,7 @@ class JsonConfigRepository:
         ):
             raise ValueError("Invalid task list")
         config = ConfigItem.from_dict({**data, "item_id": config_id})
+        config._missing_task_ids = any(not task.get("item_id") for task in tasks)
         config._original = deepcopy(config.to_dict())
         return config
 

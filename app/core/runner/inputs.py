@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ from app.core.config.repository import ConfigLoadError, JsonConfigRepository
 from app.core.config.settings import CoreSettings
 from app.core.item import ConfigItem
 from app.core.model import CoreError, RunMode
-from app.core.plan import DeviceSpec, PreparedTask, resolve_device
+from app.core.plan import DeviceSpec, ExecutionPlan, PreparedTask, resolve_device
 from app.core.run_rule import (
     STATE_KEY,
     append_success,
@@ -34,6 +35,7 @@ class RunInputs:
     settings: CoreSettings
     interface: dict
     builtins: BuiltinTaskLoader
+    check_plan: Callable[[ExecutionPlan], None] | None = None
 
     def public_config(self) -> ConfigItem:
         from app.core.utils.option_secret import mask_option_tree
@@ -62,10 +64,12 @@ class RunInputs:
         return tuple(sorted(filter(None, values), key=len, reverse=True))
 
 
-def _read(repo: JsonConfigRepository, root: Path, config_id: str):
+def _read(repo: JsonConfigRepository, root: Path, config_id: str, *, assign_ids=False):
     try:
         settings = CoreSettings.read(root)
         config = repo.get(config_id)
+        if assign_ids:
+            config = repo.assign_task_ids(config)
     except (ConfigLoadError, TypeError, ValueError) as exc:
         raise CoreError("INVALID_CONFIG") from exc
     try:
@@ -83,9 +87,21 @@ def read_device(repo: JsonConfigRepository, root: Path, config_id: str):
 
 
 def read_inputs(
-    repo: JsonConfigRepository, root: Path, config_id: str, mode: RunMode = RunMode()
+    repo: JsonConfigRepository,
+    root: Path,
+    config_id: str,
+    mode: RunMode = RunMode(),
+    *,
+    assign_ids=False,
 ) -> RunInputs:
-    settings, config, bundle, interface = _read(repo, root, config_id)
+    settings, config, bundle, interface = _read(
+        repo, root, config_id, assign_ids=assign_ids
+    )
+    if config._missing_task_ids:
+        raise CoreError(
+            "INVALID_TASK_ID",
+            "Open this configuration in the desktop app to assign task IDs",
+        )
     language = settings.language
     translations = I18nService(language)
     translations.set_translations(

@@ -47,6 +47,23 @@ def test_setting_survives_resource_edits_and_filtered_forms(services):
     assert configs.get_current_setting_options() == expected
 
 
+def test_opening_a_legacy_config_assigns_task_ids_once(services):
+    configs, tasks, _ = services
+    key = configs.current_config_id
+    raw = configs.repo.load_config(key)
+    raw["tasks"][3].pop("item_id")
+    raw["tasks"][3]["custom"] = True
+    configs.repo.save_config(key, raw)
+    configs.get_config(key)
+    assert "item_id" not in configs.repo.load_config(key)["tasks"][3]
+    tasks.on_config_changed(key)
+    assigned = tasks.get_tasks()[3].item_id
+    assert assigned == configs.repo.load_config(key)["tasks"][3]["item_id"]
+    assert configs.repo.load_config(key)["tasks"][3]["custom"]
+    tasks.on_config_changed(key)
+    assert assigned == tasks.get_tasks()[3].item_id
+
+
 def test_edit_after_runner_success_preserves_quota(services):
     from datetime import datetime
 

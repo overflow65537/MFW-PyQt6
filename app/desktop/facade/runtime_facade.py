@@ -65,8 +65,16 @@ class RuntimeFacade:
     def task_status(self, task_id: str) -> str | None:
         return self.context.statuses.get(task_id)
 
-    def run(self, task_id: str | None = None, *, start_task_id: str | None = None):
-        return self._manager.start(self.config_id, task_id, start_task_id=start_task_id)
+    def run(
+        self,
+        task_id: str | None = None,
+        *,
+        start_task_id: str | None = None,
+        clear_logs: bool = False,
+    ):
+        return self._manager.start(
+            self.config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
+        )
 
     def restart(self):
         """Restart only the run selected at click time, after its cleanup finishes."""

@@ -209,7 +209,7 @@ class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await run)
         self.assertTrue(await stop)
         origin.stop.assert_awaited_once_with(manual=True)
-        self.manager.start.assert_awaited_once_with("A", "a", start_task_id=None)
+        self.manager.start.assert_awaited_once_with("A", "a", start_task_id=None, clear_logs=False)
 
     async def test_stale_stop_cannot_cancel_next_run(self):
         stop = self.facade.stop()
