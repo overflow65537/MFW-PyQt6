@@ -308,7 +308,7 @@ def _exercise_window():
             )
             await wait_for(
                 lambda: (
-                    not rows._pending_refresh
+                    rows.rows.current
                     and not rows._loading_tasks
                     and "T" in rows._task_widgets
                 ),
@@ -383,7 +383,7 @@ def _exercise_window():
             await wait_for(lambda: not monitor.is_monitoring, "B preview stopped")
             await wait_for(
                 lambda: (
-                    not rows._pending_refresh
+                    rows.rows.current
                     and not rows._loading_tasks
                     and "T" in rows._task_widgets
                     and rows._task_widgets["T"].checkbox.isEnabled()

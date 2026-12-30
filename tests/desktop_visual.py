@@ -171,7 +171,7 @@ async def measure_interaction(window, rows, select):
                 break
             await asyncio.sleep(0.003)
         result["first_rows"] = probe.elapsed()
-        while rows._loading_tasks or getattr(rows, "_pending_refresh", False):
+        while rows._loading_tasks or not rows.rows.current:
             await asyncio.sleep(0.003)
         result["all_rows"] = probe.elapsed()
         result["switch_paint"] = probe.finish()

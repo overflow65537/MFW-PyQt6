@@ -171,11 +171,7 @@ def sample(args):
     async def ready():
         await asyncio.sleep(0)
         async with asyncio.timeout(20):
-            while (
-                not rows.count()
-                or rows._loading_tasks
-                or getattr(rows, "_pending_refresh", False)
-            ):
+            while not rows.count() or rows._loading_tasks or not rows.rows.current:
                 await asyncio.sleep(0.005)
         await asyncio.sleep(0)
 

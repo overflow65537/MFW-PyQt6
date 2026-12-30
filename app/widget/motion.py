@@ -9,7 +9,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtWidgets import QApplication, QStyle, QWidget
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QStyle, QWidget
 
 PRESS_MS = 100
 HOVER_MS = 150
@@ -72,6 +72,12 @@ def can_animate(target: QWidget) -> bool:
     )
 
 
+def repaint_surface(target: QWidget):
+    # Qt owns the viewport and can replace it during a view's lifetime.
+    area = target.viewport() if isinstance(target, QAbstractScrollArea) else target
+    area.update()
+
+
 class Transition(QVariantAnimation):
     """One interpolated paint value. No work depends on the final frame."""
 
@@ -106,7 +112,7 @@ class Transition(QVariantAnimation):
 
     def _draw(self, value):
         self.value = value
-        self.target.update()
+        repaint_surface(self.target)
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Hide and self.state() == self.State.Running:

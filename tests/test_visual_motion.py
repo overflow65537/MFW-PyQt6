@@ -106,3 +106,150 @@ def test_static_long_label_keeps_full_text_without_timer(surface):
     label.hide()
     preferences().set_static(False)
     assert not label._tick_timer.isActive()
+
+
+@pytest.mark.parametrize("millis", [0, 149, 150, 151, 1000, 4000])
+def test_skeleton_deadline_and_late_delivery(surface, millis):
+    from app.widget.loading import LoadingFeedback
+
+    now = 0.0
+    feedback = LoadingFeedback(surface, clock=lambda: now)
+    feedback.begin()
+    now = millis / 1000
+    feedback.refresh()
+    assert feedback.showing == (millis >= 150)
+    if millis > 3500:
+        assert feedback.sweep.state() == feedback.sweep.State.Stopped
+    surface.hide()
+    assert not feedback.showing and not feedback.delay.isActive()
+    surface.show()
+    assert feedback.showing == (millis >= 150)
+    preferences().set_static(True)
+    assert feedback.sweep.state() == feedback.sweep.State.Stopped
+    feedback.end()
+    now += 10
+    feedback.refresh()
+    assert not feedback.delay.isActive()
+    assert not feedback.showing
+
+
+def test_skeleton_uses_real_row_heights_and_skips_old_target(
+    editor, surface, monkeypatch
+):
+    from app.core.item import TaskItem
+    from app.view.task_interface.components.list_widget import TaskDragListWidget
+
+    services, repo, _ = editor
+    tasks = [TaskItem("Daily", f"row-{i}", True, {}) for i in range(18)]
+    assert services.tasks.insert(services.tasks.target, tasks, after="T")
+    QApplication.processEvents()
+    batches = []
+    monkeypatch.setattr(TaskDragListWidget, "_BATCH_SECONDS", 0)
+    monkeypatch.setattr(
+        TaskDragListWidget,
+        "_queue_batch",
+        lambda self, generation: batches.append(generation),
+    )
+    rows = TaskDragListWidget(services, surface)
+    rows.setGeometry(0, 0, 350, 120)
+    rows.show()
+    QApplication.processEvents()
+    generation = batches.pop()
+    before = repo.load_config("A")
+    assert not rows.dragEnabled()
+    assert all(rows.itemWidget(rows.item(i)) is None for i in range(rows.count()))
+    assert rows.item(0).flags() == Qt.ItemFlag.NoItemFlags
+    assert rows.item(0).sizeHint().height() == 44
+    scroll = rows.verticalScrollBar()
+    end = scroll.maximum()
+    scroll.setValue(end)
+    index = rows._visible_rows()[0]
+    assert index > 0
+    rows._loading.begin(started=rows._loading.clock() - 1)
+    assert rows._loading.showing and not rows.grab().isNull()
+    rows._render_pending_task(generation)
+    assert rows.itemWidget(rows.item(index)) is not None
+    assert rows.itemWidget(rows.item(0)) is None
+    rows.select_all()
+    assert not rows._bulk_toggle_queue
+    assert scroll.maximum() == end
+    assert services.select_config("B")
+    assert services.select_config("A")
+    QApplication.processEvents()
+    assert rows.rows.current
+    assert rows._list_render_generation > generation
+    rows._render_pending_task(generation)
+    assert not rows._task_widgets
+    while rows._loading_tasks:
+        rows._render_pending_task(rows._list_render_generation)
+    assert rows.dragEnabled() and not rows.signalsBlocked()
+    assert not rows._loading.showing
+    assert rows.rows.visible_ids == [r.item_id for r in rows._collect_task_items()]
+    assert all(w.target == services.tasks.target for w in rows._task_widgets.values())
+    assert repo.load_config("A") == before
+
+
+def test_feedback_survives_viewport_replacement(surface):
+    from PySide6.QtWidgets import QListWidget
+
+    from app.widget.loading import LoadingFeedback
+
+    view = QListWidget(surface)
+    view.show()
+    pulse = Transition(view)
+    loading = LoadingFeedback(view)
+    loading.begin(loading.clock() - 0.2)
+    view.setViewport(QWidget())
+    QApplication.processEvents()
+    pulse.to(1)
+    pulse.settle()
+    assert pulse.value == 1
+    loading.end()
+    assert not loading.showing
+
+
+def test_new_generation_ignores_late_batch_and_failed_switch(editor, surface):
+    from app.view.task_interface.components.list_widget import TaskDragListWidget
+
+    services, _, _ = editor
+    rows = TaskDragListWidget(services, surface)
+    rows.show()
+    for _ in range(50):
+        if not rows._loading_tasks:
+            break
+        QTest.qWait(5)
+    first = rows._task_widgets["T"]
+    assert not services.select_config("not-a-config")
+    QApplication.processEvents()
+    assert first is rows._task_widgets["T"] and rows.rows.current
+    rows.update_list()
+    generation = rows._list_render_generation
+    rows.update_list()
+    rows._render_pending_task(generation)
+    assert not rows._task_widgets
+    assert not rows.signalsBlocked()
+    assert not rows.dragEnabled()
+    assert not rows._loading.showing
+
+
+def test_list_deadline_includes_synchronous_config_prepare(
+    editor, surface, monkeypatch
+):
+    from app.view.task_interface.components import list_widget as lists
+
+    services, _, _ = editor
+    rows = lists.TaskDragListWidget(services, surface)
+    picker = lists.ConfigListWidget(services, surface)
+    picker.selection_committed.connect(rows.selection_committed)
+    rows.show()
+    rows.resize(310, 160)
+    now = rows._loading.clock()
+    monkeypatch.setattr(lists, "monotonic", lambda: now - 1.0)
+    picker._on_item_selected_to_service("B")
+    monkeypatch.setattr(lists, "monotonic", rows._loading.clock)
+    QApplication.processEvents()
+    assert rows.rows.target == services.tasks.target
+    assert rows._request_started == now - 1.0
+    assert rows._loading.showing
+    picker._on_item_selected_to_service("B")
+    assert rows._selection is None

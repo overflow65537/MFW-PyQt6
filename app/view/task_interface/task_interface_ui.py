@@ -1,20 +1,18 @@
-from PySide6.QtCore import QMetaObject, QCoreApplication, Qt
-
+from PySide6.QtCore import QCoreApplication, QMetaObject, Qt
 from PySide6.QtWidgets import (
-    QVBoxLayout,
     QHBoxLayout,
-    QWidget,
     QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
-
 
 from app.desktop.coordinator import ServiceCoordinator
 from app.presentation.task.run_controls import RunControlsViewModel
-from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.list_tool_bar_widget import (
-    TaskListToolBarWidget,
     ConfigListToolBarWidget,
+    TaskListToolBarWidget,
 )
+from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.option_widget import OptionWidget
 from app.view.task_interface.components.panel_splitter import (
     LOG_PANEL_MIN_WIDTH,
@@ -26,7 +24,7 @@ from app.view.task_interface.components.panel_splitter import (
 from app.view.task_interface.components.start_bar_widget import StartBarWidget
 
 
-class UI_TaskInterface(object):
+class UI_TaskInterface:
     def __init__(self, service_coordinator: ServiceCoordinator, preview_feed=None, parent=None):
         self.service_coordinator = service_coordinator
         self.preview_feed = preview_feed
@@ -53,6 +51,9 @@ class UI_TaskInterface(object):
 
         self._init_control_panel()
         self._init_option_panel()
+        self.config_selection.task_list.selection_committed.connect(
+            self.task_info.task_list.selection_committed
+        )
         self.task_info.task_list.task_opened.connect(self.option_panel.on_task_opened)
 
         self.main_splitter = TaskInterfacePanelSplitter()
