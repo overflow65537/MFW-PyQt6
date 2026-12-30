@@ -15,24 +15,9 @@ from app.desktop.signals import ViewSignalBus
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 VIEW_ROOT = PROJECT_ROOT / "app" / "view"
-SERVICE_ROOT = PROJECT_ROOT / "app" / "core" / "service"
 
 
 class Stage5ArchitectureGuardTests(unittest.TestCase):
-    def test_services_do_not_import_global_ui_signal_bus(self):
-        violations: list[str] = []
-        for file_path in SERVICE_ROOT.rglob("*.py"):
-            tree = ast.parse(file_path.read_text(encoding="utf-8"), str(file_path))
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.ImportFrom)
-                    and node.module == "app.common.signal_bus"
-                ):
-                    violations.append(
-                        f"{file_path.relative_to(PROJECT_ROOT).as_posix()}:{node.lineno}"
-                    )
-        self.assertEqual([], violations)
-
     def test_views_do_not_access_internal_services_or_runners(self):
         forbidden = {
             "config_service",
@@ -51,16 +36,6 @@ class Stage5ArchitectureGuardTests(unittest.TestCase):
             for node in ast.walk(tree):
                 if isinstance(node, ast.Attribute) and node.attr in forbidden:
                     violations.append(f"{relative}:{node.lineno}: .{node.attr}")
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    if node.module.startswith(
-                        ("app.core.service", "app.core.runner")
-                    ):
-                        violations.append(
-                            f"{relative}:{node.lineno}: {node.module}"
-                        )
-                    tail = node.module.rsplit(".", 1)[-1]
-                    if tail in forbidden:
-                        violations.append(f"{relative}:{node.lineno}: {node.module}")
         self.assertEqual([], violations)
 
     def test_coordinator_transition_properties_are_removed(self):

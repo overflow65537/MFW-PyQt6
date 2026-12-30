@@ -1,4 +1,4 @@
-"""Enforce dependency direction for every presentation package, including relative imports."""
+"""Scan every UI layer, including nested modules and relative imports."""
 
 import ast
 from importlib.util import resolve_name
@@ -7,11 +7,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PRESENTATION = ROOT / "app/presentation"
+APP = ROOT / "app"
+LAYERS = ("core", "desktop", "presentation", "view", "widget")
 
 
-def imports(source, package):
-    for node in ast.walk(ast.parse(source)):
+def imports(tree, package):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, alias.name
@@ -19,53 +20,164 @@ def imports(source, package):
             module = resolve_name("." * node.level + (node.module or ""), package)
             for alias in node.names:
                 yield node.lineno, f"{module}.{alias.name}"
+        elif isinstance(node, ast.Call) and node.args:
+            if isinstance(node.func, ast.Name):
+                dynamic = node.func.id in {"import_module", "__import__"}
+            else:
+                dynamic = (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "import_module"
+                )
+            if not dynamic:
+                continue
+            name = node.args[0]
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                yield node.lineno, resolve_name(name.value, package)
 
 
-def forbidden(name):
-    if name.startswith("app.desktop."):
-        return not name.startswith(("app.desktop.facade.", "app.desktop.contracts."))
-    return name.startswith(
-        (
-            "PySide6.QtWidgets",
-            "PySide6.QtGui",
-            "qfluentwidgets",
+def under(name, *prefixes):
+    return any(name == base or name.startswith(base + ".") for base in prefixes)
+
+
+def forbidden(layer, name):
+    if layer == "core":
+        return under(
+            name,
+            "app.desktop",
+            "app.presentation",
             "app.view",
             "app.widget",
-            "app.core.runner",
-            "app.core.core",
-            "app.core.config.repository",
+            "app.common.signal_bus",
+            "app.common.config",
+            "PySide6",
+            "qasync",
+            "qfluentwidgets",
+        )
+    if layer == "desktop":
+        return under(
+            name, "app.view", "app.widget", "app.presentation", "qfluentwidgets"
+        )
+    if under(
+        name,
+        "maa",
+        "app.core.runner",
+        "app.core.core",
+        "app.core.service",
+        "app.core.device",
+        "app.core.config",
+        "app.utils.update",
+    ):
+        return True
+    if layer == "widget":
+        return under(
+            name,
+            "app.desktop",
+            "app.view",
+            "app.presentation",
+            "app.core",
             "app.common.config",
             "app.common.signal_bus",
-            "app.utils.update",
         )
+    if under(name, "app.desktop"):
+        if under(name, "app.desktop.facade", "app.desktop.contracts"):
+            return False
+        # Window assembly and the archive dialogs use explicit desktop entry points.
+        return layer != "view" or not under(
+            name,
+            "app.desktop.coordinator.ServiceCoordinator",
+            "app.desktop.announcements.read_announcement",
+            "app.desktop.archive_service.ArchiveService",
+            "app.desktop.log_archive",
+            "app.desktop.lifetime.DesktopShutdown",
+            "app.desktop.startup.StartupFlow",
+            "app.desktop.bundles.BundleError",
+        )
+    return layer == "presentation" and under(
+        name,
+        "PySide6.QtWidgets",
+        "PySide6.QtGui",
+        "qfluentwidgets",
+        "app.view",
+        "app.widget",
+        "app.common.config",
+        "app.common.signal_bus",
+        "app.utils.release_notes",
     )
 
 
+def violations(layer, package, source):
+    tree = ast.parse(source, filename=package)
+    for line, name in imports(tree, package):
+        if forbidden(layer, name):
+            yield line, name
+    if layer == "presentation":
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Attribute):
+                call = node.func.attr
+            elif isinstance(node.func, ast.Name):
+                call = node.func.id
+            else:
+                continue
+            if call in {
+                "open",
+                "read_text",
+                "write_text",
+                "read_bytes",
+                "write_bytes",
+                "is_file",
+                "is_dir",
+                "iterdir",
+                "glob",
+                "mkdir",
+                "unlink",
+            }:
+                yield node.lineno, call
+
+
 @pytest.mark.parametrize(
-    "source",
+    ("package", "source"),
     [
-        "from PySide6 import QtWidgets",
-        "from PySide6.QtWidgets import QWidget",
-        "import qfluentwidgets as qfw",
-        "from app import view",
-        "from ...widget import Dialog",
-        "from ...desktop import config_service",
-        "from app.desktop.instances import InstanceManager",
-        "from app.core import runner",
-        "from app.core.runner.maafw import MaaFW",
+        ("presentation/task", "from PySide6 import QtWidgets"),
+        ("presentation/task", "from PySide6.QtWidgets import QWidget"),
+        ("presentation/task", "import qfluentwidgets as qfw"),
+        ("presentation/task", "from app import view"),
+        ("presentation/task", "from ...widget import Dialog"),
+        ("presentation/task", "from ...desktop import config_service"),
+        ("presentation/task", "from app.desktop.instances import InstanceManager"),
+        ("presentation/task", "from app.core import runner"),
+        ("presentation/task", "from app.core.runner.maafw import MaaFW"),
+        ("presentation", "Path(cover).is_file()"),
+        ("presentation", "open(note).read()"),
+        ("view/home", "import app.desktop.task_service as tasks"),
+        ("view/home", "importlib.import_module('app.core.runner')"),
+        ("view/home", "from ...desktop.coordinator import _CoreUiSignalBridge"),
+        ("widget", "from ..view import MainWindow"),
+        ("desktop/facade", "from ...presentation import DashboardViewModel"),
+        ("core/runner", "from ...common import signal_bus"),
+        ("core", "from PySide6 import QtCore"),
     ],
 )
-def test_forbidden_dependency_examples(source):
-    assert any(forbidden(name) for _, name in imports(source, "app.presentation.task"))
+def test_forbidden_dependency_examples(package, source):
+    parts = package.split("/")
+    assert list(violations(parts[0], ".".join(["app", *parts]), source))
 
 
-def test_presentation_uses_only_public_desktop_contracts():
-    files = list(PRESENTATION.rglob("*.py"))
-    assert PRESENTATION / "task/run_controls.py" in files
-    violations = []
+@pytest.mark.parametrize("layer", LAYERS)
+def test_dependency_direction(layer):
+    files = sorted((APP / layer).rglob("*.py"))
+    assert files
+    if layer == "core":
+        files.extend([APP / "cli.py", APP / "agent_worker.py"])
+    if layer == "presentation":
+        assert APP / layer / "task/run_controls.py" in files
+    errors = []
     for path in files:
-        package = ".".join(path.parent.relative_to(ROOT).parts)
-        for line, name in imports(path.read_text(encoding="utf-8-sig"), package):
-            if forbidden(name):
-                violations.append(f"{path.relative_to(ROOT)}:{line}: {name}")
-    assert not violations, violations
+        relative = path.relative_to(ROOT)
+        package = ".".join(relative.parent.parts)
+        for line, name in violations(
+            layer, package, path.read_text(encoding="utf-8-sig")
+        ):
+            errors.append(f"{relative}:{line}: {name}")
+    assert not errors, errors
