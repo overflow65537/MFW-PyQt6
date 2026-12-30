@@ -117,6 +117,14 @@ class TaskFlowCancellationTests(CoreCase):
         self.assertEqual(Outcome.CANCELLED, (await running).outcome)
         self.native.run_task.assert_not_called()
 
+    async def test_rejected_native_run_does_not_replace_the_previous_callback(self):
+        previous = self.native.callback = object()
+        self.native.begin_run.side_effect = RuntimeError("previous run not released")
+        result = await self.core.run()
+        self.assertEqual("EXECUTION_FAILED", result.code)
+        self.assertIs(self.native.callback, previous)
+        self.native.release.assert_not_called()
+
     async def test_cancelling_waiter_keeps_lock_until_cleanup(self):
         entered, release = threading.Event(), threading.Event()
         self.native.run_task.side_effect = lambda *_: (

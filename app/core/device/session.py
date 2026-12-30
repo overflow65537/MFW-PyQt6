@@ -53,7 +53,8 @@ class Subscription:
         self._changed.set()
 
     async def close(self) -> None:
-        await self._session.unsubscribe(self)
+        # A capture may still own the device lock when the view goes away.
+        await finish_before_cancel(self._session.unsubscribe(self))
 
 
 def _capture(native: MaaFW) -> Image.Image:
@@ -183,7 +184,7 @@ class DeviceSession:
                 self._subscribe(spec, subscription, connection_id)
             )
         except asyncio.CancelledError:
-            await finish_before_cancel(subscription.close())
+            await subscription.close()
             raise
         return subscription
 
@@ -197,7 +198,7 @@ class DeviceSession:
                 self._wake.set()
                 self.latest = None
                 if not self._running:
-                    await finish_before_cancel(self._disconnect())
+                    await self._disconnect()
 
     def _end_subscriptions(self):
         for subscriber in self._subscribers:

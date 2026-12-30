@@ -16,16 +16,17 @@ async def finish_before_cancel(awaitable, *, on_cancel=None):
     cancelled = None
     while not task.done():
         try:
-            await asyncio.shield(task)
+            # wait() leaves the child running and lets us inspect its outcome
+            # after a concurrent cancellation, including late native errors.
+            await asyncio.wait((task,))
         except asyncio.CancelledError as exc:
             if cancelled is None:
                 cancelled = exc
                 if on_cancel is not None and not task.done():
                     on_cancel()
-    result = task.result()
-    if cancelled is not None:
-        raise cancelled
-    return result
+    if cancelled is not None and not task.cancelled():
+        raise cancelled from task.exception()
+    return task.result()
 
 
 class ExecutionPools:

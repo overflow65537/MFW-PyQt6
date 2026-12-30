@@ -229,6 +229,52 @@ class DeviceSessionTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.native.deactivate_controller.assert_called_once()
 
+    async def test_cancel_during_unsubscribe_cannot_leave_an_unowned_preview(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def capture():
+            entered.set()
+            release.wait(4)
+            return np.zeros((10, 15, 3), np.uint8)
+
+        self.native.screencap_test.side_effect = capture
+        sub = await self.device.subscribe(spec())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            closing = asyncio.create_task(sub.close())
+            await asyncio.sleep(0)
+            closing.cancel()
+            await asyncio.sleep(0)
+            closing.cancel()
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await closing
+        self.assertTrue(sub.closed)
+        self.assertIsNone(self.device.connection_id)
+        self.native.deactivate_controller.assert_called_once()
+
+    async def test_late_capture_failure_keeps_the_callers_cancellation(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def capture():
+            entered.set()
+            release.wait(4)
+            return None
+
+        self.native.screencap_test.side_effect = capture
+        task = asyncio.create_task(self.device.capture(spec()))
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError) as raised:
+            await task
+        self.assertEqual(raised.exception.__cause__.code, "EMPTY_FRAME")
+        self.native.deactivate_controller.assert_called_once()
+
     async def test_disconnect_ends_subscriptions_without_stopping_a_run(self):
         self.native.screencap_test.side_effect = RuntimeError("lost")
         await self.device.acquire_run(spec(), asyncio.Event())

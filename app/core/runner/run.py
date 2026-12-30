@@ -129,11 +129,11 @@ class Run:
             self.events, self.telemetry, inputs.builtins.i18n_service.translate_text
         )
         native = self.device.native
+        native.begin_run(self.cancel.native)
+        self.has_native_run = True
         native.callback = self.callbacks.push
         native.roi_enabled = settings.roi_enabled
         native.wechat_ocr = settings.wechat_ocr
-        native.begin_run(self.cancel.native)
-        self.has_native_run = True
 
     def save_failed(self, code: str):
         self.save_errors.append(code)
