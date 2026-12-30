@@ -2,7 +2,14 @@ from pathlib import Path
 
 import shiboken6
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QPainter,
+    QPixmap,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QSizePolicy,
@@ -252,9 +259,17 @@ class _ResultIcon(IconWidget):
                 painter.drawRoundedRect(self.rect(), 5, 5)
             else:
                 painter.drawEllipse(self.rect())
-            self._icon.render(
-                painter, QRectF(self.rect()).adjusted(3, 3, -3, -3), fill=ink.name()
-            )
+            if self._icon == FIF.SKIP_FORWARD:
+                # Fluent's media glyph contains “30”. A task skip has no duration.
+                painter.setBrush(ink)
+                painter.drawPolygon(
+                    QPolygonF([QPointF(5, 4.5), QPointF(12.5, 10), QPointF(5, 15.5)])
+                )
+                painter.drawRoundedRect(QRectF(13, 4.5, 2, 11), 1, 1)
+            else:
+                self._icon.render(
+                    painter, QRectF(self.rect()).adjusted(3, 3, -3, -3), fill=ink.name()
+                )
 
 
 class TaskListItem(BaseListItem):
