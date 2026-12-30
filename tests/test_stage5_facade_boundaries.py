@@ -125,7 +125,7 @@ class ScheduleBoundaryTests(unittest.TestCase):
 
 
 class ConfigFacadeBundleTests(unittest.TestCase):
-    def test_bundle_repair_changes_only_missing_and_embedded_paths(self):
+    def test_bundle_repair_preserves_unrelated_paths_including_offline_directories(self):
         from app.desktop.resource_migration import migrated_index
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -139,7 +139,8 @@ class ConfigFacadeBundleTests(unittest.TestCase):
                 "valid": {"name": "valid", "path": "./bundle/valid"},
             }}
             result = migrated_index(index, root, "new", root / "bundle" / "new")
-            for key in ("old", "broken", "new"):
+            self.assertEqual(index["bundle"]["broken"], result["bundle"]["broken"])
+            for key in ("old", "new"):
                 self.assertEqual("./bundle/new", result["bundle"][key]["path"])
             self.assertEqual(index["bundle"]["valid"], result["bundle"]["valid"])
             self.assertEqual("./", index["bundle"]["old"]["path"])

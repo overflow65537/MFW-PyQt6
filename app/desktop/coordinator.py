@@ -2,7 +2,6 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-import jsonc
 from PySide6.QtCore import QObject, Qt, QTimer, Slot
 
 from app.common.config import cfg
@@ -11,6 +10,7 @@ from app.core.config.locks import ConfigBusy
 from app.core.config.repository import ConfigLoadError, JsonConfigRepository
 from app.core.item import ConfigItem
 from app.core.service.telemetry_service import TelemetryService
+from app.desktop.bundles import BundleCatalog, repair_paths
 from app.desktop.config_service import ConfigService
 from app.desktop.contracts import StartResult
 from app.desktop.facade import (
@@ -24,7 +24,7 @@ from app.desktop.facade import (
 from app.desktop.instances import InstanceManager
 from app.desktop.interface_manager import InterfaceManager, get_interface_manager
 from app.desktop.option_service import OptionService
-from app.desktop.resource_migration import RecoveryRequired, ResourceMigration
+from app.desktop.resource_migration import RecoveryRequired, ResourceMigration, find_interface
 from app.desktop.runtime_context import RuntimeContext, RuntimeState
 from app.desktop.schedule_service import ScheduleService
 from app.desktop.signals import EditorSignals, ViewSignalBus
@@ -89,20 +89,13 @@ class ServiceCoordinator:
 
         # 存储待显示的错误信息（用于在 UI 初始化完成后显示）
         self._pending_error_message: tuple[str, str] | None = None
-        self._main_config_path = main_config_path
         self.migration = ResourceMigration(JsonConfigRepository(
             main_config_path, configs_dir or main_config_path.parent / "configs"
         ))
         self.migration.recover(bool(cfg.get(cfg.multi_resource_adaptation)))
-
-        # 根据传入参数或主配置中的 bundle.path 解析 interface 路径
-        self._interface_path = self._resolve_interface_path(
-            main_config_path, interface_path
-        )
-
-        # 确定配置目录
-        if configs_dir is None:
-            configs_dir = main_config_path.parent / "configs"
+        repair_paths(self.migration.repo)
+        self._interface_path = Path(interface_path) if interface_path else self._resolve_interface_path()
+        configs_dir = self.migration.repo.configs_dir
 
         # 先基于解析出的 interface 初始化管理器与数据，再交给仓库与服务使用
         self._interface_manager: InterfaceManager = get_interface_manager(
@@ -158,7 +151,7 @@ class ServiceCoordinator:
         self._configs = ConfigFacade(
             self._config_service,
             self._config_repo,
-            self._find_interface_file_in_dir,
+            find_interface,
         )
         self._tasks = TaskFacade(self._task_service)
         self.updates = UpdateService(self._configs, self._tasks, refresh=self._refresh_updated_bundle)
@@ -172,7 +165,7 @@ class ServiceCoordinator:
         self._interface_api = InterfaceFacade(
             self._interface_manager,
             lambda: self._interface_path,
-            self._find_interface_file_in_dir,
+            find_interface,
         )
 
         self._core_ui_bridge = _CoreUiSignalBridge(
@@ -182,91 +175,42 @@ class ServiceCoordinator:
         # 连接信号
         self._connect_signals()
 
-        # 在主要内容初始化完毕后，清理无效的 bundle 索引（不删除配置）
-        self._cleanup_invalid_bundles()
-
+        self.bundles = BundleCatalog(
+            self._config_service, self.interface_api, self._instances,
+            self.updates, self.migration, self._retire_config,
+        )
         self._finalize_bootstrap_interfaces()
 
         logger.info(f"资源版本: {self._interface.get('version', 'unknown')}")
 
-    def _resolve_interface_path(
-        self, main_config_path: Path, interface_path: Path | str | None
-    ) -> Path | None:
-        """根据传入路径或“当前激活配置”的 bundle.path 决定 interface 配置文件位置。
-
-        优先级：
-        1. 调用方显式传入的 interface_path
-        2. multi_config.json 中 curr_config_id 对应配置文件里的 bundle.path
-        3. multi_config.json 中第一个 bundle 的 path 下的 interface.jsonc/interface.json（兼容旧逻辑）
-        4. 返回 None，交由 InterfaceManager 自行在 CWD 下探测
-        """
-        # 1. 显式传入时直接使用
-        if interface_path:
-            return Path(interface_path)
-
-        # 2. 从主配置和“当前激活配置”解析 bundle.path
-        try:
-            if not main_config_path.exists():
-                return None
-
-            with open(main_config_path, "r", encoding="utf-8") as f:
-                main_cfg: dict[str, Any] = jsonc.load(f)
-
-            # 2.1 优先使用当前激活配置（curr_config_id）对应配置里的 bundle
-            curr_config_id = main_cfg.get("curr_config_id")
-            if curr_config_id:
-                configs_dir = main_config_path.parent / "configs"
-                curr_config_path = configs_dir / f"{curr_config_id}.json"
-                if curr_config_path.exists():
-                    try:
-                        with open(curr_config_path, "r", encoding="utf-8") as cf:
-                            curr_cfg: dict[str, Any] = jsonc.load(cf)
-                        raw_bundle = curr_cfg.get("bundle")
-                        bundle_name = self._normalize_bundle_name(raw_bundle)
-                        candidate = self._resolve_interface_path_from_bundle(
-                            bundle_name
-                        )
-                        if candidate:
-                            logger.info(
-                                f"从当前激活配置 {curr_config_id} 解析到 interface 路径: {candidate}"
-                            )
-                            return candidate
-                    except Exception as e:
-                        logger.warning(
-                            f"从当前配置 {curr_config_id} 解析 interface 路径失败: {e}"
-                        )
-
-            # 2.2 兜底：使用 multi_config.json 里的第一个 bundle（兼容旧行为）
-            bundle = main_cfg.get("bundle")
-            if isinstance(bundle, dict) and bundle:
-                first_bundle_name = next(iter(bundle.keys()))
-                bundle_info = bundle.get(first_bundle_name, {})
-                bundle_path_str = bundle_info.get("path")
-                if bundle_path_str:
-                    base_dir = Path(bundle_path_str)
-                    if not base_dir.is_absolute():
-                        base_dir = Path.cwd() / base_dir
-
-                    candidate = self._find_interface_file_in_dir(base_dir)
-                    if candidate:
-                        logger.info(f"从主配置解析到 interface 路径: {candidate}")
-                        return candidate
-
-                    logger.warning(
-                        f"在 bundle 路径 {base_dir} 下未找到 interface.jsonc/interface.json"
-                    )
-
-            discovered = self._discover_migrated_bundle_interface_path()
-            if discovered:
-                logger.info(
-                    f"从 bundle 目录中发现迁移后的 interface 路径: {discovered}"
-                )
-                return discovered
-
-            return None
-        except Exception as e:
-            logger.warning(f"从主配置解析 interface 路径失败: {e}")
-            return None
+    def _resolve_interface_path(self) -> Path | None:
+        """Resolve the selected identity without borrowing another bundle's files."""
+        repo = self.migration.repo
+        root = self.migration.root
+        if not repo.main_config_path.exists():
+            return find_interface(root)
+        index = repo.load_main_config()
+        bundles = index.get("bundle") or {}
+        current = index.get("curr_config_id")
+        key = None
+        if current:
+            try:
+                key = self._normalize_bundle_name(repo.load_config(current).get("bundle"))
+            except ConfigLoadError:
+                # ConfigService handles a corrupt active child after bootstrap.
+                logger.warning("无法从当前配置 %s 读取资源名", current)
+        if not key:
+            key = next(iter(bundles), None)
+        entry = bundles.get(key)
+        if not entry:
+            if key:
+                raise FileNotFoundError(f"Missing bundle: {key}")
+            return find_interface(root)
+        directory = (root / (entry.get("path") or ".")).resolve()
+        path = find_interface(directory)
+        if not path:
+            raise FileNotFoundError(f"Missing Interface for {key}: {directory}")
+        return path
 
     def _normalize_bundle_name(self, raw_bundle: Any) -> str | None:
         """从配置中的 bundle 字段推断 bundle 名称。
@@ -285,290 +229,17 @@ class ServiceCoordinator:
             first_val = raw_bundle[first_key]
             if isinstance(first_val, dict) and "path" in first_val:
                 return first_key
-            return str(raw_bundle.get("name") or first_key)
+            return str(raw_bundle.get("name") or "Default Bundle")
         return None
 
-    @staticmethod
-    def _find_interface_file_in_dir(base_dir: Path) -> Path | None:
-        """在指定目录中查找 interface.jsonc 或 interface.json。"""
-        for fname in ("interface.jsonc", "interface.json"):
-            candidate = base_dir / fname
-            if candidate.is_file():
-                return candidate
-        return None
-
-    @staticmethod
-    def _read_interface_name_from_file(interface_path: Path) -> str | None:
-        """读取 interface 文件中的 name 字段。"""
-        try:
-            with open(interface_path, "r", encoding="utf-8") as handle:
-                data = jsonc.load(handle)
-            name = data.get("name") if isinstance(data, dict) else None
-            return str(name).strip() if name else None
-        except Exception:
-            return None
-
-    @classmethod
-    def _pick_best_interface_candidate(
-        cls,
-        candidates: list[Path],
-        bundle_name: str | None = None,
-        assigned_bundle_dirs: set[Path] | None = None,
-    ) -> Path:
-        """在多个 bundle interface 候选中选择最匹配的一项。"""
-        assigned_bundle_dirs = assigned_bundle_dirs or set()
-        unassigned = [
-            candidate
-            for candidate in candidates
-            if candidate.parent.resolve() not in assigned_bundle_dirs
-        ]
-        pool = unassigned or list(candidates)
-
-        if bundle_name:
-            for candidate in pool:
-                if candidate.parent.name == bundle_name:
-                    return candidate
-            for candidate in pool:
-                if cls._read_interface_name_from_file(candidate) == bundle_name:
-                    return candidate
-
-        migration_style = [
-            candidate
-            for candidate in pool
-            if cls._read_interface_name_from_file(candidate) == candidate.parent.name
-        ]
-        if len(migration_style) == 1:
-            return migration_style[0]
-        if migration_style:
-            pool = migration_style
-
-        logger.warning(
-            "bundle 目录下存在多个 interface 文件，默认使用: %s",
-            pool[0],
-        )
-        return pool[0]
-
-    def _collect_assigned_bundle_dirs(self) -> set[Path]:
-        """收集主配置中已正确指向 interface 的 bundle 目录。"""
-        assigned: set[Path] = set()
-        try:
-            if not hasattr(self, "_config_service") or not self._config_service:
-                return assigned
-            for bundle_key in self._config_service.list_bundles():
-                bundle_info = self._config_service.get_bundle(bundle_key)
-                bundle_path_str = str(bundle_info.get("path", "")).strip()
-                if not bundle_path_str:
-                    continue
-                base_dir = Path(bundle_path_str)
-                if not base_dir.is_absolute():
-                    base_dir = (Path.cwd() / base_dir).resolve()
-                found = self._find_interface_file_in_dir(base_dir)
-                if found:
-                    assigned.add(found.parent.resolve())
-        except Exception as exc:
-            logger.debug(f"收集已分配 bundle 目录失败: {exc}")
-        return assigned
-
-    def _collect_valid_bundle_interfaces_from_main_config(
-        self, exclude_bundle: str | None = None
-    ) -> list[Path]:
-        """从 multi_config.json 收集已配置且可解析的 bundle interface 路径。"""
-        candidates: list[Path] = []
-        try:
-            main_config_path = self._main_config_path
-        except AttributeError:
-            return candidates
-        if not main_config_path or not main_config_path.exists():
-            return candidates
-
-        try:
-            with open(main_config_path, "r", encoding="utf-8") as handle:
-                main_cfg = jsonc.load(handle)
-        except Exception:
-            return candidates
-
-        bundle_dict = main_cfg.get("bundle") or {}
-        if not isinstance(bundle_dict, dict):
-            return candidates
-
-        for key, bundle_info in bundle_dict.items():
-            if exclude_bundle and key == exclude_bundle:
-                continue
-            if not isinstance(bundle_info, dict):
-                continue
-            bundle_path_str = str(bundle_info.get("path", "")).strip()
-            if not bundle_path_str or bundle_path_str.rstrip("/") in (".", "./"):
-                continue
-            base_dir = Path(bundle_path_str)
-            if not base_dir.is_absolute():
-                base_dir = Path.cwd() / base_dir
-            found = self._find_interface_file_in_dir(base_dir)
-            if found:
-                candidates.append(found)
-        return candidates
-
-    def _discover_migrated_bundle_interface_path(
-        self, bundle_name: str | None = None
-    ) -> Path | None:
-        """多资源迁移后，在 ./bundle/*/ 下搜索 interface 配置文件。"""
-        sibling_candidates: list[Path] = []
-        if bundle_name and hasattr(self, "_config_service") and self._config_service:
-            try:
-                for key in self._config_service.list_bundles():
-                    if key == bundle_name:
-                        continue
-                    bundle_info = self._config_service.get_bundle(key)
-                    bundle_path_str = str(bundle_info.get("path", "")).strip()
-                    if not bundle_path_str or bundle_path_str.rstrip("/") in (".", "./"):
-                        continue
-                    base_dir = Path(bundle_path_str)
-                    if not base_dir.is_absolute():
-                        base_dir = Path.cwd() / base_dir
-                    found = self._find_interface_file_in_dir(base_dir)
-                    if found:
-                        sibling_candidates.append(found)
-            except Exception as exc:
-                logger.debug(f"扫描 sibling bundle interface 失败: {exc}")
-        elif bundle_name:
-            sibling_candidates = self._collect_valid_bundle_interfaces_from_main_config(
-                exclude_bundle=bundle_name
-            )
-
-        if len(sibling_candidates) == 1:
-            return sibling_candidates[0]
-        if len(sibling_candidates) > 1:
-            return self._pick_best_interface_candidate(
-                sibling_candidates,
-                bundle_name,
-                self._collect_assigned_bundle_dirs(),
-            )
-
-        bundle_root = Path.cwd() / "bundle"
-        if not bundle_root.is_dir():
-            return None
-
-        if bundle_name:
-            found = self._find_interface_file_in_dir(bundle_root / bundle_name)
-            if found:
-                return found
-
-        candidates: list[Path] = []
-        try:
-            for sub in sorted(bundle_root.iterdir()):
-                if sub.is_dir():
-                    found = self._find_interface_file_in_dir(sub)
-                    if found:
-                        candidates.append(found)
-        except OSError as exc:
-            logger.warning(f"扫描 bundle 目录失败: {exc}")
-            return None
-
-        if not candidates:
-            return None
-        if len(candidates) == 1:
-            return candidates[0]
-        return self._pick_best_interface_candidate(
-            candidates,
-            bundle_name,
-            self._collect_assigned_bundle_dirs(),
-        )
-
-    def _maybe_repair_bundle_path(
-        self, bundle_name: str, interface_path: Path
-    ) -> None:
-        """发现迁移后的 interface 路径时，回写 bundle.path。"""
-        if not bundle_name or not interface_path:
-            return
-        try:
-            bundle_dir = interface_path.parent
-            rel_path = bundle_dir.relative_to(Path.cwd())
-            new_path = f"./{rel_path.as_posix()}"
-        except ValueError:
-            new_path = str(interface_path.parent)
-
-        try:
-            if hasattr(self, "_config_service") and self._config_service:
-                current = self._config_service.get_bundle(bundle_name)
-                current_path = str(current.get("path", "")).strip()
-                if current_path != new_path:
-                    self._configs.update_bundle_path(bundle_name, new_path)
-        except Exception as exc:
-            logger.warning(f"回写 bundle '{bundle_name}' 路径失败: {exc}")
-
-    def _resolve_interface_path_from_bundle(
-        self, bundle_name: str | None
-    ) -> Path | None:
-        """根据 bundle 名称解析 interface 路径。"""
+    def _resolve_interface_path_from_bundle(self, bundle_name: str | None) -> Path | None:
         if not bundle_name:
             return None
-
         try:
-            bundle_info = None
-            if hasattr(self, "_config_service") and self._config_service:
-                bundle_info = self._config_service.get_bundle(bundle_name)
-            else:
-                bundle_path_str = self._get_bundle_path_from_main_config(
-                    bundle_name
-                )
-                if not bundle_path_str:
-                    logger.warning(
-                        f"未在主配置中找到 bundle: {bundle_name}"
-                    )
-                    return None
-                bundle_info = {"path": bundle_path_str}
+            info = self._config_service.get_bundle(bundle_name)
         except FileNotFoundError:
-            logger.warning(f"未在主配置中找到 bundle: {bundle_name}")
             return None
-
-        bundle_path_str = str(bundle_info.get("path", ""))
-        if not bundle_path_str:
-            return None
-
-        base_dir = Path(bundle_path_str)
-        if not base_dir.is_absolute():
-            base_dir = Path.cwd() / base_dir
-
-        candidate = self._find_interface_file_in_dir(base_dir)
-        if candidate:
-            return candidate
-
-        logger.warning(
-            f"在 bundle 路径 {base_dir} 下未找到 interface.jsonc/interface.json"
-        )
-        discovered = self._discover_migrated_bundle_interface_path(bundle_name)
-        if discovered:
-            logger.info(
-                f"在 bundle 目录中发现迁移后的 interface: {discovered}"
-            )
-            self._maybe_repair_bundle_path(bundle_name, discovered)
-            return discovered
-        return None
-
-    def _get_bundle_path_from_main_config(self, bundle_name: str) -> str | None:
-        """在 config_service 可用前，从 multi_config.json 中查找 bundle 的 path。"""
-        try:
-            main_config_path = self._main_config_path
-        except AttributeError:
-            logger.error("ServiceCoordinator 缺少 _main_config_path，无法从主配置解析 bundle 路径")
-            raise
-        if not main_config_path or not main_config_path.exists():
-            return None
-
-        try:
-            with open(main_config_path, "r", encoding="utf-8") as mf:
-                main_cfg: dict[str, Any] = jsonc.load(mf)
-        except Exception:
-            return None
-
-        bundle_dict = main_cfg.get("bundle") or {}
-        if not isinstance(bundle_dict, dict):
-            return None
-
-        bundle_info = bundle_dict.get(bundle_name)
-        if isinstance(bundle_info, dict):
-            return bundle_info.get("path")
-
-        return None
+        return find_interface((self.migration.root / (info.get("path") or ".")).resolve())
 
     def _handle_config_load_error(self, error: ConfigLoadError) -> bool:
         """只修复本次加载失败的当前子配置，不重置索引或其他配置。"""
@@ -614,37 +285,6 @@ class ServiceCoordinator:
             )
         return True
 
-    def _cleanup_invalid_bundles(self) -> None:
-        """检查 bundle.path 对应的 interface.json 是否存在，不存在则仅删除主配置中的 bundle 索引。
-
-        注意：不会删除引用这些 bundle 的配置，交由后续逻辑按需处理。
-        """
-        try:
-            bundle_names = self._config_service.list_bundles()
-        except Exception as exc:
-            logger.warning(f"读取 bundle 列表失败，跳过清理: {exc}")
-            return
-
-        if not bundle_names:
-            return
-
-        invalid_bundles: list[str] = []
-        for name in bundle_names:
-            iface_path = self._resolve_interface_path_from_bundle(name)
-            if iface_path is None:
-                logger.warning(
-                    f"Bundle '{name}' 的 interface.json/interface.jsonc 未找到，将从主配置中移除索引"
-                )
-                invalid_bundles.append(name)
-
-        if not invalid_bundles:
-            return
-
-        for name in invalid_bundles:
-            logger.info(f"从主配置中移除无效 bundle 索引: {name}")
-            if not self._config_service.delete_bundle(name):
-                logger.warning(f"保存主配置时出错（清理无效 bundle '{name}' 后）")
-
     @property
     def migrating(self):
         return self._instances.migrating
@@ -688,7 +328,7 @@ class ServiceCoordinator:
 
         def enable():
             current = self._config_service.get_current_bundle()
-            path = self._find_interface_file_in_dir(Path(current["path"]).resolve())
+            path = find_interface(Path(current["path"]).resolve())
             if not path:
                 raise FileNotFoundError("No active Interface")
             if not initial:
@@ -750,10 +390,13 @@ class ServiceCoordinator:
         return await self._instances.stop_all(timeout=timeout, manual=manual)
 
     def begin_shutdown(self):
+        self.bundles.begin_shutdown()
         self._instances.begin_shutdown()
 
     async def close(self, timeout: float | None = None) -> list[str]:
         """Final GUI shutdown, including idle previews and shared pools."""
+        self.bundles.begin_shutdown()
+        await self.bundles.wait_idle()
         return await self._instances.close(timeout=timeout)
 
     async def run_configuration(
@@ -1028,10 +671,13 @@ class ServiceCoordinator:
             logger.warning("Configuration %s is busy", config_id)
             return False
         if ok:
-            self.options.forget(config_id)
-            self._instances.discard(config_id)
-            self._view_signals.config_removed.emit(config_id)
+            self._retire_config(config_id)
         return ok
+
+    def _retire_config(self, config_id):
+        self.options.forget(config_id)
+        self._instances.discard(config_id)
+        self._view_signals.config_removed.emit(config_id)
 
     def select_config(self, config_id: str) -> bool:
         """Select the active UI configuration.
@@ -1067,7 +713,7 @@ class ServiceCoordinator:
 
     def _refresh_updated_bundle(self, target):
         """Refresh a shared directory once, regardless of the submitting config."""
-        path = self._find_interface_file_in_dir(target.directory)
+        path = find_interface(target.directory)
         if not path:
             raise FileNotFoundError(f"Missing Interface in {target.directory}")
         current = self._config_service.get_current_config()
@@ -1077,20 +723,6 @@ class ServiceCoordinator:
         else:
             InterfaceManager.create_isolated(path)
         self._view_signals.bundle_refreshed.emit(str(target.directory))
-
-    def bundle_entries(self):
-        entries = []
-        for name in self.configs.list_bundles():
-            try:
-                directory = Path(self.configs.get_bundle(name)["path"]).resolve()
-                path = self._find_interface_file_in_dir(directory)
-                if not path:
-                    raise FileNotFoundError(directory)
-                interface = self.interface_api.preview_interface(path)
-                entries.append((name, directory, interface))
-            except (OSError, KeyError, ValueError, ConfigLoadError):
-                logger.exception("无法读取资源包 %s", name)
-        return entries
 
     def is_telemetry_forced_disabled(self) -> bool:
         return TelemetryService.is_forced_disabled(self._interface)

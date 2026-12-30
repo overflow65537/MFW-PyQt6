@@ -269,8 +269,9 @@ def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypa
 
     c, _, _ = editor
     _, created = workers
-    monkeypatch.setattr(BundleInterface, "_is_multi_resource_enabled", lambda *_: True)
-    monkeypatch.setattr(BundleInterface, "_check_all_updates", lambda *_: None)
+    from app.common.config import cfg
+    read = cfg.get
+    monkeypatch.setattr(cfg, "get", lambda item: True if item is cfg.multi_resource_adaptation else read(item))
     page = BundleInterface(c)
 
     def first_row(widget):
@@ -294,3 +295,20 @@ def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypa
     assert first_row(rebuilt).version_label.text() == worker.target.version
     rebuilt.deleteLater()
     QCoreApplication.sendPostedEvents(rebuilt, QEvent.Type.DeferredDelete)
+
+
+def test_aliases_are_checked_and_updated_once_per_directory(workers, tmp_path):
+    service, created = workers
+    folder = tmp_path / "a"
+    info = {"name":"original", "version":"v1"}
+    first = service.bundle(UpdateSource.CHECK, "old", folder, info)
+    second = service.bundle(UpdateSource.CHECK, "renamed", folder / ".", info)
+    assert first == second
+    complete(created[0], UpdateOutcome.AVAILABLE)
+    batches = []
+    service.batch_finished.connect(batches.append)
+    service.bundles(UpdateSource.MANUAL, [("old",folder,info),("renamed",folder,info)])
+    complete(created[1], UpdateOutcome.APPLIED)
+    assert len(created) == 2
+    assert batches[0].skipped == ("renamed",)
+    assert not service.active

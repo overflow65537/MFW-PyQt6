@@ -133,7 +133,7 @@ class StartupFlow(QObject):
             self.waiting_for = uuid4().hex
             self.updates.bundles(
                 UpdateSource.STARTUP,
-                self.coordinator.bundle_entries(),
+                self.coordinator.bundles.entries(),
                 batch_id=self.waiting_for,
             )
         else:
@@ -283,7 +283,7 @@ class StartupFlow(QObject):
         if not intent.application and not self.updates.pending():
             self.updates.application(UpdateSource.CHECK)
         if intent.multi and not intent.bundles:
-            for name, directory, interface in self.coordinator.bundle_entries():
+            for name, directory, interface in self.coordinator.bundles.entries():
                 if interface:
                     self.updates.bundle(UpdateSource.CHECK, name, directory, interface)
 

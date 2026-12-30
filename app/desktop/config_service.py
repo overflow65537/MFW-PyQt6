@@ -172,6 +172,9 @@ class ConfigService(ConfigDefaults):
         self._original_index = deepcopy(self._main_config)
         return True
 
+    def index_is_current(self):
+        return self.repo.load_main_config() == self._original_index
+
     def save_main_config(self) -> bool:
         """保存主配置"""
         if self._main_config is None:
@@ -213,10 +216,14 @@ class ConfigService(ConfigDefaults):
         candidate = deepcopy(previous)
         if remove is not None:
             candidate["config_list"].remove(remove)
+        return self._commit_selection(value, candidate)
+
+    def _commit_selection(self, value, candidate):
+        previous = self._main_config
         if value not in candidate["config_list"]:
             return False
         if value == self.current_config_id:
-            return remove is None or self._replace_index(candidate)
+            return candidate == previous or self._replace_index(candidate)
         try:
             activate = self.prepare_activation(value) if self.prepare_activation else None
         except Exception:
@@ -460,16 +467,22 @@ class ConfigService(ConfigDefaults):
         bundles[bundle_name] = current
         return self._replace_index(candidate)
 
-    def delete_bundle(self, bundle_name: str) -> bool:
-        """从主配置移除 bundle 索引，不删除资源目录。"""
-        if self._main_config is None:
+    def remove_bundle_and_configs(self, bundle_name: str, ids: tuple[str, ...]) -> bool:
+        """Commit the whole confirmed removal once. The caller holds all execution locks."""
+        if not self.can_manage_configs() or bundle_name not in self.list_bundles():
             return False
-        bundles = self._main_config.get("bundle", {})
-        if not isinstance(bundles, dict) or bundle_name not in bundles:
-            return True
         candidate = deepcopy(self._main_config)
         candidate["bundle"].pop(bundle_name)
-        return self._replace_index(candidate)
+        remaining = [key for key in candidate["config_list"] if key not in ids]
+        if not remaining:
+            return False
+        candidate["config_list"] = remaining
+        current = self.current_config_id
+        if not self._commit_selection(current if current in remaining else remaining[0], candidate):
+            return False
+        for key in ids:
+            self._remove_unindexed_file(key)
+        return True
 
     def get_current_bundle(self) -> dict:
         """获取当前bundle"""

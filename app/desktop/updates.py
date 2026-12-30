@@ -182,6 +182,11 @@ class UpdateService(QObject):
     def busy(self):
         return bool(self._restart or self._batches or self.closing)
 
+    def occupies(self, *directories):
+        return self.closing or self.migrating or bool(self._restart) or any(
+            item.directory in directories for item in self.active
+        )
+
     @property
     def active(self):
         return tuple(
@@ -283,7 +288,7 @@ class UpdateService(QObject):
                     previous.kind == target.kind
                     and previous.directory == target.directory
                     and previous.source == UpdateSource.CHECK
-                    and previous.name == target.name
+                    and previous.version == target.version
                 ):
                     return previous
         self._batches.append(
@@ -298,11 +303,14 @@ class UpdateService(QObject):
         batch_id = batch_id or uuid4().hex
         requests = deque()
         skipped = []
+        seen = set()
         for name, directory, interface in entries:
+            directory = Path(directory).resolve()
             version = str(interface.get("version", ""))
             previous = self.version(directory, version)
             if (
                 not interface
+                or directory in seen
                 or (
                     source == UpdateSource.STARTUP
                     and version_disallows_auto_update(version)
@@ -311,6 +319,7 @@ class UpdateService(QObject):
             ):
                 skipped.append(name)
                 continue
+            seen.add(directory)
             requests.append(
                 self._request(
                     batch_id, source, UpdateKind.BUNDLE, name, directory, interface

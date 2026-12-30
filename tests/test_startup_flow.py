@@ -237,7 +237,7 @@ def test_skip_empty_resource_batch_and_ci_policy(session, monkeypatch):
     policy = StartupIntent.read(restricted, True, None)
     assert not policy.application and not policy.bundles and policy.auto_run
     monkeypatch.setattr(
-        s.c, "bundle_entries", lambda: [("CI", ".", {"version": "ci-123"})]
+        s.c.bundles, "entries", lambda: [("CI", ".", {"version": "ci-123"})]
     )
     s.flow.start(intent(bundles=True))
     complete(s.workers[0], UpdateOutcome.CURRENT)

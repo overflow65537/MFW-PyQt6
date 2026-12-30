@@ -95,7 +95,7 @@ def _resource_names(interface: dict):
     return names
 
 
-def _interface(directory):
+def find_interface(directory):
     return next(
         (
             directory / name
@@ -106,7 +106,7 @@ def _interface(directory):
     )
 
 
-def _bundle_name(value):
+def validated_bundle_name(value):
     try:
         validate_id(value)
         if value != value.strip():
@@ -190,10 +190,10 @@ def migrated_index(original, root, name, destination):
         if (
             key == name
             and directory not in (root, destination)
-            and _interface(directory)
+            and find_interface(directory)
         ):
             raise MigrationError(f"Bundle already exists: {directory}")
-        if directory == root or not _interface(directory):
+        if directory == root:
             entry["path"] = relative
     bundles.setdefault(name, {"name": name})["path"] = relative
     return candidate
@@ -212,10 +212,10 @@ class ResourceMigration:
 
     @property
     def embedded(self):
-        return _interface(self.root) is not None
+        return find_interface(self.root) is not None
 
-    def _destination(self, name):
-        return _child(self.root, Path("bundle") / _bundle_name(name))
+    def destination(self, name):
+        return _child(self.root, Path("bundle") / validated_bundle_name(name))
 
     def _save(self, record, phase):
         record["phase"] = phase
@@ -288,7 +288,7 @@ class ResourceMigration:
             return
         try:
             record = self.repo._load_json(self.journal)
-            target = self._destination(record["bundle"])
+            target = self.destination(record["bundle"])
             with (
                 bundle_lock(self.root, update=True),
                 bundle_lock(target, update=True),
@@ -297,7 +297,7 @@ class ResourceMigration:
                 if not (
                     record["phase"] == "ready"
                     and enabled
-                    and _interface(target)
+                    and find_interface(target)
                     and self.repo.load_main_config() == record["candidate"]
                     and all(_child(target, item).exists() for item in record["items"])
                 ):
@@ -311,7 +311,7 @@ class ResourceMigration:
     def run(self, *, active_directory, reload, enable):
         if self.journal.exists():
             raise RecoveryRequired(f"Unfinished resource migration: {self.journal}")
-        source = _interface(self.root)
+        source = find_interface(self.root)
         if not source:
             # Independent bundles require no moves but may still be in use by CLI.
             with bundle_lock(active_directory, update=True):
@@ -319,8 +319,8 @@ class ResourceMigration:
             return
         with bundle_lock(self.root, update=True):
             data = self.repo._load_json(source)
-            name = _bundle_name(data.get("name"))
-            target = self._destination(name)
+            name = validated_bundle_name(data.get("name"))
+            target = self.destination(name)
             with bundle_lock(target, update=True), write_lock(self.index):
                 if target.exists() and (not target.is_dir() or any(target.iterdir())):
                     raise MigrationError(f"Bundle destination is not empty: {target}")
@@ -355,7 +355,7 @@ class ResourceMigration:
                     if not self.repo._save_json(self.index, candidate):
                         raise OSError(self.index)
                     self._save(record, "indexed")
-                    path = _interface(target)
+                    path = find_interface(target)
                     if not path:
                         raise FileNotFoundError(f"Missing Interface in {target}")
                     reload(path)

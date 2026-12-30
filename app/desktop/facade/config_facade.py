@@ -28,10 +28,6 @@ class ConfigFacade:
     def main_config_path(self) -> Path:
         return self._repository.main_config_path
 
-    def load_main_config(self) -> bool:
-        """从磁盘重新加载主配置。"""
-        return self._service.load_main_config()
-
     def list_configs(self) -> list[dict[str, Any]]:
         return snapshot(self._service.list_configs())
 
@@ -93,9 +89,6 @@ class ConfigFacade:
             new_path,
             bundle_display_name,
         )
-
-    def delete_bundle(self, bundle_name: str) -> bool:
-        return self._service.delete_bundle(bundle_name)
 
     def get_bundle_info_for_config(
         self, config: ConfigItem

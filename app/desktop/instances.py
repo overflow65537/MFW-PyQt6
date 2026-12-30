@@ -275,11 +275,12 @@ class InstanceManager:
         if self._shutdown is None:
             self._shutdown = asyncio.create_task(self._close())
             self._signals.mode_changed.emit()
-        _, pending = await asyncio.wait([self._shutdown], timeout=timeout)
-        if pending:
-            return [key for key, c in self._contexts.items() if not c.closed]
+        if not self._shutdown.done():
+            _, pending = await asyncio.wait([self._shutdown], timeout=timeout)
+            if pending:
+                return [key for key, c in self._contexts.items() if not c.closed]
         try:
-            await self._shutdown
+            self._shutdown.result()
         except Exception:
             self._shutdown_requested = True
             self._shutdown = None
