@@ -1,6 +1,6 @@
 """Run the unmodified GUI entry, IPC and CLI together in a throwaway installation.
 
-python tests/desktop_entry_probe.py [--executable build/mfw-release/MFW.exe]
+python tests/desktop_entry_probe.py [--upgrade-from OLD_SOURCE] [--executable RELEASE/MFW.exe]
 Only built-in waits are used. No live device, actual user setup or credentials.
 """
 
@@ -44,29 +44,38 @@ def setup(root):
     return repo
 
 
-def exercise(root, executable):
+def exercise(root, executable, upgrade_from=None):
     from PySide6.QtCore import QCoreApplication
 
     from app.utils.single_instance import SingleInstanceGuard
 
     app = QCoreApplication.instance() or QCoreApplication([])
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONUTF8": "1"}
-    if executable:
-        package = executable.parent
-        if executable.name != "MFW.exe" or (package / "config").exists():
-            raise ValueError("Provide a clean Windows release directory")
-        shutil.copytree(package, root, dirs_exist_ok=True)
-        entry = [str(root / executable.name)]
-        env.pop("PYTHONPATH", None)
-    else:
-        shutil.copyfile(ROOT / "main.py", root / "main.py")
-        entry = [sys.executable, str(root / "main.py")]
-        env["PYTHONPATH"] = str(ROOT)
-
     repo = setup(root)
-    guard = SingleInstanceGuard(entry[-1])
 
-    def wait_for(active, running):
+    def source_entry(source):
+        shutil.copyfile(source / "main.py", root / "main.py")
+        env["PYTHONPATH"] = str(source)
+        return [sys.executable, str(root / "main.py")]
+
+    def saved_tasks():
+        result = {}
+        for key in "AB":
+            config = repo.get(key)
+            (task,) = (task for task in config.tasks if task.item_id == "W")
+            result[key] = (
+                config.item_id,
+                config.name,
+                config.bundle,
+                task.is_checked,
+                task.builtin_key,
+                task.task_option["duration"],
+            )
+        return result
+
+    expected = saved_tasks()
+
+    def wait_for(process, active, running):
         end = time.monotonic() + 60
         while time.monotonic() < end:
             assert process.poll() is None, process.returncode
@@ -102,7 +111,7 @@ def exercise(root, executable):
         )
         return result.stdout
 
-    for args in (["--config-id=A", "--direct-run"], ["--dev"]):
+    def run_gui(args, *, initial=False):
         with (root / "console.log").open("a", encoding="utf8") as output:
             process = subprocess.Popen(
                 [*entry, *args],
@@ -113,8 +122,10 @@ def exercise(root, executable):
                 stderr=subprocess.STDOUT,
             )
             try:
-                if "--direct-run" in args:
-                    wait_for("A", ["A"])
+                if initial:
+                    wait_for(process, "A", [])
+                elif "--direct-run" in args:
+                    wait_for(process, "A", ["A"])
                     busy = invoke(
                         "--cli", "run", "--config", "A", "--task", "W", code=4
                     )
@@ -122,9 +133,10 @@ def exercise(root, executable):
                     result = invoke("--cli", "run", "--config", "B", "--task", "W")
                     assert json.loads(result.splitlines()[-1])["outcome"] == "succeeded"
                     assert guard.stop("A").succeeded
-                    wait_for("A", [])
+                    wait_for(process, "A", [])
                     invoke("--reuse-existing", "--config-id=B")
-                wait_for("B", [])
+                if not initial:
+                    wait_for(process, "B", [])
                 assert guard.shutdown().succeeded
                 assert process.wait(timeout=60) == 0
             finally:
@@ -135,9 +147,34 @@ def exercise(root, executable):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-            assert repo.load_main_config()["curr_config_id"] == "B"
-            assert any(t["item_id"] == "W" for t in repo.load_config("A")["tasks"])
-            print("GUI, CLI and IPC OK", args, flush=True)
+            assert repo.load_main_config()["curr_config_id"] == (
+                "A" if initial else "B"
+            )
+            assert saved_tasks() == expected
+            print(
+                "Old desktop OK" if initial else "GUI, CLI and IPC OK", args, flush=True
+            )
+
+    if upgrade_from:
+        entry = source_entry(upgrade_from.resolve(strict=True))
+        guard = SingleInstanceGuard(entry[-1])
+        run_gui(["--config-id=A"], initial=True)
+        # Only discard the temporary entry script. Keep the exact configuration
+        # and user data persisted by the original application for the next launch.
+        (root / "main.py").unlink()
+
+    if executable:
+        package = executable.parent
+        if executable.name != "MFW.exe" or (package / "config").exists():
+            raise ValueError("Provide a clean Windows release directory")
+        shutil.copytree(package, root, dirs_exist_ok=True)
+        entry = [str(root / executable.name)]
+        env.pop("PYTHONPATH", None)
+    else:
+        entry = source_entry(ROOT)
+    guard = SingleInstanceGuard(entry[-1])
+    run_gui(["--config-id=A", "--direct-run"])
+    run_gui(["--dev"])
     logs = (root / "debug/gui.log").read_text(encoding="utf8")
     assert "i18n.zh_CN.qm" in logs
     if executable:
@@ -149,13 +186,16 @@ def exercise(root, executable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path)
+    parser.add_argument(
+        "--upgrade-from", type=Path, help="trusted baseline source tree"
+    )
     args = parser.parse_args()
     exe = args.executable.resolve(strict=True) if args.executable else None
     sys.path.insert(0, str(ROOT))
     with tempfile.TemporaryDirectory(prefix="mfw-entry-") as tmp:
         root = Path(tmp).resolve()
         try:
-            exercise(root, exe)
+            exercise(root, exe, args.upgrade_from)
         except BaseException:
             for filename in ("console.log", "debug/gui.log", "debug/crash.log"):
                 path = root / filename
