@@ -27,7 +27,7 @@ class ConfigLoadError(RuntimeError):
         super().__init__(f"无法读取配置文件 {path}: {cause}")
 
 
-def _merge(old, edited, current, key=""):
+def merge_edits(old, edited, current, key=""):
     """Apply only changes owned by this edit to the latest on-disk version."""
     if old == edited:
         return current
@@ -39,9 +39,12 @@ def _merge(old, edited, current, key=""):
             result.pop(name, None)
         for name, value in edited.items():
             if name not in old:
-                result[name] = value
+                if isinstance(value, dict) and isinstance(current.get(name), dict):
+                    result[name] = merge_edits({}, value, current[name], name)
+                else:
+                    result[name] = value
             elif name in current:
-                result[name] = _merge(old[name], value, current[name], name)
+                result[name] = merge_edits(old[name], value, current[name], name)
             elif value != old[name]:
                 # An older file may omit a field whose default is in the model.
                 result[name] = value
@@ -79,7 +82,7 @@ def _merge(old, edited, current, key=""):
                     previous = tid
 
         return [
-            _merge(before[t], after[t], latest[t])
+            merge_edits(before[t], after[t], latest[t])
             if t in before
             else after[t]
             if t in after
@@ -153,7 +156,7 @@ class JsonConfigRepository:
     ) -> bool:
         with write_lock(self.main_config_path):
             if original is not None:
-                config_data = _merge(original, config_data, self.load_main_config())
+                config_data = merge_edits(original, config_data, self.load_main_config())
             return self._save_json(self.main_config_path, config_data)
 
     def load_config(self, config_id: str) -> Json:
@@ -165,7 +168,7 @@ class JsonConfigRepository:
         path = self.config_path(config_id)
         with write_lock(path):
             if original is not None:
-                config_data = _merge(original, config_data, self._load_json(path))
+                config_data = merge_edits(original, config_data, self._load_json(path))
             return self._save_json(path, config_data)
 
     def delete_config(self, config_id: str) -> bool:
@@ -232,7 +235,7 @@ class JsonConfigRepository:
             if not change(config):
                 return False
             # Only patch changed fields. The editor may own fields unknown to Core.
-            updated = _merge(config._original, config.to_dict(), raw)
+            updated = merge_edits(config._original, config.to_dict(), raw)
             return self._save_json(path, updated)
 
     def bundle_dir(self, config: ConfigItem, workdir: Path) -> Path:

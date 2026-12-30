@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from app.utils.logger import logger
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
+from app.core.config.repository import merge_edits
 from app.desktop.config_service import ConfigService
 from app.core.service.i18n_service import I18nService
 from app.core.utils.active_options import OptionResolver, selection_name, switch_key
@@ -40,6 +41,7 @@ class TaskService:
         self.config_service = config_service
         self.signal_bus = signal_bus
         self.current_tasks = []
+        self._controller_original = {}
         self.know_task = []
         self.resource_interface = interface or {}
         self.builtin_i18n_service = I18nService(language=self._detect_interface_language())
@@ -501,6 +503,8 @@ class TaskService:
     def _set_current_tasks(self, tasks: list[TaskItem]) -> None:
         """所有从持久层替换的任务都需重新计算非持久化的可见性。"""
         self.current_tasks = tasks
+        controller = self.get_task(_CONTROLLER_)
+        self._controller_original = deepcopy(controller.task_option) if controller else {}
         self.refresh_hidden_flags()
 
     def refresh_hidden_flags(
@@ -623,10 +627,14 @@ class TaskService:
 
         return default_option
 
-    @staticmethod
-    def _merge_task_edit(saved: TaskItem, incoming: TaskItem) -> TaskItem:
+    def _merge_task_edit(self, saved: TaskItem, incoming: TaskItem) -> TaskItem:
         """保留由其他命令独立写入的字段。"""
-        if saved.item_id == _RESOURCE_:
+        if saved.item_id == _CONTROLLER_:
+            # 表单直接修改缓存对象。只写入相对上次加载发生的变化，保留 CLI 刚探测的设备字段。
+            incoming.task_option = merge_edits(
+                self._controller_original, incoming.task_option, saved.task_option
+            )
+        elif saved.item_id == _RESOURCE_:
             incoming.task_option["setting_options"] = deepcopy(
                 saved.task_option.get("setting_options", {})
             )

@@ -117,6 +117,46 @@ def test_controller_connection_edits_preserve_pi_options(services):
     }
 
 
+@pytest.mark.parametrize("field", ["gpu", "wait_time", "selection"])
+def test_controller_edit_preserves_newer_detected_device(services, tmp_path, field):
+    from functools import partial
+
+    from app.common.constants import _CONTROLLER_
+    from app.core.plan import resolve_device
+    from app.core.runner.inputs import save_device
+
+    configs, tasks, options = services
+    assert options.select_task(_CONTROLLER_)
+    old = {"adb_path": "adb", "address": "127.0.0.1:10100"}
+    assert options.update_controller_options({"Android": old})
+    config = configs.get_current_config()
+    spec = resolve_device(config, tasks.interface, tmp_path)
+    detected = {
+        "address": "127.0.0.1:10101",
+        "device_name": "android NEW",
+        "config": {"extras": {"mumu": {"index": 1}}},
+    }
+    assert configs.repo.update(
+        config.item_id, partial(save_device, bundle=config.bundle, spec=spec, detected=detected)
+    )
+    if field == "gpu":
+        assert options.update_controller_options({"gpu": 2})
+    elif field == "wait_time":
+        assert options.update_controller_field("Android", "adb", "adb_wait_time", "3")
+    else:
+        assert options.update_controller_selection("Android", {"display_short_side": 720})
+    saved = configs.get_current_config().tasks[1].task_option
+    assert saved == tasks.get_task(_CONTROLLER_).task_option == options.get_options()
+    assert saved["Android"]["adb_path"] == "adb"
+    assert {k: saved["Android"][k] for k in detected} == detected
+    if field == "gpu":
+        assert saved["gpu"] == 2
+    elif field == "wait_time":
+        assert saved["Android"]["wait_time"] == 3
+    else:
+        assert saved["Android"]["display_short_side"] == 720
+
+
 def test_form_and_task_execution_omit_nested_options_for_other_resources(services):
     _, tasks, options = services
     tasks.interface["option"]["level"]["cases"][0]["option"] = ["regional", "common"]
