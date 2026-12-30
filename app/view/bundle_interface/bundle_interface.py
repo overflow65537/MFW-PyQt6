@@ -1,12 +1,11 @@
 from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     ListWidget,
     ScrollArea,
-    SimpleCardWidget,
     TogglePushButton,
-    ToolButton,
     TransparentPushButton,
 )
 from qfluentwidgets import FluentIcon as FIF
@@ -20,6 +19,29 @@ from app.utils.version_policy import version_disallows_auto_update
 from app.view.bundle_interface.add_bundle import AddBundleDialog
 from app.view.bundle_interface.details import BundleDetailWidget, BundleDialogs
 from app.view.bundle_interface.rows import BundleListItem
+from app.widget.motion import CONTENT_MS, Transition
+from app.widget.visual import ActionButton, PanelCard, SectionTitle, accent, alpha
+
+
+class _DetailPanel(PanelCard):
+    def __init__(self):
+        super().__init__()
+        self.selection = Transition(self)
+        self.key = None
+
+    def bind(self, key):
+        if self.key != key:
+            self.key = key
+            self.selection.to(1 if key else 0, CONTENT_MS, start=0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.selection.value:
+            return
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(alpha(accent(), self.selection.value * 0.42), 1))
+            painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 8, 8)
 
 
 class BundleInterface(QWidget):
@@ -62,7 +84,7 @@ class BundleInterface(QWidget):
         self.list_title_layout.setContentsMargins(0, 0, 2, 0)
 
         # 标题
-        self.list_title = BodyLabel()
+        self.list_title = SectionTitle()
         self.list_title.setStyleSheet("font-size: 20px;")
         self.list_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.list_title_layout.addWidget(self.list_title)
@@ -80,7 +102,7 @@ class BundleInterface(QWidget):
         self.list_title_layout.addWidget(self.auto_update_switch)
 
         # 添加bundle按钮
-        self.add_bundle_button = ToolButton(FIF.FOLDER_ADD, parent)
+        self.add_bundle_button = ActionButton(FIF.FOLDER_ADD, parent)
         apply_fluent_tooltip(
             self.add_bundle_button,
             self.tr("Add Bundle"),
@@ -88,14 +110,14 @@ class BundleInterface(QWidget):
         self.list_title_layout.addWidget(self.add_bundle_button)
 
         # 更新所有bundle按钮
-        self.update_all_button = ToolButton(FIF.SYNC, parent)
+        self.update_all_button = ActionButton(FIF.SYNC, parent)
         apply_fluent_tooltip(self.update_all_button, self.tr("Update All Bundles"))
         self.list_title_layout.addWidget(self.update_all_button)
 
         list_panel_layout.addLayout(self.list_title_layout)
 
         # 列表卡片
-        self.list_card = SimpleCardWidget()
+        self.list_card = PanelCard()
         self.list_card.setClickEnabled(False)
         self.list_card.setBorderRadius(8)
         list_card_layout = QVBoxLayout(self.list_card)
@@ -117,7 +139,7 @@ class BundleInterface(QWidget):
         self.detail_title_layout = QHBoxLayout()
 
         # 标题
-        self.detail_title = BodyLabel()
+        self.detail_title = SectionTitle()
         self.detail_title.setStyleSheet("font-size: 20px;")
         self.detail_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.detail_title_layout.addWidget(self.detail_title)
@@ -125,7 +147,7 @@ class BundleInterface(QWidget):
         detail_panel_layout.addLayout(self.detail_title_layout)
 
         # 详情卡片
-        self.detail_card = SimpleCardWidget()
+        self.detail_card = _DetailPanel()
         self.detail_card.setClickEnabled(False)
         self.detail_card.setBorderRadius(8)
         detail_card_layout = QVBoxLayout(self.detail_card)
@@ -274,6 +296,9 @@ class BundleInterface(QWidget):
             self.detail.deleteLater()
             self.detail = None
         entry = self.model.current
+        self.detail_card.bind(entry.key if entry else None)
+        for key, row in self.rows.items():
+            row.set_selected(key == self.detail_card.key)
         self.default_label.setVisible(not entry)
         self.license_button.setEnabled(bool(entry))
         self.welcome_button.setEnabled(bool(entry))
