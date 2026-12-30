@@ -314,7 +314,7 @@ class LogoutputWidget(QWidget):
         self.log_output_title.setStyleSheet("font-size: 20px;")
 
         # 生成日志压缩包按钮
-        self.generate_log_zip_button = PushButton(self.tr("generate log zip"), self)
+        self.generate_log_zip_button = PushButton(self.tr("Export logs"), self)
         self.generate_log_zip_button.setIcon(FIF.FEEDBACK)
         self.generate_log_zip_button.setIconSize(QSize(18, 18))
         self._init_log_zip_attention_effect()

@@ -175,7 +175,7 @@ class DashboardActions(QGridLayout):
         cards = [
             (
                 FIF.CHECKBOX,
-                QCoreApplication.translate("DashboardInterface", "Task"),
+                QCoreApplication.translate("DashboardInterface", "Tasks"),
                 QCoreApplication.translate(
                     "DashboardInterface", "Configure and execute automation tasks"
                 ),
@@ -205,7 +205,7 @@ class DashboardActions(QGridLayout):
             ),
             (
                 FIF.SETTING,
-                QCoreApplication.translate("DashboardInterface", "Setting"),
+                QCoreApplication.translate("DashboardInterface", "Settings"),
                 QCoreApplication.translate(
                     "DashboardInterface", "Theme, update, and resource management"
                 ),

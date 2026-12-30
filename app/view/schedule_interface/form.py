@@ -18,6 +18,7 @@ from qfluentwidgets import (
     CaptionLabel,
     CheckBox,
     ComboBox,
+    DatePicker,
     PrimaryPushButton,
     RadioButton,
     SimpleCardWidget,
@@ -26,6 +27,7 @@ from qfluentwidgets import (
     ZhDatePicker,
 )
 
+from app.common.config import Language, cfg
 from app.common.fluent_form import form_label
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.desktop.facade.schedule_facade import (
@@ -38,14 +40,18 @@ from app.presentation.schedule import ScheduleDraft
 from app.utils.admin_check import is_admin
 
 
-class ZhDateTimeInput(QWidget):
+class ScheduleDateTimeInput(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        self.date_picker = ZhDatePicker(self)
+        # The other supported locales use the same 年/月/日 order and suffixes.
+        picker = (
+            DatePicker if cfg.get(cfg.language) == Language.ENGLISH else ZhDatePicker
+        )
+        self.date_picker = picker(self)
         self.date_picker.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
@@ -296,8 +302,8 @@ class ScheduleForm(SimpleCardWidget):
         spin.setValue(1)
         return spin
 
-    def _build_datetime_control(self) -> ZhDateTimeInput:
-        datetime_input = ZhDateTimeInput()
+    def _build_datetime_control(self) -> ScheduleDateTimeInput:
+        datetime_input = ScheduleDateTimeInput()
         datetime_input.setDateTime(self._default_qdatetime())
         return datetime_input
 

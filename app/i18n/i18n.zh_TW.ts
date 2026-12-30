@@ -2039,7 +2039,7 @@ Admin rights: Not required.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="691" />
-            <source>FrameWork Version</source>
+            <source>Framework Version</source>
             <translation>框架版本</translation>
         </message>
         <message>
@@ -2069,7 +2069,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="612" />
-            <source>Task</source>
+            <source>Tasks</source>
             <translation>任務</translation>
         </message>
         <message>
@@ -2104,7 +2104,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="636" />
-            <source>Setting</source>
+            <source>Settings</source>
             <translation>設定</translation>
         </message>
         <message>
@@ -2489,7 +2489,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/task_interface/components/logoutput_widget.py" line="317" />
-            <source>generate log zip</source>
+            <source>Export logs</source>
             <translation>產生日誌壓縮檔</translation>
         </message>
         <message>
@@ -7740,7 +7740,7 @@ You can copy the detailed stack trace below and report it to the developer.</sou
         </message>
         <message>
             <location filename="../view/main_window/pages.py" line="33" />
-            <source>Task</source>
+            <source>Tasks</source>
             <translation>任務</translation>
         </message>
         <message>
@@ -7755,22 +7755,22 @@ You can copy the detailed stack trace below and report it to the developer.</sou
         </message>
         <message>
             <location filename="../view/main_window/pages.py" line="54" />
-            <source>Setting</source>
+            <source>Settings</source>
             <translation>設定</translation>
         </message>
         <message>
             <location filename="../view/main_window/pages.py" line="62" />
-            <source>Bundle</source>
+            <source>Bundles</source>
             <translation>套件</translation>
         </message>
         <message>
             <location filename="../view/main_window/pages.py" line="43" />
-            <source>Developer tools</source>
+            <source>Dev tools</source>
             <translation>開發工具</translation>
         </message>
         <message>
             <location filename="../view/main_window/pages.py" line="49" />
-            <source>Announcement</source>
+            <source>Notices</source>
             <translation>公告</translation>
         </message>
     </context>

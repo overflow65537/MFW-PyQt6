@@ -1,0 +1,168 @@
+"""Run the unmodified GUI entry, IPC and CLI together in a throwaway installation.
+
+python tests/desktop_entry_probe.py [--executable build/mfw-release/MFW.exe]
+Only built-in waits are used. No live device, actual user setup or credentials.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def setup(root):
+    from core_case import write_case
+    from test_cli import wait
+
+    for key, delay in (("A", 90), ("B", 0)):
+        repo = write_case(root, key, tasks=[wait(delay)], interface={"task": []})
+    settings = root / "config/config.json"
+    data = json.loads(settings.read_text(encoding="utf8"))
+    data.update(
+        {
+            "Update": {"auto_update": False},
+            "Compatibility": {"multi_instance_enabled": True},
+            "Privacy": {"telemetry_enabled": False},
+            "General": {"special_task_tutorial_shown": True},
+            "Task": {"monitor_auto_start": False},
+            "MainWindow": {
+                "MicaEnabled": False,
+                "Language": "CHINESE_SIMPLIFIED",
+                "LanguageAutoDetected": True,
+            },
+            "Shortcuts": {"start_task_shortcut": "", "stop_task_shortcut": ""},
+        }
+    )
+    settings.write_text(json.dumps(data), encoding="utf8")
+    return repo
+
+
+def exercise(root, executable):
+    from PySide6.QtCore import QCoreApplication
+
+    from app.utils.single_instance import SingleInstanceGuard
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONUTF8": "1"}
+    if executable:
+        package = executable.parent
+        if executable.name != "MFW.exe" or (package / "config").exists():
+            raise ValueError("Provide a clean Windows release directory")
+        shutil.copytree(package, root, dirs_exist_ok=True)
+        entry = [str(root / executable.name)]
+        env.pop("PYTHONPATH", None)
+    else:
+        shutil.copyfile(ROOT / "main.py", root / "main.py")
+        entry = [sys.executable, str(root / "main.py")]
+        env["PYTHONPATH"] = str(ROOT)
+
+    repo = setup(root)
+    guard = SingleInstanceGuard(entry[-1])
+
+    def wait_for(active, running):
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            assert process.poll() is None, process.returncode
+            response = guard.status()
+            state = response.data
+            if (
+                state.get("ready")
+                and state["active_config_id"] == active
+                and state["running_config_ids"] == running
+            ):
+                return
+            app.processEvents()
+            time.sleep(0.1)
+        raise AssertionError((active, running, response))
+
+    def invoke(*args, code=0):
+        result = subprocess.run(
+            [*entry, *args],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=40,
+            encoding="utf8",
+            errors="replace",
+        )
+        assert result.returncode == code, (
+            args,
+            result.returncode,
+            result.stdout,
+            result.stderr,
+        )
+        return result.stdout
+
+    for args in (["--config-id=A", "--direct-run"], ["--dev"]):
+        with (root / "console.log").open("a", encoding="utf8") as output:
+            process = subprocess.Popen(
+                [*entry, *args],
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                if "--direct-run" in args:
+                    wait_for("A", ["A"])
+                    busy = invoke(
+                        "--cli", "run", "--config", "A", "--task", "W", code=4
+                    )
+                    assert json.loads(busy.splitlines()[-1])["code"] == "CONFIG_BUSY"
+                    result = invoke("--cli", "run", "--config", "B", "--task", "W")
+                    assert json.loads(result.splitlines()[-1])["outcome"] == "succeeded"
+                    assert guard.stop("A").succeeded
+                    wait_for("A", [])
+                    invoke("--reuse-existing", "--config-id=B")
+                wait_for("B", [])
+                assert guard.shutdown().succeeded
+                assert process.wait(timeout=60) == 0
+            finally:
+                if process.poll() is None:
+                    guard.shutdown()
+                    try:
+                        process.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+            assert repo.load_main_config()["curr_config_id"] == "B"
+            assert any(t["item_id"] == "W" for t in repo.load_config("A")["tasks"])
+            print("GUI, CLI and IPC OK", args, flush=True)
+    logs = (root / "debug/gui.log").read_text(encoding="utf8")
+    assert "i18n.zh_CN.qm" in logs
+    if executable:
+        assert ":/i18n/i18n.zh_CN.qm" in logs
+    assert not (root / "debug/crash.log").stat().st_size
+    assert "Traceback (most recent call last)" not in logs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--executable", type=Path)
+    args = parser.parse_args()
+    exe = args.executable.resolve(strict=True) if args.executable else None
+    sys.path.insert(0, str(ROOT))
+    with tempfile.TemporaryDirectory(prefix="mfw-entry-") as tmp:
+        root = Path(tmp).resolve()
+        try:
+            exercise(root, exe)
+        except BaseException:
+            for filename in ("console.log", "debug/gui.log", "debug/crash.log"):
+                path = root / filename
+                if path.is_file():
+                    print(path.read_text(encoding="utf8", errors="replace")[-2500:])
+            raise
+
+
+if __name__ == "__main__":
+    main()

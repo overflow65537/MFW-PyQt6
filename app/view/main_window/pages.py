@@ -30,7 +30,7 @@ class DesktopPages(QObject):
         self.monitor = MonitorInterface(services)
         self.monitor.feed.open_requested.connect(routes.open_monitor)
         self.tasks = TaskInterface(services, preview_feed=self.monitor.feed)
-        routes.add("task", self.tasks, FIF.CHECKBOX, self.tr("Task"))
+        routes.add("task", self.tasks, FIF.CHECKBOX, self.tr("Tasks"))
         routes.add("monitor", self.monitor, FIF.PROJECTOR, self.tr("Monitor"))
         self.schedule = ScheduleInterface(services)
         routes.add("schedule", self.schedule, FIF.CALENDAR, self.tr("Schedule"))
@@ -40,18 +40,18 @@ class DesktopPages(QObject):
             self.test = TestInterface(
                 services, controls=self.tasks.run_controls, replay=window.tutorial.replay
             )
-            routes.add("test", self.test, FIF.MEGAPHONE, self.tr("Developer tools"))
+            routes.add("test", self.test, FIF.MEGAPHONE, self.tr("Dev tools"))
         self.bundles = None
         self.settings = SettingInterface(services, hotkeys=hotkeys)
         if cfg.get(cfg.multi_resource_adaptation):
             self.enable_bundles()
         else:
-            routes.add_announcement(self.tr("Announcement"), window.announcements.show)
+            routes.add_announcement(self.tr("Notices"), window.announcements.show)
         routes.add(
             "setting",
             self.settings,
             FIF.SETTING,
-            self.tr("Setting"),
+            self.tr("Settings"),
             position=NavigationItemPosition.BOTTOM,
         )
         routes.open_initial()
@@ -59,7 +59,7 @@ class DesktopPages(QObject):
     def enable_bundles(self):
         if self.bundles is None:
             self.bundles = BundleInterface(self.services)
-        self.routes.show_bundles(self.bundles, self.tr("Bundle"))
+        self.routes.show_bundles(self.bundles, self.tr("Bundles"))
 
     def start(self, target):
         controls = self.tasks.run_controls

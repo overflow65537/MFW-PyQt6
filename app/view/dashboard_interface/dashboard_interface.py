@@ -194,7 +194,7 @@ class DashboardInterface(QWidget):
         version = self.model.state.version or self.tr("(unknown)")
         maafw_version = framework_version_text() or self.tr("(unknown)")
         return (
-            self.tr("FrameWork Version")
+            self.tr("Framework Version")
             + f" {maafw_version}  ·  "
             + self.tr("Resource Version")
             + f" {version}  ·  UI {UI_VERSION}"

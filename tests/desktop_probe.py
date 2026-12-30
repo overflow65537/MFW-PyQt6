@@ -1,6 +1,8 @@
 """Measure the same disposable, offline desktop before and after a UI change.
 
 python tests/desktop_probe.py build/probe --samples 5 [--large] [--scale 1.5]
+python tests/desktop_probe.py build/zh --images-only --language zh_CN --matrix
+python tests/desktop_probe.py build/lifetime --cycles 50
 Each sample is a fresh process. Timing includes event delivery, not drag animation.
 """
 
@@ -18,7 +20,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 
-def scenario(root, large):
+def scenario(root, large, *, preview=False, matrix=False):
     from core_case import write_case
 
     from app.core.item import TaskItem
@@ -48,7 +50,9 @@ def scenario(root, large):
             )
             for i in range(60 if large else 3)
         ]
-        repo = write_case(root, key, tasks=tasks, trusted=key == "A", interface=spec)
+        repo = write_case(
+            root, key, tasks=tasks, trusted=preview or key == "A", interface=spec
+        )
     data = repo.load_main_config()
     data["curr_config_id"] = "A"
     repo.save_main_config(data)
@@ -57,7 +61,12 @@ def scenario(root, large):
     data.update(
         {
             "Update": {"auto_update": False},
-            "Compatibility": {"multi_instance_enabled": True},
+            "MainWindow": {"MicaEnabled": False},  # no DWM backdrop in offscreen Qt
+            "Compatibility": {
+                "multi_instance_enabled": True,
+                "multi_resource_adaptation": matrix,
+            },
+            "Task": {"monitor_auto_start": not preview, "monitor_capture_fps": 5},
             "Privacy": {"telemetry_enabled": False},
             "General": {"special_task_tutorial_shown": True},
         }
@@ -68,31 +77,51 @@ def scenario(root, large):
 
 def sample(args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import gc
+    from types import SimpleNamespace
+
+    import psutil
     import qasync
     from core_case import fake_native
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import SIGNAL, QTimer
     from PySide6.QtWidgets import QApplication
 
-    repo = scenario(Path.cwd(), args.large)
+    repo = scenario(Path.cwd(), args.large, preview=args.cycles > 1, matrix=args.matrix)
     app = QApplication([])
     if sys.platform == "win32":
         # Offscreen Qt on Windows has no system fonts by default.
         from PySide6.QtGui import QFont, QFontDatabase
 
-        for font in ("segoeui.ttf", "seguisb.ttf", "msyh.ttc", "msyhbd.ttc"):
+        for font in (
+            "segoeui.ttf",
+            "seguisb.ttf",
+            "msyh.ttc",
+            "msyhbd.ttc",
+            "msgothic.ttc",
+        ):
             QFontDatabase.addApplicationFont(
                 str(Path(os.environ["WINDIR"]) / "Fonts" / font)
             )
         app.setFont(QFont("Microsoft YaHei UI", 10))
     loop = qasync.QEventLoop(app)
     asyncio.set_event_loop(loop)
-    from qfluentwidgets import Theme, setTheme
+    from qfluentwidgets import NavigationBarPushButton, Theme, setTheme
 
+    from app.common.config import Language, cfg
+    from app.common.translations import install_translations
     from app.utils.hotkey_manager import GlobalHotkeyManager
-    from types import SimpleNamespace
     from app.view.main_window.assembly import create_window, dispose_window
     from app.view.task_interface.components.list_widget import TaskDragListWidget
 
+    languages = {
+        "en_US": Language.ENGLISH,
+        "zh_CN": Language.CHINESE_SIMPLIFIED,
+        "zh_TW": Language.CHINESE_TRADITIONAL,
+        "ja_JP": Language.JAPANESE,
+    }
+    cfg.set(cfg.language, languages[args.language], save=False)
+    install_translations(app, languages[args.language])
+    process = psutil.Process()
     counts = Counter()
     results = {}
     save = repo._save_json
@@ -103,10 +132,12 @@ def sample(args):
 
     async def snapshot(page, theme, width):
         setTheme(theme)
-        window.resize(width, 760)
+        # Exercise the actual minimum, without overriding production constraints.
+        window.resize(max(width, window.minimumWidth()), 760)
         window.routes.open(page)
         await asyncio.sleep(0.55)
-        name = f"{type(page).__name__}-{theme.name}-{width}.png"
+        assert window.stackedWidget.currentWidget() is page
+        name = f"{type(page).__name__}-{theme.name}-{window.width()}.png"
         assert window.grab().save(str(args.output / name))
 
     async def ready():
@@ -116,17 +147,63 @@ def sample(args):
                 await asyncio.sleep(0.005)
         await asyncio.sleep(0)
 
+    async def preview_cycle():
+        monitor = window.pages.monitor
+        window.routes.open(monitor)
+        controls = monitor.controls
+        async with asyncio.timeout(12):
+            while controls.busy:
+                await asyncio.sleep(0.01)
+            monitor.monitor_control_button.click()
+            while not monitor.frame or controls.busy:
+                await asyncio.sleep(0.01)
+            assert contexts[coordinator.runtime.config_id].monitoring
+            monitor.monitor_control_button.click()
+            while controls.running or controls.busy:
+                await asyncio.sleep(0.01)
+        assert not any(ctx.monitoring for ctx in contexts.values())
+        window.routes.open(window.pages.tasks)
+        await asyncio.sleep(0.35)
+
+    def sample_resources():
+        gc.collect()
+        return {
+            "timers": sum(t.isActive() for t in window.findChildren(QTimer)),
+            "widgets": len(app.allWidgets()),
+            "tasks": len(asyncio.all_tasks()),
+            "preview_subscriptions": sum(
+                len(ctx._subscriptions) for ctx in contexts.values()
+            ),
+            "log_receivers": {
+                k: ctx.logs.receivers(SIGNAL("entry_added(PyObject)"))
+                for k, ctx in contexts.items()
+            },
+            "runtime_receivers": coordinator.view_signals.receivers(
+                SIGNAL("active_runtime_changed(QString)")
+            ),
+            "rss_mib": round(process.memory_info().rss / 2**20, 2),
+        }
+
     def stamp(name, since):
         results[name] = round((perf_counter() - since) * 1000, 2)
 
     async def measure():
         try:
-            c = window.service_coordinator
+            c = coordinator
             await ready()
             stamp("interactive", started)
             results["initial_writes"] = dict(counts)
             if args.images:
                 await snapshot(window.pages.home, Theme.LIGHT, 1280)
+                buttons = window.navigationInterface.findChildren(
+                    NavigationBarPushButton
+                )
+                assert buttons
+                for button in buttons:
+                    label = button.text()
+                    assert (
+                        button.fontMetrics().horizontalAdvance(label) <= button.width()
+                    ), label
             window.routes.open(window.pages.tasks)
             await asyncio.sleep(0.35)
             counts.clear()
@@ -150,6 +227,11 @@ def sample(args):
                 for theme, width in [(Theme.LIGHT, 1280), (Theme.DARK, 960)]:
                     await snapshot(window.pages.tasks, theme, width)
                 await snapshot(window.pages.settings, Theme.DARK, 960)
+                if args.matrix:
+                    await snapshot(window.pages.schedule, Theme.LIGHT, 960)
+                    await snapshot(window.pages.bundles, Theme.LIGHT, 1280)
+                    await snapshot(window.pages.monitor, Theme.DARK, 960)
+                    await snapshot(window.pages.test, Theme.DARK, 1280)
                 window.routes.open(window.pages.tasks)
                 await asyncio.sleep(0.5)
 
@@ -164,7 +246,9 @@ def sample(args):
             results["toggle"] = dict(counts)
             c.view_signals.task_modified.disconnect(changed)
             visible = rows._collect_task_items()
-            visible[-2:] = reversed(visible[-2:])
+            movable = [i for i, row in enumerate(visible) if not row.is_base_task()]
+            a, b = movable[-2:]
+            visible[a], visible[b] = visible[b], visible[a]
             start = perf_counter()
             assert rows.rows.reorder([t.item_id for t in visible])
             stamp("reorder", start)
@@ -174,6 +258,8 @@ def sample(args):
             await asyncio.sleep(0)
             stamp("logs", start)
             cycles = []
+            if args.cycles > 1:
+                contexts.update((key, c.get_runtime_context(key)) for key in "AB")
             for count in range(args.cycles):
                 target = "BA"[count % 2]
                 start = perf_counter()
@@ -184,26 +270,27 @@ def sample(args):
                     stamp("switch", start)
                 if args.cycles > 1:
                     rows.select_item("T0")
-                    window.routes.open(window.pages.monitor)
-                    await asyncio.sleep(0)
-                    window.routes.open(window.pages.tasks)
-                    await asyncio.sleep(0.3)
-                    cycles.append(
-                        {
-                            "timers": sum(
-                                t.isActive() for t in window.findChildren(QTimer)
-                            ),
-                            "widgets": len(app.allWidgets()),
-                            "tasks": len(asyncio.all_tasks()),
-                        }
-                    )
+                    await preview_cycle()
+                    state = sample_resources()
+                    active = state["log_receivers"][target]
+                    assert active and sum(state["log_receivers"].values()) == active
+                    cycles.append(state)
+            if cycles:
+                await asyncio.sleep(4.0)  # transient InfoBars and page animations
+                results["settled"] = sample_resources()
             results["cycles"] = cycles
-            print("RESULT", json.dumps(results), flush=True)
+
         finally:
             window.close()
 
     with (
         patch.object(GlobalHotkeyManager, "setup"),
+        patch(
+            "app.desktop.schedule_service.get_system_scheduler_backend",
+            return_value=SimpleNamespace(
+                supports_disabled=True, is_supported=True, list_all_entries=list
+            ),
+        ),
         patch("app.utils.update.Update.check_update", return_value=False),
         patch("app.utils.update.Update.check_ui_update", return_value=False),
         patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
@@ -212,8 +299,15 @@ def sample(args):
     ):
         started = perf_counter()
         from app.desktop.app_command_dispatcher import AppCommandDispatcher
+
         dispatcher = AppCommandDispatcher(loop)
-        window = create_window(loop,dispatcher,SimpleNamespace(direct_run=False, config_id=None, enable_dev=False))
+        window = create_window(
+            loop,
+            dispatcher,
+            SimpleNamespace(direct_run=False, config_id=None, enable_dev=args.matrix),
+        )
+        coordinator = window.service_coordinator
+        contexts = {}
         rows = window.findChild(TaskDragListWidget)
         window.show()
         app.aboutToQuit.connect(loop.stop)
@@ -223,6 +317,13 @@ def sample(args):
         loop.run_until_complete(window.finish_shutdown())
         loop.run_until_complete(dispatcher.close())
     dispose_window(window)
+    if contexts:
+        assert not any(ctx.monitoring for ctx in contexts.values())
+        assert not any(
+            ctx.logs.receivers(SIGNAL("entry_added(PyObject)"))
+            for ctx in contexts.values()
+        )
+    print("RESULT", json.dumps(results), flush=True)
 
 
 def main():
@@ -234,23 +335,32 @@ def main():
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--child", action="store_true")
     parser.add_argument("--images", action="store_true")
+    parser.add_argument("--images-only", action="store_true")
+    parser.add_argument("--matrix", action="store_true")
+    parser.add_argument(
+        "--language", choices=["en_US", "zh_CN", "zh_TW", "ja_JP"], default="en_US"
+    )
     args = parser.parse_args()
     if args.child:
         return sample(args)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     results = []
-    for i in range(args.samples + 1):
+    for i in range(1 if args.images_only else args.samples + 1):
         cmd = [
             sys.executable,
             str(Path(__file__).resolve()),
             str(args.output),
             "--child",
+            "--language",
+            args.language,
             "--cycles",
             str(args.cycles if i else 1),
         ]
         if not i:
             cmd.append("--images")
+            if args.matrix:
+                cmd.append("--matrix")
         if args.large:
             cmd.append("--large")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -273,6 +383,8 @@ def main():
             raise RuntimeError((run.stdout + run.stderr)[-4000:])
         if i:
             results.append(json.loads(run.stdout.split("RESULT ")[-1].splitlines()[0]))
+    if args.images_only:
+        return
     stats = {
         k: median(s[k] for s in results)
         for k in ("interactive", "switch", "form", "reorder", "logs")

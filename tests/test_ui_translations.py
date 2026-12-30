@@ -6,12 +6,13 @@ from string import Formatter
 from xml.etree import ElementTree
 
 import pytest
-from PySide6.QtCore import QTranslator
+from PySide6.QtCore import QDate, QDateTime, QTime, QTranslator
 from PySide6.QtWidgets import QApplication
 
-from app.common.config import Language
+from app.common.config import Language, cfg
 from app.common.translations import install_translations
 from app.utils.startup_dialog import StartupDialogManager
+from app.view.schedule_interface.form import ScheduleDateTimeInput
 
 APP = Path(__file__).resolve().parents[1] / "app"
 # These wrappers intentionally keep the context used before the services moved.
@@ -107,6 +108,36 @@ def test_startup_dialog_uses_application_translations(monkeypatch, language, tit
         assert shown["title"] == title
         assert "--config-id example" in shown["detail"]
     finally:
+        for translator in set(app.findChildren(QTranslator)) - original:
+            app.removeTranslator(translator)
+            translator.deleteLater()
+
+
+@pytest.mark.parametrize("language", list(Language))
+def test_schedule_picker_uses_the_ui_language_and_keeps_calendar_fields(
+    monkeypatch, language
+):
+    app = QApplication.instance() or QApplication([])
+    original = set(app.findChildren(QTranslator))
+    get = cfg.get
+    monkeypatch.setattr(
+        cfg, "get", lambda key: language if key is cfg.language else get(key)
+    )
+    picker = None
+    try:
+        install_translations(app, language)
+        picker = ScheduleDateTimeInput()
+        picker.show()
+        picker.setDateTime(QDateTime(QDate(2032, 2, 29), QTime(23, 58)))
+        assert picker.dateTime().isoformat() == "2032-02-29T23:58:00"
+        if language == Language.ENGLISH:
+            assert picker.date_picker.value() == ["February", "29", "2032"]
+        else:
+            assert picker.date_picker.value() == ["2032年", "2月", "29日"]
+    finally:
+        if picker is not None:
+            picker.hide()
+            picker.deleteLater()
         for translator in set(app.findChildren(QTranslator)) - original:
             app.removeTranslator(translator)
             translator.deleteLater()
