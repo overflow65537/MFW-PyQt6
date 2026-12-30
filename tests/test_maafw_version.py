@@ -28,6 +28,21 @@ def test_parse_maafw_version_rejects_unparsable_text(text):
     assert parse_maafw_version(text) is None
 
 
+def test_display_keeps_native_version_and_handles_an_unavailable_library(monkeypatch):
+    from maa.library import Library
+
+    monkeypatch.setattr(Library, "version", lambda: "v6.0.0-beta.3")
+    assert maafw_version.framework_version_text() == "v6.0.0-beta.3"
+    assert maafw_version.current_maafw_version() == (6, 0, 0)
+
+    def unavailable():
+        raise OSError("not loaded")
+
+    monkeypatch.setattr(Library, "version", unavailable)
+    assert not maafw_version.framework_version_text()
+    assert maafw_version.current_maafw_version() is None
+
+
 def test_debug_image_ownership_follows_major_version(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(maafw_version, "current_maafw_version", lambda: (5, 16, 1))
     assert maafw_manages_debug_images() is False

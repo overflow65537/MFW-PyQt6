@@ -21,6 +21,7 @@ from app.desktop.contracts import EditorTarget
 from app.desktop.coordinator import ServiceCoordinator
 from app.presentation.dashboard import DashboardViewModel
 from app.utils.asset_paths import load_app_logo_pixmap
+from app.utils.maafw_version import framework_version_text
 from app.view.dashboard_interface.actions import DashboardActions
 from app.view.dashboard_interface.release import LatestRelease
 from app.view.dashboard_interface.surface import (
@@ -30,15 +31,6 @@ from app.view.dashboard_interface.surface import (
 from app.widget.marquee_label import OptionLabel
 
 UI_VERSION = getattr(version_meta, "__version__", "v0.0.1")
-
-
-def _read_maafw_version() -> str:
-    try:
-        from maa.library import Library
-
-        return Library.version() or ""
-    except (OSError, RuntimeError, AttributeError, ImportError):
-        return ""
 
 
 class DashboardInterface(QWidget):
@@ -200,7 +192,7 @@ class DashboardInterface(QWidget):
 
     def _format_hero_version_text(self) -> str:
         version = self.model.state.version or self.tr("(unknown)")
-        maafw_version = _read_maafw_version() or self.tr("(unknown)")
+        maafw_version = framework_version_text() or self.tr("(unknown)")
         return (
             self.tr("FrameWork Version")
             + f" {maafw_version}  ·  "
@@ -217,11 +209,12 @@ class DashboardInterface(QWidget):
         ):
             return
 
-        resolved_path = self.model.state.cover(image_path)
-        pixmap: QPixmap | None = None
-        if resolved_path:
-            pixmap = QPixmap(str(resolved_path))
-        if pixmap is None or pixmap.isNull():
+        for path in self.model.state.cover_candidates(image_path):
+            if path.is_file():
+                pixmap = QPixmap(str(path))
+                if not pixmap.isNull():
+                    break
+        else:
             pixmap = load_app_logo_pixmap()
         if pixmap is None or pixmap.isNull():
             self._clear_hero_cover()

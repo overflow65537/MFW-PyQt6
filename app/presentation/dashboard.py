@@ -7,30 +7,29 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from app.desktop.contracts import EditorTarget, UpdateKind, UpdateOutcome
-from app.utils.release_notes import load_release_notes, resolve_project_name
 
 
 @dataclass(frozen=True, slots=True)
 class DashboardResource:
     target: EditorTarget
     directory: Path
-    project: str
     title: str
     subtitle: str
     version: str
     icon: str
     note: tuple[str, str] | None
 
-    def cover(self, requested: str):
+    def cover_candidates(self, requested: str):
         custom = str(requested or "").strip()
-        if custom and Path(custom).is_file():
-            return Path(custom)
+        if custom:
+            yield Path(custom)
         names = ("dashboard.jpg", "dashboard.jpeg", "dashboard.png", "dashboard.webp")
-        candidates = [self.directory / name for name in names]
+        for name in names:
+            yield self.directory / name
         if self.icon:
-            candidates.append(self.directory / self.icon)
-        candidates.extend(Path.cwd() / name for name in (*names, "logo.png"))
-        return next((path for path in candidates if path.is_file()), None)
+            yield self.directory / self.icon
+        for name in (*names, "logo.png"):
+            yield Path(name)
 
 
 def _subtitle(description):
@@ -39,10 +38,6 @@ def _subtitle(description):
     )
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     return re.sub(r"[*_~\x60]+", "", text).strip()
-
-
-def _latest(project):
-    return next(iter(load_release_notes(project).items()), None)
 
 
 class DashboardViewModel(QObject):
@@ -58,18 +53,16 @@ class DashboardViewModel(QObject):
         self.refresh()
 
     def refresh(self):
-        metadata = self.services.tasks.interface
         interface = self.services.interface_api
-        project = resolve_project_name(metadata)
+        metadata = interface.header_metadata()
         self.state = DashboardResource(
             self.services.tasks.target,
-            Path(interface.path).resolve().parent if interface.path else Path.cwd(),
-            project,
+            interface.directory,
             interface.resolve_display_name(""),
-            _subtitle(metadata.get("description")),
-            str(metadata.get("version") or "").strip(),
-            str(metadata.get("icon") or "").strip(),
-            _latest(project),
+            _subtitle(metadata["description"]),
+            metadata["version"],
+            metadata["icon"],
+            interface.latest_note(),
         )
         self.changed.emit(self.state)
 
@@ -81,7 +74,7 @@ class DashboardViewModel(QObject):
             or self.services.tasks.target != self.state.target
         ):
             return
-        note = _latest(self.state.project)
+        note = self.services.interface_api.latest_note()
         if note != self.state.note:
             self.state = replace(self.state, note=note)
             self.notes_changed.emit(note)

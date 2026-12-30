@@ -1,9 +1,10 @@
 from pathlib import Path
 from typing import Any, Callable
 
-from app.desktop.facade._snapshot import snapshot
 from app.core.service.i18n_service import I18nService
+from app.desktop.facade._snapshot import snapshot
 from app.desktop.interface_manager import InterfaceManager
+from app.utils.release_notes import latest_release_note, resolve_project_name
 
 
 class InterfaceFacade:
@@ -25,14 +26,26 @@ class InterfaceFacade:
     def path(self) -> Path | str | None:
         return self._path_provider()
 
-    def resolve_display_title(
-        self, default_name: str = "ChainFlow Assistant"
-    ) -> str:
+    @property
+    def directory(self) -> Path:
+        path = self.path
+        return Path(path).resolve().parent if path else Path.cwd()
+
+    def header_metadata(self) -> dict[str, str]:
+        """Avoid copying the task and option trees to display the header."""
+        data = self._manager.get_interface()
+        return {
+            key: str(data.get(key) or "").strip()
+            for key in ("description", "version", "icon")
+        }
+
+    def latest_note(self) -> tuple[str, str] | None:
+        return latest_release_note(resolve_project_name(self._manager.get_interface()))
+
+    def resolve_display_title(self, default_name: str = "ChainFlow Assistant") -> str:
         return self._manager.resolve_display_title(default_name)
 
-    def resolve_display_name(
-        self, default_name: str = "ChainFlow Assistant"
-    ) -> str:
+    def resolve_display_name(self, default_name: str = "ChainFlow Assistant") -> str:
         return self._manager.resolve_display_name(default_name)
 
     def preview_interface(

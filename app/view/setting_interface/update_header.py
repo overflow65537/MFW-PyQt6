@@ -34,6 +34,7 @@ from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
 from app.presentation.updates import UpdateViewModel
 from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, load_app_logo_pixmap
 from app.utils.logger import logger
+from app.utils.maafw_version import framework_version_text
 from app.utils.markdown_helper import render_markdown
 from app.utils.release_notes import load_release_notes, resolve_project_name
 from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
@@ -450,9 +451,7 @@ class UpdateHeader(QFrame):
             or QCoreApplication.translate("SettingInterface", "ChainFlow Assistant")
         )
         # 当前版本 / 最新版本 / UI版本 / MaaFW版本 水平展示
-        from maa.library import Library
-
-        maafw_version = Library.version()
+        maafw_version = framework_version_text() or "—"
         self.version_label.setText(
             QCoreApplication.translate("SettingInterface", "Current version: ")
             + str(current_version)
@@ -513,9 +512,7 @@ class UpdateHeader(QFrame):
         self.resource_name_label.setText(name)
         self.resource_name_label.setToolTip(name)
         # 当前版本 / 最新版本 / UI版本 / MaaFW版本 水平展示
-        from maa.library import Library
-
-        maafw_version = Library.version()
+        maafw_version = framework_version_text() or "—"
         self.version_label.setText(
             QCoreApplication.translate("SettingInterface", "Current version: ")
             + str(current_version)

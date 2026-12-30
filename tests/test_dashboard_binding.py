@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QEvent
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from app.desktop.contracts import (
@@ -17,7 +19,7 @@ from app.desktop.contracts import (
     UpdateTarget,
 )
 from app.presentation.task.run_controls import RunControlsViewModel
-from app.utils.release_notes import save_release_note
+from app.utils.release_notes import load_release_notes, save_release_note
 from app.view.dashboard_interface import DashboardInterface
 from app.view.main_window.pages import DesktopPages
 
@@ -25,6 +27,26 @@ from app.view.main_window.pages import DesktopPages
 def dispose(page):
     page.deleteLater()
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_header_reads_only_the_newest_readable_note(editor, monkeypatch):
+    c, _, _ = editor
+    save_release_note("project A", "v1.9", "old")
+    save_release_note("project A", "v1.10-rc1", "preview")
+    save_release_note("project A", "v1.10", "stable")
+    corrupt = save_release_note("project A", "v2.0", "")
+    corrupt.write_bytes(b"\xff")
+    reads = []
+    read = Path.read_text
+
+    def record(path, **kwargs):
+        reads.append(path.stem)
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", record)
+    assert c.interface_api.latest_note() == ("v1.10", "stable")
+    assert reads == ["v2.0", "v1.10"]
+    assert list(load_release_notes("project A")) == ["v1.10", "v1.10-rc1", "v1.9"]
 
 
 def test_switch_reloads_title_version_cover_and_release_note(editor, tmp_path):
@@ -36,7 +58,10 @@ def test_switch_reloads_title_version_cover_and_release_note(editor, tmp_path):
     )
     file.write_text(json.dumps(data))
     cover = file.parent / "dashboard.png"
-    cover.write_bytes(b"unreadable")
+    (file.parent / "dashboard.jpg").write_bytes(b"invalid")
+    image = QImage(100, 60, QImage.Format.Format_RGB32)
+    image.fill(0x143F61)
+    assert image.save(str(cover))
     save_release_note("project B", "v2.0", "new notes")
     page = DashboardInterface(c)
     try:
@@ -47,7 +72,9 @@ def test_switch_reloads_title_version_cover_and_release_note(editor, tmp_path):
         assert page.title_label.text() == "project B"
         assert page.subtitle_label.text() == "test info"
         assert "v2.0" in page.version_label.text()
-        assert page.model.state.cover("") == cover
+        page.show()
+        QApplication.processEvents()
+        assert page._hero_cover_pixmap.toImage().pixelColor(0, 0).name() == "#143f61"
         assert page.release.version.text() == "v2.0"
         assert "new notes" in page.release.content.text()
         assert c.select_config("A")

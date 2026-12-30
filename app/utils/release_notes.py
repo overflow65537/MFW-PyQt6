@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Dict, Mapping
 
@@ -97,25 +98,32 @@ def release_note_path(project_name: str, version: str) -> Path:
     return Path("./release_notes") / safe_project_name / f"{safe_version}.md"
 
 
-def load_release_notes(project_name: str) -> Dict[str, str]:
-    """Load all local release notes for a project, sorted by version desc."""
-    safe_project_name = _safe_path_segment(project_name)
-    release_notes_dir = Path("./release_notes") / safe_project_name
-    notes: Dict[str, str] = {}
-
-    if not release_notes_dir.exists():
-        return notes
-
+def _release_notes(project_name: str) -> Iterator[tuple[str, str]]:
+    folder = Path("release_notes") / _safe_path_segment(project_name)
     try:
-        for path in release_notes_dir.glob("*.md"):
-            notes[path.stem] = path.read_text(encoding="utf-8")
-    except Exception as exc:
-        logger.error("加载更新日志失败: %s", exc)
-        return {}
+        paths = sorted(
+            folder.glob("*.md"),
+            key=lambda path: _release_note_sort_key(path.stem),
+            reverse=True,
+        )
+    except OSError as exc:
+        logger.warning("无法列出更新日志: %s", exc)
+        return
+    for path in paths:
+        try:
+            yield path.stem, path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            logger.warning("无法读取更新日志 %s: %s", path, exc)
 
-    return dict(
-        sorted(notes.items(), key=lambda item: _release_note_sort_key(item[0]), reverse=True)
-    )
+
+def latest_release_note(project_name: str) -> tuple[str, str] | None:
+    """Read only the newest readable entry for the dashboard."""
+    return next(_release_notes(project_name), None)
+
+
+def load_release_notes(project_name: str) -> Dict[str, str]:
+    """Load local notes in the same order as the dashboard."""
+    return dict(_release_notes(project_name))
 
 
 def save_release_note(project_name: str, version: str, content: str) -> Path | None:
