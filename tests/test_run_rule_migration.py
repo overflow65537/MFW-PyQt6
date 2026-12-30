@@ -7,7 +7,7 @@ from app.core.run_rule import (
     normalize_run_rule_config,
 )
 from app.core.item import TaskItem
-from app.core.service.task_service import TaskService
+from app.desktop.task_service import TaskService
 
 
 def migrate(raw):

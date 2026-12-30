@@ -84,10 +84,16 @@ def apply_cfa_embedded_to_interface(
         return False
 
     agent = interface.get("agent")
-    if not isinstance(agent, dict):
-        agent = {}
-        interface["agent"] = agent
-    if agent.get("embedded") == embedded:
+    if isinstance(agent, list):
+        # A mixed list may contain native executables and Python scripts.
+        # Keep explicit per-entry choices and apply CFA only as a default.
+        changed = False
+        for entry in agent:
+            if isinstance(entry, dict) and "embedded" not in entry:
+                entry["embedded"] = embedded
+                changed = True
+        return changed
+    if not isinstance(agent, dict) or agent.get("embedded") == embedded:
         return False
 
     agent["embedded"] = embedded

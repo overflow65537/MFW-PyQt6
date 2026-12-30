@@ -133,19 +133,14 @@ def process_matches_install_anchor(
     if exclude_pid is not None and pid == exclude_pid:
         return False
 
+    if not cmdline or any(flag in cmdline for flag in ("--cli", "--agent-worker")):
+        return False
+    if exe and _is_updater_process_name(Path(exe).name):
+        return False
     if exe and _same_path(exe, anchor_path):
-        if not _is_updater_process_name(Path(exe).name):
-            return True
-
-    anchor_str = str(anchor_path)
-    for arg in cmdline:
-        if not arg:
-            continue
-        if _same_path(arg, anchor_path):
-            return True
-        if os.name == "nt" and os.path.normcase(arg) == os.path.normcase(anchor_str):
-            return True
-    return False
+        return True
+    # In source mode the script must be the entry, not an arbitrary argument.
+    return anchor_path.suffix == ".py" and len(cmdline) > 1 and _same_path(cmdline[1], anchor_path)
 
 
 def is_instance_running(instance_key: str) -> bool:
@@ -228,28 +223,23 @@ def find_matching_instance_pids(
     except Exception:
         return []
 
-    anchor_path = _normalize_install_anchor(instance_key)
-    matched: list[int] = []
-    for proc in psutil.process_iter(["pid", "exe", "cmdline"]):
-        try:
-            pid = int(proc.info.get("pid") or 0)
-            if pid <= 0:
-                continue
-            cmdline = proc.info.get("cmdline") or []
-            if not isinstance(cmdline, list):
-                cmdline = list(cmdline)
-            exe = proc.info.get("exe")
-            if process_matches_install_anchor(
-                pid=pid,
-                exe=exe,
-                cmdline=cmdline,
-                anchor_path=anchor_path,
-                exclude_pid=exclude_pid,
-            ):
-                matched.append(pid)
-        except Exception:
-            continue
-    return matched
+    # Only a confirmed GUI lock owner can be a restart target. Old versions
+    # without metadata can still be asked to close over the desktop IPC.
+    try:
+        with open(_SingleInstanceLock._make_lock_path(instance_key), "rb") as lock:
+            lock.seek(1)  # the first byte is locked on Windows
+            pid, started = lock.read(96).decode("ascii").split()
+        proc = psutil.Process(int(pid))
+        if proc.create_time() != float(started) or not is_instance_running(instance_key):
+            return []
+        if process_matches_install_anchor(
+            pid=proc.pid, exe=proc.exe(), cmdline=proc.cmdline(),
+            anchor_path=_normalize_install_anchor(instance_key), exclude_pid=exclude_pid,
+        ):
+            return [proc.pid]
+    except (OSError, ValueError, psutil.Error):
+        pass
+    return []
 
 
 def terminate_matching_instances(
@@ -271,7 +261,9 @@ def terminate_matching_instances(
     procs: list = []
     for pid in pids:
         try:
-            procs.append(psutil.Process(pid))
+            proc = psutil.Process(pid)
+            if pid in find_matching_instance_pids(instance_key, exclude_pid=exclude_pid):
+                procs.append(proc)
         except Exception:
             continue
 
@@ -362,7 +354,18 @@ class SingleInstanceGuard:
         self._ipc_client = LocalIpcClient(self.server_name)
 
     def acquire(self) -> bool:
-        return self._lock.acquire()
+        if not self._lock.acquire():
+            return False
+        try:
+            import psutil
+            fp = self._lock._fp
+            fp.seek(1)
+            fp.truncate()
+            fp.write(f"{os.getpid()} {psutil.Process().create_time()}")
+            fp.flush()
+        except Exception:
+            logger.warning("Desktop restart metadata unavailable", exc_info=True)
+        return True
 
     def release(self) -> None:
         self._lock.release()

@@ -20,7 +20,7 @@ from PySide6.QtCore import (
 )
 from qfluentwidgets import ListWidget, IndeterminateProgressRing, SimpleCardWidget
 
-from app.core.core import  ServiceCoordinator
+from app.desktop.coordinator import  ServiceCoordinator
 from app.core.item import TaskItem, ConfigItem
 from app.view.task_interface.components.list_item import TaskListItem, ConfigListItem
 from app.utils.logger import logger
@@ -42,6 +42,11 @@ class BaseListWidget(ListWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(self._SCROLL_SINGLE_STEP)
         self.currentItemChanged.connect(self._on_item_selected)
+        # Qt tracks selected items across inserts and removals. The Fluent
+        # delegate caches row numbers and needs to follow the same changes.
+        self.model().rowsInserted.connect(self.updateSelectedRows)
+        self.model().rowsRemoved.connect(self.updateSelectedRows)
+        self.model().rowsMoved.connect(self.updateSelectedRows)
 
     def _on_item_selected(self, current, previous):
         """选中项变化时发出 item_id 信号"""
@@ -148,6 +153,7 @@ class TaskDragListWidget(BaseListWidget):
     ):
         super().__init__(service_coordinator, parent)
         self._persist_changes = True
+        self._editable = True
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -219,6 +225,21 @@ class TaskDragListWidget(BaseListWidget):
         
         self.update_list()
 
+    def set_editable(self, enabled: bool) -> None:
+        """切换配置后按批次创建的新行也必须遵守当前的编辑状态。"""
+        self._editable = enabled
+        self.setDragEnabled(enabled)
+        self.setAcceptDrops(enabled)
+        if not enabled:
+            self._cancel_bulk_toggle()
+        for widget in self._task_widgets.values():
+            self._apply_row_editability(widget)
+
+    def _apply_row_editability(self, widget: TaskListItem) -> None:
+        editable = self._editable and not widget.task.is_base_task()
+        widget.checkbox.setEnabled(editable and widget.interface_allows)
+        widget.setting_button.setEnabled(editable)
+
     def _on_item_selected_to_service(self, item_id: str):
         if self._suppress_selection_notify or self._loading_tasks:
             return
@@ -245,134 +266,12 @@ class TaskDragListWidget(BaseListWidget):
         super()._on_item_selected(current, previous)
 
     def _should_include(self, task: TaskItem) -> bool:
-        """判断任务是否应显示在当前列表。
-
-        注意：`task.is_hidden` 是“能力禁用”标记（由配置层/列表层根据 resource/controller 计算）。
-        """
+        """普通任务与 Runner 共用配置层计算的可见性。"""
         if task.item_id == _SETTING_:
             return False
-        if task.item_id == _PRETASK_ and not self.service_coordinator.tasks.has_visible_pretask():
-            return False
-
-        # View 仅计算是否展示，不回写 TaskItem 业务字段。
-        should_show_by_resource = self._should_show_by_resource(task)
-        should_show_by_controller = self._should_show_by_controller(task)
-        capability_show = should_show_by_resource and should_show_by_controller
-        return capability_show
-    
-    def _should_show_by_resource(self, task: TaskItem) -> bool:
-        """根据当前选择的资源判断任务是否应该显示"""
-        # 基础任务（资源、控制器、完成后操作）始终显示
-        if task.is_base_task():
-            return True
-        
-        # 获取当前配置中的资源
-        try:
-            # 从 Resource 任务中获取资源
-            resource_task = self.service_coordinator.tasks.get_task(_RESOURCE_)
-            if not resource_task:
-                logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 没有 Resource 任务，显示所有任务")
-                return True  # 如果没有 Resource 任务，显示所有任务
-            
-            current_resource_name = ""
-            if isinstance(resource_task.task_option, dict):
-                current_resource_name = resource_task.task_option.get("resource", "")
-            
-            if not current_resource_name:
-                logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 没有选择资源，显示所有任务")
-                return True  # 如果没有选择资源，显示所有任务
-            
-            # 获取 interface 中的任务定义
-            try:
-                interface = self.service_coordinator.tasks.interface
-            except Exception:
-                interface = {}
-            if not interface:
-                logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 没有 interface，显示所有任务")
-                return True
-            
-            # 查找任务定义中的 resource 字段
-            for task_def in interface.get("task", []):
-                if task_def.get("name") == task.name:
-                    task_resources = task_def.get("resource", [])
-                    # 如果任务没有 resource 字段，或者 resource 为空列表，表示所有资源都可用
-                    if not task_resources:
-                        logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 没有 resource 字段，显示（所有资源可用）")
-                        return True
-                    # 如果任务的 resource 列表包含当前资源（使用 name 匹配），则显示
-                    if current_resource_name in task_resources:
-                        logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 当前资源 {current_resource_name} 在任务的 resource 列表中，显示")
-                        return True
-                    logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 当前资源 {current_resource_name} 不在任务的 resource 列表 {task_resources} 中，隐藏")
-                    return False
-            
-            # 如果找不到任务定义，默认显示
-            logger.debug(f"[_should_show_by_resource] 任务 {task.name}: 找不到任务定义，默认显示")
-            return True
-        except Exception as e:
-            # 发生错误时，默认显示所有任务
-            logger.warning(f"[_should_show_by_resource] 任务 {task.name}: 发生错误，默认显示: {e}")
-            return True
-
-    def _should_show_by_controller(self, task: TaskItem) -> bool:
-        """根据当前选择的控制器类型判断任务是否应该显示。
-
-        规则：
-        - 基础任务始终显示
-        - interface.task[*].controller 缺省/空：对所有控制器显示
-        - 否则仅当当前 controller_type 命中 controller 列表才显示
-        """
-        if task.is_base_task():
-            return True
-
-        try:
-            controller_task = self.service_coordinator.tasks.get_task(_CONTROLLER_)
-            current_controller = ""
-            if controller_task and isinstance(controller_task.task_option, dict):
-                current_controller = controller_task.task_option.get("controller_type", "") or ""
-            if not current_controller:
-                # 若尚未配置控制器，默认显示全部任务
-                return True
-            current_controller_norm = str(current_controller).strip().lower()
-
-            try:
-                interface = self.service_coordinator.tasks.interface
-            except Exception:
-                interface = {}
-            if not interface:
-                return True
-
-            for task_def in interface.get("task", []):
-                if task_def.get("name") != task.name:
-                    continue
-                controllers = task_def.get("controller", None)
-
-                # 缺省/空表示全部控制器可用
-                if controllers in (None, "", [], {}):
-                    return True
-
-                allowed: list[str] = []
-                if isinstance(controllers, str):
-                    if controllers.strip():
-                        allowed = [controllers.strip()]
-                elif isinstance(controllers, list):
-                    allowed = [
-                        str(x).strip()
-                        for x in controllers
-                        if x is not None and str(x).strip()
-                    ]
-                else:
-                    # 不支持的格式：兜底为“全部可用”
-                    return True
-
-                allowed_norm = {s.lower() for s in allowed if s}
-                return current_controller_norm in allowed_norm
-
-            # 找不到任务定义：默认显示
-            return True
-        except Exception as e:
-            logger.warning(f"[_should_show_by_controller] 任务 {task.name}: 发生错误，默认显示: {e}")
-            return True
+        if task.item_id == _PRETASK_:
+            return self.service_coordinator.tasks.has_visible_pretask()
+        return not task.is_hidden
 
     def dragMoveEvent(self, event):
         """拖拽移动事件：检测鼠标位置并触发自动滚动，同时允许滚轮滚动"""
@@ -540,6 +439,8 @@ class TaskDragListWidget(BaseListWidget):
 
     def _on_config_changed(self, config_id: str) -> None:
         """Reload tasks when user switches configuration."""
+        self._cancel_bulk_toggle()
+        self._pending_task_statuses.clear()
         if self._fade_out.state() == QPropertyAnimation.State.Running:
             self._pending_refresh = True
             return
@@ -589,6 +490,7 @@ class TaskDragListWidget(BaseListWidget):
 
     def update_list(self):
         """刷新任务列表UI（先显示骨架占位，再逐项渲染）"""
+        self._cancel_bulk_toggle()
         self._stop_drag_scroll()
         self._stop_reorder_animation()
         # 整段重建期间屏蔽选中信号，避免逐项变可选时短暂选中 resource
@@ -726,11 +628,14 @@ class TaskDragListWidget(BaseListWidget):
         list_item.setFlags(flags)
         self.setItemWidget(list_item, task_widget)
         self._task_widgets[task.item_id] = task_widget
+        self._apply_row_editability(task_widget)
         
         # 检查是否有待处理的状态，如果有则立即应用
-        if task.item_id in self._pending_task_statuses:
-            pending_status = self._pending_task_statuses.pop(task.item_id)
-            task_widget.update_status(pending_status)
+        status = self._pending_task_statuses.pop(task.item_id, None)
+        if status is None:
+            status = self.service_coordinator.runtime.task_status(task.item_id)
+        if status:
+            task_widget.update_status(status)
 
     def modify_task(self, task: TaskItem):
         """添加或更新任务项到列表（如果存在同 id 的任务则更新，否则新增）。"""
@@ -761,6 +666,7 @@ class TaskDragListWidget(BaseListWidget):
         if existing_widget:
             existing_widget.task = task
             existing_widget.update_interface(interface)
+            self._apply_row_editability(existing_widget)
             existing_widget.name_label.setText(existing_widget._get_display_name())
             # 更新复选框状态，反映任务的选中状态（可能因隐藏而改变）
             existing_widget.checkbox.blockSignals(True)
@@ -825,6 +731,7 @@ class TaskDragListWidget(BaseListWidget):
             self.insertItem(insert_index, list_item)
         self.setItemWidget(list_item, task_widget)
         self._task_widgets[task.item_id] = task_widget
+        self._apply_row_editability(task_widget)
 
     def remove_task(self, task_id: str):
         """移除任务项，基础任务不可移除"""
@@ -1062,8 +969,12 @@ class TaskDragListWidget(BaseListWidget):
                 steps.append((widget, False))
         self._enqueue_bulk_toggle(steps)
 
+    def _cancel_bulk_toggle(self) -> None:
+        self._bulk_toggle_timer.stop()
+        self._bulk_toggle_queue.clear()
+
     def _enqueue_bulk_toggle(self, steps: list[tuple[TaskListItem, bool]]) -> None:
-        if not steps:
+        if not self._editable or not steps:
             return
         self._bulk_toggle_queue = steps
         if not self._bulk_toggle_timer.isActive():
@@ -1073,9 +984,12 @@ class TaskDragListWidget(BaseListWidget):
         if not self._bulk_toggle_queue:
             return
         widget, target_state = self._bulk_toggle_queue.pop(0)
-        if widget:
-            if widget.checkbox.isChecked() != target_state:
-                widget.checkbox.setChecked(target_state)
+        if (
+            self._task_widgets.get(widget.task.item_id) is widget
+            and widget.checkbox.isEnabled()
+            and widget.checkbox.isChecked() != target_state
+        ):
+            widget.checkbox.setChecked(target_state)
         if self._bulk_toggle_queue:
             self._bulk_toggle_timer.start(1)
     

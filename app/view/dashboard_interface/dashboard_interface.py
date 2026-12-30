@@ -39,7 +39,7 @@ from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.common import __version__ as version_meta
 
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.task_interface.components.list_item import OptionLabel
 from app.utils.asset_paths import load_app_logo_pixmap
 from app.utils.markdown_helper import render_markdown
@@ -454,6 +454,7 @@ class DashboardInterface(QWidget):
         self._hero_cover_needs_refresh = True
 
         self._init_ui()
+        self.service_coordinator.view_signals.config_changed.connect(self._refresh_resource)
         signalBus.home_cover_image_changed.connect(self._on_home_cover_image_changed)
 
     def _init_ui(self) -> None:
@@ -514,12 +515,14 @@ class DashboardInterface(QWidget):
         subtitle.setWordWrap(True)
         subtitle.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         text_col.addWidget(subtitle)
+        self._hero_subtitle_label = subtitle
         text_col.addStretch(1)
 
         version = BodyLabel(self._format_hero_version_text(), card)
         version.setObjectName("V5HeroVersion")
         version.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         text_col.addWidget(version)
+        self._hero_version_label = version
         box.addLayout(text_col, 7)
 
         cover_stage = QFrame(card)
@@ -566,40 +569,51 @@ class DashboardInterface(QWidget):
         header.setObjectName("V5SectionTitle")
         box.addWidget(header)
 
+        self._release_version = BodyLabel(card)
+        self._release_version.setObjectName("V5InfoValue")
+        self._release_version.setWordWrap(True)
+        box.addWidget(self._release_version)
+        self._release_content = BodyLabel(card)
+        self._release_content.setObjectName("V5InfoKey")
+        self._release_content.setWordWrap(True)
+        box.addWidget(self._release_content)
+        self._release_hint = BodyLabel(
+            self.tr("View full changelog in Settings > Open update log."), card
+        )
+        self._release_hint.setObjectName("V5InfoKey")
+        self._release_hint.setWordWrap(True)
+        box.addWidget(self._release_hint)
+        self._refresh_release_note()
+        return card
+
+    def _refresh_release_note(self) -> None:
         note = self._get_latest_release_note()
+        self._release_content.setVisible(note is not None)
+        self._release_hint.setVisible(note is not None)
         if note is None:
-            empty_label = BodyLabel(
+            self._release_content.clear()
+            self._release_version.setText(
                 self.tr(
                     "No update log found locally.\n\n"
                     "Please check for updates first, or visit the GitHub releases page."
-                ),
-                card,
+                )
             )
-            empty_label.setObjectName("V5InfoValue")
-            empty_label.setWordWrap(True)
-            box.addWidget(empty_label)
-            return card
-
+            return
         version, content = note
+        self._release_version.setText(version)
+        apply_rich_text_html(self._release_content, render_markdown(content))
 
-        version_label = BodyLabel(version, card)
-        version_label.setObjectName("V5InfoValue")
-        box.addWidget(version_label)
-
-        content_label = BodyLabel(card)
-        content_label.setObjectName("V5InfoKey")
-        content_label.setWordWrap(True)
-        apply_rich_text_html(content_label, render_markdown(content))
-        box.addWidget(content_label)
-
-        hint = BodyLabel(
-            self.tr("View full changelog in Settings > Open update log."),
-            card,
-        )
-        hint.setObjectName("V5InfoKey")
-        hint.setWordWrap(True)
-        box.addWidget(hint)
-        return card
+    def _refresh_resource(self) -> None:
+        title = self._get_hero_title()
+        self._hero_title_label.setText(title)
+        self._hero_title_label.setToolTip(title)
+        self._hero_subtitle_label.setText(self._get_hero_subtitle())
+        self._hero_version_label.setText(self._format_hero_version_text())
+        self._refresh_release_note()
+        # Defer disk reads and resizing the cover while another page is active.
+        self._hero_cover_needs_refresh = True
+        if self.isVisible():
+            self._on_home_cover_image_changed(cfg.get(cfg.home_cover_image_path) or "")
 
     def _build_action_grid(self):
         grid = QGridLayout()
@@ -805,6 +819,13 @@ class DashboardInterface(QWidget):
             end = QColor("#6e544f")
         else:
             start, middle, end = self._extract_cover_palette(image)
+
+        # The cover supplies the same background in both application themes.
+        background = self._mix_colors(start, middle, 0.5)
+        color = "#ffffff" if background.lightness() < 128 else "#161616"
+        self._hero_title_label.setTextColor(color, color)
+        self._hero_subtitle_label.setTextColor(color, color)
+        self._hero_version_label.setTextColor(color, color)
 
         border = self._mix_colors(middle, QColor("#ffffff"), 0.18)
         stage_fill = self._mix_colors(end, QColor("#ffffff"), 0.12)

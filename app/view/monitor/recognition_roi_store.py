@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from copy import deepcopy
 from typing import Optional
 
@@ -15,6 +16,7 @@ class RecognitionRoiStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._latest: Optional[dict] = None
+        self._expires = 0.0
 
     def update(self, payload: dict) -> None:
         normalized = normalize_roi_payload(payload)
@@ -25,10 +27,11 @@ class RecognitionRoiStore:
                 self._latest = None
             else:
                 self._latest = normalized
+                self._expires = float(payload.get("timestamp", time.monotonic())) + 1.0
 
     def peek(self) -> Optional[dict]:
         with self._lock:
-            if self._latest is None:
+            if self._latest is None or time.monotonic() >= self._expires:
                 return None
             return deepcopy(self._latest)
 

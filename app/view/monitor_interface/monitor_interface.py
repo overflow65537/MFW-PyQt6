@@ -9,6 +9,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, Signal, QPoint
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QLabel,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -20,7 +21,6 @@ from qfluentwidgets import (
     FluentIcon as FIF,
     IconWidget,
     IndeterminateProgressRing,
-    PixmapLabel,
     PrimaryPushButton,
     PushButton,
     SimpleCardWidget,
@@ -30,7 +30,7 @@ from qfluentwidgets import (
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.config import cfg
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.monitor import MonitorSession
 from app.view.monitor.recognition_roi_store import RecognitionRoiStore
 from app.view.monitor.roi_overlay import draw_roi_on_pixmap
@@ -43,7 +43,7 @@ from app.utils.logger import logger
 from app.common.signal_bus import signalBus
 
 
-class _ClickablePreviewLabel(PixmapLabel):
+class _ClickablePreviewLabel(QLabel):
     clicked = Signal(int, int)
 
     def __init__(self, parent=None):
@@ -79,9 +79,6 @@ class MonitorInterface(QWidget):
         self._starting_monitoring = False
         self._stopping_monitoring = False
         self._control_debounce_ms = 150
-        self._stop_debounce_timer = QTimer(self)
-        self._stop_debounce_timer.setSingleShot(True)
-        self._stop_debounce_timer.timeout.connect(self._stop_monitoring_now)
         self._start_debounce_timer = QTimer(self)
         self._start_debounce_timer.setSingleShot(True)
         self._start_debounce_timer.timeout.connect(self._start_monitoring_now)
@@ -98,114 +95,48 @@ class MonitorInterface(QWidget):
         self._update_empty_state()
         self._reposition_preview_overlays()
 
-    def _create_monitor_session(self) -> None:
-        self.monitor_task = self.service_coordinator.runtime.create_monitor_task()
-        session = MonitorSession(self.monitor_task, log_prefix="Monitor")
-        self._session = session
-        session.set_callbacks(
-            on_frame=lambda image: self._on_session_frame(session, image),
-            on_capture_failure_clear=lambda: self._on_session_capture_failure(
-                session
-            ),
-            on_controller_disconnected=lambda: (
-                self._on_session_controller_disconnected()
-                if self._session is session
-                else None
-            ),
+    def _create_monitor_session(self):
+        def display(image):
+            if self._session is session:
+                self._apply_preview_from_pil(image)
+
+        def ended():
+            if self._session is session:
+                self._emit_preview_cleared()
+                self._set_monitor_control_running(False)
+
+        session = MonitorSession(
+            self.service_coordinator.runtime.preview(), on_frame=display, on_ended=ended
         )
+        self._session = session
 
-    def _on_session_frame(
-        self, session: MonitorSession, pil_image: Image.Image
-    ) -> None:
-        if self._session is session:
-            self._apply_preview_from_pil(pil_image)
-
-    def _on_session_capture_failure(self, session: MonitorSession) -> None:
-        if self._session is session:
-            self._on_capture_failure_clear()
-
-    def _bind_runtime_context(self) -> None:
-        previous_state = self._runtime_monitor_state
-        if previous_state is not None:
-            try:
-                previous_state.roi_changed.disconnect(self._on_recognition_roi)
-            except (RuntimeError, TypeError):
-                pass
-
-        self._runtime_monitor_state = self.service_coordinator.runtime.monitor
-        self._runtime_monitor_state.roi_changed.connect(self._on_recognition_roi)
+    def _bind_runtime_context(self):
+        previous = self._runtime_monitor_state
+        if previous is not None:
+            previous.roi_changed.disconnect(self._on_recognition_roi)
+            previous.ready_changed.disconnect(self._on_preview_ready)
+        state = self._runtime_monitor_state = self.service_coordinator.runtime.monitor
+        state.roi_changed.connect(self._on_recognition_roi)
+        state.ready_changed.connect(self._on_preview_ready)
         self._create_monitor_session()
         self._restore_runtime_monitor_state()
 
-    def _on_runtime_config_changed(self, _config_id: str) -> None:
-        old_session = getattr(self, "_session", None)
-        if old_session is not None:
-            old_session.stop_loop()
-            old_config_id = str(
-                getattr(old_session.monitor_task, "config_id", "") or ""
-            )
-            old_state = self.service_coordinator.get_runtime_state(old_config_id)
-            old_state_value = str(getattr(old_state, "value", old_state)).lower()
-            task_flow_active = old_state_value in {
-                "starting",
-                "running",
-                "stopping",
-            }
-            # MonitorTask and TaskFlowRunner share one MaaFW inside a
-            # RuntimeContext. Tearing down the old monitor controller while its
-            # task flow is active would therefore stop the background instance.
-            if task_flow_active:
-                self._schedule_session_detach(old_session)
-            else:
-                self._schedule_session_teardown(old_session)
-        self._starting_monitoring = False
+    def _on_runtime_config_changed(self, config_id: str):
+        runtime = self.service_coordinator.runtime
+        if config_id != runtime.config_id or self._runtime_monitor_state is runtime.monitor:
+            return
+        old = self._session
+        self._start_debounce_timer.stop()
+        self._set_loading(False)
         self._stopping_monitoring = False
-        self._set_monitor_control_running(False)
+        self._set_control_button_enabled(True)
+        # A preview only releases its own subscription. Core will decide whether
+        # the old connection is still needed by a task or another subscriber.
+        if old.monitoring_active:
+            asyncio.create_task(old.stop())
         self._bind_runtime_context()
-        self._resume_monitoring_for_active_runtime(_config_id)
-
-    def _resume_monitoring_for_active_runtime(self, config_id: str) -> None:
-        """Resume preview capture for an already-connected active runtime."""
-        state = self.service_coordinator.get_runtime_state(config_id)
-        state_value = str(getattr(state, "value", state)).lower()
-        if state_value not in {"starting", "running"}:
-            return
-        if self._session.monitoring_active or self._starting_monitoring:
-            return
-        if not self._session.is_controller_connected():
-            return
-
-        try:
-            self._session.start_loop()
-        except Exception as exc:
-            logger.warning(
-                "[Monitor] Failed to resume preview after config switch: %s",
-                exc,
-            )
-            return
-        self._set_monitor_control_running(True)
-
-    @staticmethod
-    def _schedule_session_detach(session: MonitorSession) -> None:
-        """Finish preview processing without touching the shared controller."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if loop.is_running():
-            loop.create_task(
-                session.wait_for_image_processing_complete(timeout=1.0)
-            )
-
-    @staticmethod
-    def _schedule_session_teardown(session: MonitorSession) -> None:
-        """Release an idle monitor session without blocking config switching."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if loop.is_running():
-            loop.create_task(session.stop())
+        self._set_monitor_control_running(False)
+        self._on_preview_ready(self._runtime_monitor_state.ready)
 
     def _restore_runtime_monitor_state(self) -> None:
         self._clear_preview_widgets()
@@ -338,7 +269,7 @@ class MonitorInterface(QWidget):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
 
-        self._fps_overlay = BodyLabel(self.tr("FPS: --"), self.preview_container)
+        self._fps_overlay = QLabel(self.tr("FPS: --"), self.preview_container)
         self._fps_overlay.setObjectName("monitorFpsOverlay")
         self._fps_overlay.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
@@ -542,9 +473,23 @@ class MonitorInterface(QWidget):
                 x = preview_pos.x()
             self._fps_overlay.move(x, y)
 
-    def _bind_auto_task_monitoring(self) -> None:
-        signalBus.start_button_status.connect(self._on_task_status_changed)
-        signalBus.task_flow_finished.connect(self._on_task_flow_finished)
+    def _bind_auto_task_monitoring(self):
+        cfg.monitor_auto_start.valueChanged.connect(self._on_auto_setting)
+        cfg.monitor_capture_fps.valueChanged.connect(
+            self.service_coordinator.runtime.set_preview_fps
+        )
+        self._on_auto_setting(cfg.get(cfg.monitor_auto_start))
+
+    def _on_auto_setting(self, enabled):
+        self._control_hint_label.setVisible(bool(enabled))
+        self._on_preview_ready(self._runtime_monitor_state.ready)
+
+    def _on_preview_ready(self, ready):
+        if ready and cfg.get(cfg.monitor_auto_start):
+            if not self._session.monitoring_active and not self._is_control_busy():
+                self._start_monitoring_impl(auto=True)
+        elif self._session.auto:
+            self._request_stop_monitoring(reason="auto")
 
     def _set_loading(self, loading: bool) -> None:
         if self._starting_monitoring == loading:
@@ -574,8 +519,12 @@ class MonitorInterface(QWidget):
         self._current_pil_image = None
         self._image_width = None
         self._image_height = None
+        self._is_landscape = None
+        self._preview_scaled_size = QSize()
+        self._last_frame_timestamp = None
         self._roi_store.clear()
         self.preview_label.clear()
+        self.save_button.setEnabled(False)
         self._update_fps_overlay(None)
         self._update_resolution_label()
         self._update_empty_state()
@@ -611,13 +560,14 @@ class MonitorInterface(QWidget):
         self._reposition_preview_overlays()
 
     def set_preview_pixmap(self, pixmap: Optional[QPixmap]) -> None:
+        if pixmap is None or pixmap.isNull():
+            self._clear_preview_widgets()
+            return
         self._preview_pixmap = pixmap
         self._current_pil_image = None
+        self.save_button.setEnabled(False)
         self._refresh_preview_image()
-        if pixmap is not None and not pixmap.isNull():
-            self.preview_pixmap_changed.emit(pixmap)
-        else:
-            self.preview_cleared.emit()
+        self.preview_pixmap_changed.emit(pixmap)
 
     def _update_preview_size_policy(
         self, image_width: int, image_height: int, force_update: bool = False
@@ -675,7 +625,8 @@ class MonitorInterface(QWidget):
         self._update_preview_size_policy(image_width, image_height)
 
         rgb_image = pil_image.convert("RGB")
-        self._current_pil_image = rgb_image.copy()
+        self._current_pil_image = rgb_image
+        self.save_button.setEnabled(True)
         if persist and self._runtime_monitor_state is not None:
             self._runtime_monitor_state.update_frame(rgb_image)
         self._render_preview_from_current_frame()
@@ -747,69 +698,17 @@ class MonitorInterface(QWidget):
             self.monitor_control_button.setToolTip(self.tr("Start monitoring task"))
         self._update_monitor_status()
 
-    async def _on_session_controller_disconnected(self) -> None:
-        if not (self._session.monitoring_active or self._starting_monitoring):
+    def _request_stop_monitoring(self, *, reason=""):
+        if self._stopping_monitoring or not (self._session.monitoring_active or self._starting_monitoring):
             return
-        logger.warning("[Monitor] 检测到控制器断开，请求停止监控")
-        self._request_stop_monitoring(reason="controller_disconnected")
-
-    def _schedule_controller_disconnection(self) -> None:
-        if not self._session.monitoring_active:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-        if loop and loop.is_running():
-            loop.create_task(self._on_session_controller_disconnected())
-
-    def _on_task_flow_finished(self, payload: dict) -> None:
-        self._clear_recognition_roi()
-        if self._session.monitoring_active or self._starting_monitoring:
-            logger.debug(f"[Monitor] 收到 task_flow_finished: {payload}，请求停止监控")
-            self._request_stop_monitoring(reason="task_flow_finished")
-
-    def _on_task_status_changed(self, status: dict) -> None:
-        # - STOP + enabled + device_ready：主任务流已连上设备，再自动开监控
-        # - 连接中的 STOP + enabled（无 device_ready）：只解锁停止按钮，不开监控，
-        #   否则会与任务流并发 connect_adb，MuMu 等模拟器 extras 会卡死
-        # - STOP + disabled / START：停止监控；勿在 stop_task 的 STOP/disabled 上重开监控
-        text = status.get("text")
-        btn_status = status.get("status")
-        device_ready = bool(status.get("device_ready"))
-        should_start = text == "STOP" and btn_status == "enabled" and device_ready
-        should_stop = text != "STOP" or btn_status == "disabled"
-        if (
-            should_start
-            and not self._session.monitoring_active
-            and not self._starting_monitoring
-            and not self._stopping_monitoring
-            and not self._stop_debounce_timer.isActive()
-        ):
-            self._start_monitoring(auto=True)
-        elif should_stop and self._session.monitoring_active:
-            self._request_stop_monitoring(reason="task_stopped")
-
-    def _request_stop_monitoring(self, *, reason: str = "") -> None:
-        if not (self._session.monitoring_active or self._starting_monitoring):
-            return
-        if self._stopping_monitoring:
-            logger.debug(f"[Monitor] stop 已在进行中，忽略: {reason}")
-            return
-        if self._stop_debounce_timer.isActive():
-            self._stop_debounce_timer.stop()
-        # 取消尚未执行的自动启动，避免“先停后立刻再启”
-        if self._start_debounce_timer.isActive():
-            self._start_debounce_timer.stop()
+        self._start_debounce_timer.stop()
         self._set_loading(False)
-        self._session.stop_loop()
-        self._stop_debounce_timer.start(self._control_debounce_ms)
+        self._stop_monitoring_now()
 
     def _is_control_busy(self) -> bool:
         return (
             self._starting_monitoring
             or self._stopping_monitoring
-            or self._stop_debounce_timer.isActive()
             or self._start_debounce_timer.isActive()
         )
 
@@ -846,29 +745,21 @@ class MonitorInterface(QWidget):
             logger.exception("监控子页面：保存截图失败：%s", exc)
 
     def _on_preview_clicked(self, x: int, y: int) -> None:
-        if not self.service_coordinator:
-            return
-        if not self._session.is_controller_connected():
-            self._schedule_controller_disconnection()
-            return
-        handler = getattr(self.service_coordinator, "sync_monitor_preview_click", None)
-        if callable(handler):
-            try:
-                handler()
-            except Exception as exc:
-                logger.exception(f"同步预览点击至设备失败：{exc}")
-
+        session = self._session
+        frame = session.frame
         coords = self._map_visual_click_to_device(x, y)
-        if not coords:
+        if not coords or not frame:
             return
 
-        async def _click_device() -> None:
+        async def click():
+            if session is not self._session:
+                return
             try:
-                await self._session.click_device(*coords)
+                await session.click(frame, *coords)
             except Exception as exc:
-                logger.exception("监控子页面：同步点击失败：%s", exc)
+                signalBus.info_bar_requested.emit("warning", str(exc))
 
-        asyncio.create_task(_click_device())
+        asyncio.create_task(click())
 
     def _map_visual_click_to_device(self, x: int, y: int) -> tuple[int, int] | None:
         if (
@@ -894,8 +785,9 @@ class MonitorInterface(QWidget):
         normalized_x = rel_x / scaled_width
         normalized_y = rel_y / scaled_height
 
-        target_width = 1280
-        target_height = 720
+        if self._current_pil_image is None:
+            return None
+        target_width, target_height = self._current_pil_image.size
         device_x = int(round(normalized_x * target_width))
         device_y = int(round(normalized_y * target_height))
         device_x = max(0, min(device_x, target_width - 1))
@@ -934,83 +826,55 @@ class MonitorInterface(QWidget):
         """任务流自动启动入口。"""
         self._start_monitoring_impl(auto=auto)
 
-    def _start_monitoring_impl(self, *, auto: bool = False) -> None:
-        if self._session.monitoring_active or self._starting_monitoring:
-            if not auto:
-                self._set_control_button_enabled(True)
+    def _start_monitoring_impl(self, *, auto=False):
+        session = self._session
+        if session.monitoring_active or self._starting_monitoring or self._stopping_monitoring:
             return
-        # 任务流结束后的停止过程中，禁止自动拉起监控（会重连并可能重启模拟器）
-        if auto and (
-            self._stopping_monitoring or self._stop_debounce_timer.isActive()
-        ):
-            logger.debug("[Monitor] 停止过程中，忽略自动启动监控")
-            return
-
-        logger.info(f"[Monitor] 开始启动监控（{'自动' if auto else '手动'}）")
+        session.auto = auto
         self._set_loading(True)
 
-        async def _start_sequence() -> None:
+        async def start():
+            if self._session is not session or not self._starting_monitoring:
+                return
             try:
-                started = await self._session.run_startup_sequence(
-                    should_abort=lambda: not self._starting_monitoring,
-                )
-                if not started:
-                    if self._starting_monitoring and not auto:
-                        signalBus.info_bar_requested.emit(
-                            "error",
-                            self.tr(
-                                "Device connection failed, cannot start monitoring"
-                            ),
-                        )
+                ok = await session.start(auto=auto)
+                if self._session is not session or not self._starting_monitoring:
+                    if ok:
+                        await session.stop()
                     return
-
-                self._set_monitor_control_running(True)
-                if not auto:
-                    signalBus.info_bar_requested.emit(
-                        "success", self.tr("Monitoring started")
-                    )
+                if ok:
+                    self._set_monitor_control_running(True)
+                    if not auto:
+                        signalBus.info_bar_requested.emit("success", self.tr("Monitoring started"))
             except Exception as exc:
-                logger.error(f"[Monitor] 启动监控失败: {exc}", exc_info=True)
-                if self._starting_monitoring and not auto:
-                    signalBus.info_bar_requested.emit(
-                        "error", self.tr("Failed to start monitoring: ") + str(exc)
-                    )
-                if self._session.monitoring_active:
-                    self._session.stop_loop()
+                logger.warning("[Monitor] Failed to start preview: %s", exc)
+                if self._session is session and not auto and self._starting_monitoring:
+                    signalBus.info_bar_requested.emit("error", self.tr("Failed to start monitoring: ") + str(exc))
             finally:
-                self._set_loading(False)
-                self._set_control_button_enabled(True)
+                if self._session is session:
+                    self._set_loading(False)
+                    self._set_control_button_enabled(True)
 
-        QTimer.singleShot(0, lambda: asyncio.create_task(_start_sequence()))
+        asyncio.create_task(start())
 
-    def _stop_monitoring(self) -> None:
+    def _stop_monitoring(self):
         self._request_stop_monitoring(reason="manual_or_ui")
 
-    def _stop_monitoring_now(self) -> None:
+    def _stop_monitoring_now(self):
         if self._stopping_monitoring:
-            self._set_control_button_enabled(True)
             return
-
+        session = self._session
         self._stopping_monitoring = True
         self._set_loading(False)
 
-        async def _stop_sequence() -> None:
+        async def stop():
             try:
-                await self._session.stop()
-                self._emit_preview_cleared()
-                self._set_monitor_control_running(False)
-                logger.info("[Monitor] 监控已停止")
-            except Exception as exc:
-                logger.error(f"[Monitor] 停止监控失败: {exc}", exc_info=True)
+                await session.stop()
             finally:
-                self._stopping_monitoring = False
-                self._set_control_button_enabled(True)
+                if self._session is session:
+                    self._stopping_monitoring = False
+                    self._emit_preview_cleared()
+                    self._set_monitor_control_running(False)
+                    self._set_control_button_enabled(True)
 
-        QTimer.singleShot(0, lambda: asyncio.create_task(_stop_sequence()))
-
-    def lock_monitor_page(self, stop_loop: bool = True) -> None:
-        if stop_loop:
-            self._session.stop_loop()
-        else:
-            self._session.deactivate()
-        self._set_monitor_control_running(False)
+        asyncio.create_task(stop())

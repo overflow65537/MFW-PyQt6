@@ -268,11 +268,17 @@ class LocalIpcClientTests(unittest.TestCase):
             def flush(self):
                 return True
 
+            def bytesToWrite(self):
+                return 0
+
+            def bytesAvailable(self):
+                return len(self._response)
+
             def waitForBytesWritten(self, _timeout):
-                return True
+                raise AssertionError("already flushed")
 
             def waitForReadyRead(self, _timeout):
-                return True
+                raise AssertionError("reply already available")
 
             def readAll(self):
                 payload, self._response = self._response, b""

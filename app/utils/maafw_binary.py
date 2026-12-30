@@ -11,6 +11,8 @@ import shutil
 import sys
 from pathlib import Path
 
+_dll_handles = []
+
 FRAMEWORK_LIB_NAMES = (
     "libMaaFramework.dylib",
     "libMaaFramework.so",
@@ -100,13 +102,13 @@ def configure_packed_maafw_binary_path(install_root: Path) -> Path:
     os.environ["MAAFW_BINARY_PATH"] = str(binary_dir)
     if sys.platform == "win32":
         try:
-            os.add_dll_directory(str(binary_dir))
+            _dll_handles.append(os.add_dll_directory(str(binary_dir)))
             plugin_dir = binary_dir / "plugins"
             if plugin_dir.is_dir():
-                os.add_dll_directory(str(plugin_dir))
+                _dll_handles.append(os.add_dll_directory(str(plugin_dir)))
             flat_plugin_dir = install_root / "maafw" / "plugins"
             if flat_plugin_dir.is_dir() and flat_plugin_dir != plugin_dir:
-                os.add_dll_directory(str(flat_plugin_dir))
+                _dll_handles.append(os.add_dll_directory(str(flat_plugin_dir)))
         except (AttributeError, OSError, ValueError):
             pass
     return binary_dir

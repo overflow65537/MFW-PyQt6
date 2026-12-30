@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from app.common.config import cfg
 from app.core.runner.maafw import (
@@ -12,16 +11,6 @@ from app.core.runner.maafw import (
     apply_wechat_ocr_config,
     parse_wechat_ocr_config,
 )
-
-
-def _cfg_get(values):
-    def get(item):
-        for key, value in values.items():
-            if item is key:
-                return value
-        return 0
-
-    return get
 
 
 class _Pending:
@@ -37,6 +26,9 @@ class _FakeResource:
         self.calls: list[tuple] = []
         self.configure_result = configure_result
         self.post_result = True
+
+    def add_sink(self, sink):
+        return 1
 
     def use_auto_ep(self):
         self.calls.append(("use_auto_ep",))
@@ -88,164 +80,41 @@ class ParseWeChatOcrConfigTests(unittest.TestCase):
 class ApplyWeChatOcrConfigTests(unittest.TestCase):
     def test_disabled_does_not_call_resource(self):
         resource = _FakeResource()
-        with patch.object(
-            cfg, "get", side_effect=_cfg_get({cfg.wechat_ocr_enabled: False})
-        ):
-            result = apply_wechat_ocr_config(resource)
-
-        self.assertIsNone(result)
+        self.assertIsNone(apply_wechat_ocr_config(resource, None))
         self.assertEqual([], resource.calls)
-
-    def test_enabled_calls_configure_with_parsed_config(self):
-        resource = _FakeResource()
-        with patch.object(
-            cfg,
-            "get",
-            side_effect=_cfg_get(
-                {
-                    cfg.wechat_ocr_enabled: True,
-                    cfg.wechat_ocr_config: '{"model_dir": "C:/ocr"}',
-                }
-            ),
-        ):
-            result = apply_wechat_ocr_config(resource)
-
-        self.assertTrue(result)
-        self.assertEqual(
-            [("configure_wechat_ocr", {"model_dir": "C:/ocr"})], resource.calls
-        )
 
     def test_enabled_with_empty_config_uses_auto_discovery(self):
         resource = _FakeResource()
-        with patch.object(
-            cfg,
-            "get",
-            side_effect=_cfg_get(
-                {cfg.wechat_ocr_enabled: True, cfg.wechat_ocr_config: ""}
-            ),
-        ):
-            result = apply_wechat_ocr_config(resource)
-
-        self.assertTrue(result)
+        self.assertTrue(apply_wechat_ocr_config(resource, ""))
         self.assertEqual([("configure_wechat_ocr", {})], resource.calls)
 
-    def test_configure_false_logs_warning(self):
-        resource = _FakeResource(configure_result=False)
-        with (
-            patch.object(
-                cfg,
-                "get",
-                side_effect=_cfg_get(
-                    {cfg.wechat_ocr_enabled: True, cfg.wechat_ocr_config: ""}
-                ),
-            ),
-            patch("app.core.runner.maafw.logger.warning") as warning,
-        ):
-            result = apply_wechat_ocr_config(resource)
-
-        self.assertFalse(result)
-        warning.assert_called_once()
-
     def test_resource_without_api_logs_warning(self):
-        with (
-            patch.object(
-                cfg, "get", side_effect=_cfg_get({cfg.wechat_ocr_enabled: True})
-            ),
-            patch("app.core.runner.maafw.logger.warning") as warning,
-        ):
-            result = apply_wechat_ocr_config(object())
-
-        self.assertIsNone(result)
+        with patch("app.core.runner.maafw.logger.warning") as warning:
+            self.assertIsNone(apply_wechat_ocr_config(object(), {}))
         warning.assert_called_once()
 
+    def test_configure_before_post_bundle(self):
+        for raw, expected in [
+            (None, None),
+            ("", {}),
+            ('{"model_dir":"C:/ocr"}', {"model_dir": "C:/ocr"}),
+            ("{broken", {}),
+        ]:
+            with self.subTest(raw=raw):
+                resource = _FakeResource()
+                fw = MaaFW(wechat_ocr=raw)
+                with patch("app.core.runner.maafw.Resource", return_value=resource):
+                    self.assertTrue(fw.load_resource("C:/bundle"))
+                calls = [("use_auto_ep",)]
+                if expected is not None:
+                    calls.append(("configure_wechat_ocr", expected))
+                self.assertEqual(calls + [("post_bundle", "C:/bundle")], resource.calls)
 
-class LoadResourceWeChatOcrTests(unittest.IsolatedAsyncioTestCase):
-    @staticmethod
-    def _make_runtime(resource: _FakeResource) -> MaaFW:
-        runtime = MaaFW.__new__(MaaFW)
-        runtime._lifecycle_lock = threading.RLock()
-        runtime._cleanup_condition = threading.Condition()
-        runtime._cleanup_in_progress = False
-        runtime._init_resource = Mock(return_value=resource)
-        return runtime
-
-    async def test_enabled_configures_before_post_bundle(self):
-        resource = _FakeResource()
-        runtime = self._make_runtime(resource)
-        with patch.object(
-            cfg,
-            "get",
-            side_effect=_cfg_get(
-                {
-                    cfg.wechat_ocr_enabled: True,
-                    cfg.wechat_ocr_config: '{"model_dir": "C:/ocr"}',
-                }
-            ),
-        ):
-            ok = await runtime.load_resource("C:/bundle")
-
-        self.assertTrue(ok)
-        self.assertEqual(
-            ["use_auto_ep", "configure_wechat_ocr", "post_bundle"],
-            resource.call_names(),
-        )
-        self.assertEqual(
-            ("configure_wechat_ocr", {"model_dir": "C:/ocr"}), resource.calls[1]
-        )
-        self.assertEqual(("post_bundle", "C:/bundle"), resource.calls[2])
-
-    async def test_disabled_skips_configure(self):
-        resource = _FakeResource()
-        runtime = self._make_runtime(resource)
-        with patch.object(
-            cfg, "get", side_effect=_cfg_get({cfg.wechat_ocr_enabled: False})
-        ):
-            ok = await runtime.load_resource("C:/bundle")
-
-        self.assertTrue(ok)
-        self.assertNotIn("configure_wechat_ocr", resource.call_names())
-        self.assertEqual(["use_auto_ep", "post_bundle"], resource.call_names())
-
-    async def test_configure_failure_still_loads_resource(self):
+    def test_configure_failure_warns_and_still_loads_resource(self):
         resource = _FakeResource(configure_result=False)
-        runtime = self._make_runtime(resource)
         with (
-            patch.object(
-                cfg, "get", side_effect=_cfg_get({cfg.wechat_ocr_enabled: True})
-            ),
+            patch("app.core.runner.maafw.Resource", return_value=resource),
             patch("app.core.runner.maafw.logger.warning") as warning,
         ):
-            ok = await runtime.load_resource("C:/bundle")
-
-        self.assertTrue(ok)
-        self.assertIn("post_bundle", resource.call_names())
-        self.assertTrue(warning.called)
-
-    async def test_invalid_json_config_passes_empty_dict(self):
-        resource = _FakeResource()
-        runtime = self._make_runtime(resource)
-        with (
-            patch.object(
-                cfg,
-                "get",
-                side_effect=_cfg_get(
-                    {
-                        cfg.wechat_ocr_enabled: True,
-                        cfg.wechat_ocr_config: "{broken",
-                    }
-                ),
-            ),
-            patch("app.core.runner.maafw.logger.warning") as warning,
-        ):
-            ok = await runtime.load_resource("C:/bundle")
-
-        self.assertTrue(ok)
-        self.assertEqual(
-            ("configure_wechat_ocr", {}),
-            resource.calls[1],
-        )
-        self.assertTrue(warning.called)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            self.assertTrue(MaaFW(wechat_ocr="").load_resource("C:/bundle"))
+        warning.assert_called_once()

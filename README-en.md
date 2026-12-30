@@ -43,7 +43,7 @@ MFW-ChainFlow Assistant provides a ready-to-use visual orchestrator for MaaFrame
 - External notifications: DingTalk, Lark/Feishu, SMTP, WxPusher, WeCom bot, Gotify
 - Built-in scheduler: once / daily / weekly / monthly with queue or force run
 - Dynamic custom actions and recognizers, with Agent support for tailored flows
-- Embedded Agent: enable built-in mode via `CFA_setting.json` to automatically convert to custom loading, using the UI's internal environment for a smaller and lighter footprint
+- Each embedded Agent runs its original Python script in a separate process using the MFW runtime.
 - Run rules: limit successful runs per period, or allow / block runs within a daily, weekly, or monthly time window
 - Hot update: automatically enabled when `update_flag` in `CFA_setting.json` matches between resource repo and local, faster and no restart required
 
@@ -59,11 +59,27 @@ MFW-ChainFlow Assistant provides a ready-to-use visual orchestrator for MaaFrame
 
 ## Common CLI Parameters
 
-MFW flags go before the `--` separator; everything after is passed to Qt only.
+### Headless execution
+
+Use `--cli` as the first argument. For source builds install `python -m pip install -r requirements-core.txt` and replace `MFW.exe` with `python main.py`.
+
+```powershell
+.\MFW.exe --cli config list
+.\MFW.exe --cli run --config c_xxx
+.\MFW.exe --cli run --config c_xxx --task t_xxx --wait
+```
+
+Each run uses one existing configuration. Pass a task ID to select a single task. Ctrl+C requests a graceful stop. In an interactive console `--wait` waits for a key after cleanup and unlock. PowerShell can wait for a windowed executable with `.\MFW.exe --cli run --config c_xxx | Out-Host`. Check `$LASTEXITCODE` afterwards.
+
+The CLI writes UTF-8 JSON events and a final result on separate stdout lines. Prompts and diagnostics go to stderr. It uses local resources and skips notification delivery and desktop post-run actions. Exit codes are 0 for success or all skipped, 1 for failure, 2 for invalid input, 3 for missing or denied trust, 4 for conflicts, and 130 for cancellation.
+
+### Desktop startup
+
+Place MFW flags before the `--` separator. Arguments after the separator go to Qt.
 
 - `--config-id <ID>`: start with the specified config ID (`--config-id=<ID>` also works)
 - `--direct-run`: run tasks immediately after launch
-- `--force-restart`: force-start by shutting down other MFW instances in the same directory
+- `--force-restart`: restart the desktop instance in the same directory
 - `--reuse-existing`: prefer an already-running instance; this flag alone does not run tasks, and execution requires `--direct-run` (skip if that instance is busy; when also combined with `--force-restart`, stop the current task then run without closing the process)
 - `--dev`: enable developer test page
 
@@ -102,53 +118,30 @@ Place `CFA_setting.json` at the resource bundle root. When the `update_flag` fie
 
 Refer to MaaFramework's [custom action/recognizer guide](https://github.com/MaaXYZ/MaaFramework/blob/main/docs/zh_cn/1.1-%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B.md#%E4%BD%BF%E7%94%A8-json-%E4%BD%8E%E4%BB%A3%E7%A0%81%E7%BC%96%E7%A8%8B%E4%BD%86%E5%AF%B9%E5%A4%8D%E6%9D%82%E4%BB%BB%E5%8A%A1%E4%BD%BF%E7%94%A8%E8%87%AA%E5%AE%9A%E4%B9%89%E9%80%BB%E8%BE%91):
 
-1. Use Python 3.12 for custom actions/recognizers.
-2. If third-party dependencies are required, include them when building MFW or provide them through a separate Agent environment. Do not modify files inside `MFW.app` on macOS.
-3. Declare custom objects in `custom.json`, and point to it via the `custom` key in `interface.json` (`{custom_path}` defaults to the repo's `custom/`).
-4. Reference the custom names in your pipeline.
-
-Example `custom.json` snippet:
-
-```json
-{
-  "ActionName1": {
-    "file_path": "{custom_path}/any/path/action1.py",
-    "class": "ActionClass1",
-    "type": "action"
-  },
-  "RecognizerName1": {
-    "file_path": "{custom_path}/any/path/recognizer1.py",
-    "class": "RecognizerClass1",
-    "type": "recognition"
-  }
-}
-```
-
-Referencing in pipeline:
-
-```json
-"MyCustomTask": {
-  "recognition": "Custom",
-  "custom_recognition": "RecognizerName1",
-  "action": "Custom",
-  "custom_action": "ActionName1"
-}
-```
-
-Custom class example:
+Register actions or recognizers in the Agent entry script and reference their names in the pipeline. The following `agent/main.py` registers a `Check` action that always succeeds. An ordinary Agent may use its own interpreter with a compatible MaaFramework protocol. Embedded Agents use the Python environment packaged with MFW.
 
 ```python
-class ActionClass1(CustomAction):
-    def apply(self, context, ...):
-        image = context.tasker.controller.cached_image
-        # process the image and return your result
-```
+import sys
+from maa.agent.agent_server import AgentServer
+from maa.custom_action import CustomAction
 
-More examples: [MAA_Punish/assets](https://github.com/overflow65537/MAA_Punish/tree/main/assets).
+@AgentServer.custom_action("Check")
+class Check(CustomAction):
+    def run(self, context, argv):
+        return True
+
+if __name__ == "__main__":
+    if not AgentServer.start_up(sys.argv[-1]):
+        sys.exit(1)
+    try:
+        AgentServer.join()
+    finally:
+        AgentServer.shut_down()
+```
 
 ### Embedded Agent
 
-Set `"embedded": true` in `CFA_setting.json` to automatically convert the agent to custom loading mode. This approach runs within the UI's internal environment without a separate process, resulting in lower resource usage and faster startup. After a hot update, this value is synced to `agent.embedded` in `interface.json`.
+Enable `embedded` in an Agent entry or set `"embedded": true` in `CFA_setting.json`. Each embedded Agent runs in a new process launched by the same executable. Keep the original `AgentServer` decorators and startup code. MFW runs the script without changing it.
 
 Example `CFA_setting.json`:
 
@@ -169,11 +162,7 @@ Keep the agent entry in `interface.json`, for example:
 }
 ```
 
-When embedded mode is enabled, the system will automatically:
-
-1. Copy the agent entry directory
-2. Generate the corresponding `custom.json` configuration
-3. Keep the `agent` field and inject an additional `custom` field for generated runtime loading
+Agents have separate module state and connections. The controller's explicit `agent_embedded` setting takes precedence. For a mixed list, set `embedded` on individual entries. Bundle extra dependencies with MFW or use an external interpreter in ordinary Agent mode. If an older version modified the script, restore it by updating or reinstalling the resource package.
 
 ## GitHub Action Build
 

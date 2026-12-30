@@ -7,7 +7,10 @@ import json
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
-from app.utils.logger import logger
+from pathlib import Path
+from app.core.config.locks import write_lock
+from app.core.config.repository import JsonConfigRepository
+from app.core.config.settings import read_settings
 
 MAX_ACKNOWLEDGED_RESOURCE_RUNS = 200
 
@@ -85,58 +88,32 @@ def resource_run_fingerprint(identity: Mapping[str, str] | None) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def is_resource_run_acknowledged(identity: Mapping[str, str] | None) -> bool:
+def _fingerprints(settings: dict) -> list[str]:
+    value = settings.get("Security", {}).get("acknowledged_resource_runs", "[]")
+    try:
+        parsed = json.loads(value)
+    except (ValueError, TypeError):
+        return []
+    return (
+        [f for f in parsed if isinstance(f, str) and f]
+        if isinstance(parsed, list)
+        else []
+    )
+
+
+def is_resource_run_acknowledged(identity: Mapping[str, str], workdir: Path) -> bool:
+    settings = read_settings(workdir / "config/config.json")
+    return resource_run_fingerprint(identity) in _fingerprints(settings)
+
+
+def acknowledge_resource_run(identity: Mapping[str, str], workdir: Path) -> None:
+    path = workdir / "config/config.json"
     fingerprint = resource_run_fingerprint(identity)
-    return fingerprint in _load_acknowledged_fingerprints()
-
-
-def acknowledge_resource_run(identity: Mapping[str, str] | None) -> None:
-    fingerprint = resource_run_fingerprint(identity)
-    fingerprints = _load_acknowledged_fingerprints()
-    if fingerprint in fingerprints:
-        if fingerprints[-1] != fingerprint:
-            fingerprints = [item for item in fingerprints if item != fingerprint]
-            fingerprints.append(fingerprint)
-            _save_acknowledged_fingerprints(fingerprints)
-        return
-    fingerprints.append(fingerprint)
-    if len(fingerprints) > MAX_ACKNOWLEDGED_RESOURCE_RUNS:
-        fingerprints = fingerprints[-MAX_ACKNOWLEDGED_RESOURCE_RUNS:]
-    _save_acknowledged_fingerprints(fingerprints)
-
-
-def _load_acknowledged_fingerprints() -> list[str]:
-    raw = _read_config_value()
-    if not raw:
-        return []
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        logger.warning("已确认资源列表损坏，将重新记录")
-        return []
-    if not isinstance(parsed, list):
-        return []
-    return [str(item) for item in parsed if isinstance(item, str) and item]
-
-
-def _save_acknowledged_fingerprints(fingerprints: list[str]) -> None:
-    _write_config_value(json.dumps(fingerprints, ensure_ascii=False))
-
-
-def _read_config_value() -> str:
-    try:
-        from app.common.config import cfg
-
-        return str(cfg.get(cfg.acknowledged_resource_runs) or "")
-    except Exception as exc:
-        logger.debug("读取已确认资源列表失败: %s", exc)
-        return ""
-
-
-def _write_config_value(value: str) -> None:
-    try:
-        from app.common.config import cfg
-
-        cfg.set(cfg.acknowledged_resource_runs, value)
-    except Exception as exc:
-        logger.warning("保存已确认资源列表失败: %s", exc)
+    with write_lock(path):
+        data = read_settings(path)
+        fingerprints = [f for f in _fingerprints(data) if f != fingerprint]
+        fingerprints.append(fingerprint)
+        data.setdefault("Security", {})["acknowledged_resource_runs"] = json.dumps(
+            fingerprints[-MAX_ACKNOWLEDGED_RESOURCE_RUNS:]
+        )
+        JsonConfigRepository._save_json(path, data)

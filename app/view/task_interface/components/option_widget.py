@@ -48,7 +48,7 @@ from app.view.task_interface.components.panel_splitter import (
     splitter_handle_stylesheet,
 )
 from app.common.signal_bus import signalBus
-from ....core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 
 
 def setup_description_content_layout(layout: QVBoxLayout, content: BodyLabel) -> None:
@@ -654,7 +654,6 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             and self.option_form_widget.isVisible()
             and self.option_form_widget.option_items
         ):
-            self._opened_task_id = None
             visible = self.service_coordinator.options.get_visible_unread_options(task_id)
             self.service_coordinator.tasks.mark_options_read(task_id, visible)
 
@@ -817,7 +816,8 @@ class OptionWidget(QWidget, ResourceSettingMixin, PostActionSettingMixin, PreTas
             if form_structure.get("type") == "setting":
                 self.service_coordinator.options.update_setting_options(all_config)
             else:
-                self.service_coordinator.options.update_options(all_config)
+                if self.service_coordinator.options.update_options(all_config):
+                    self._acknowledge_displayed_options()
         except Exception as e:
             # 如果保存失败，记录错误但不影响用户操作
             logger.error(f"自动保存选项失败: {e}")

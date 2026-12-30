@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.utils.logger import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def resolve_resource_path(bundle_base: Path, raw_path: object) -> Path | None:

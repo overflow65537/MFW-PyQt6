@@ -61,7 +61,7 @@ def decrypt_secret_text(value: Any) -> Any:
     if value is None:
         return ""
     text = str(value)
-    if not text:
+    if not text or text == PASSWORD_MASK:
         return text
     return _crypto_manager().decrypt_text(text, fallback_to_plaintext=True)
 
@@ -113,9 +113,10 @@ def _transform_option_entry(
             result = _transform_input_payload(result, field_names, transform)
         branches = result.get("branches")
         if isinstance(branches, dict):
-            result["branches"] = transform_option_tree(
-                branches, interface_options, transform
-            )
+            result["branches"] = {
+                case: transform_option_tree(children, interface_options, transform)
+                for case, children in branches.items()
+            }
         return result
 
     if field_names and option_type == "input":

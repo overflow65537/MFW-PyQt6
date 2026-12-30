@@ -242,11 +242,35 @@ class TestGetPipelineOverrideFromTaskOption(unittest.TestCase):
         )
         self.assertEqual("MainChapter_3", override["EnterTheShow"]["next"])
 
+    def test_switch_short_names_match_ui_values_without_changing_select(self):
+        option = {"type": "switch", "cases": [
+            {"name": "Y", "pipeline_override": {"N": {"enabled": True}}},
+            {"name": "n", "pipeline_override": {"N": {"enabled": False}}},
+        ]}
+        interface = {"option": {"flag": option}}
+        for value, expected in (("Yes", True), ("No", False)):
+            result = get_pipeline_override_from_task_option(interface, {"flag": value})
+            self.assertIs(expected, result["N"]["enabled"])
+        option["type"] = "select"
+        self.assertEqual({}, get_pipeline_override_from_task_option(interface, {"flag": "Yes"}))
+
     def test_switch_yes_no_case_insensitive(self):
         override = get_pipeline_override_from_task_option(
             self.interface, {"刷完全部体力": "yes"}
         )
         self.assertTrue(override["FarmAll"]["enabled"])
+
+    def test_merge_does_not_change_defaults_for_the_next_instance(self):
+        options = {
+            "base": {"cases": [{"name": "on", "pipeline_override": {"N": {"next": ["A"]}}}]},
+            "extra": {"cases": [{"name": "on", "pipeline_override": {"N": {"timeout": 400}}}]},
+        }
+        interface = {"option": options}
+        first = get_pipeline_override_from_task_option(interface, {"base": "on", "extra": "on"})
+        self.assertEqual(400, first["N"]["timeout"])
+        first["N"]["next"].append("B")
+        second = get_pipeline_override_from_task_option(interface, {"base": "on"})
+        self.assertEqual({"N": {"next": ["A"]}}, second)
 
     def test_checkbox_merge_follows_cases_definition_order(self):
         """PI：checkbox 按 cases 定义顺序合并，与勾选顺序无关。"""

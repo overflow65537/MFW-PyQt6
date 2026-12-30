@@ -25,7 +25,7 @@ from app.view.task_interface.components.add_task_message_box import (
     AddConfigDialog,
     AddTaskDialog,
 )
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.task_interface.components.panel_splitter import PANEL_SECTION_SPACING
 from app.view.task_interface.components.list_item import TaskListItem, ConfigListItem
 from app.common.signal_bus import signalBus

@@ -8,8 +8,10 @@ from maa.toolkit import AdbDevice
 
 import jsonc
 
-from app.utils.logger import logger
+import logging
 from app.utils.screencap_lock import screencap_guard
+
+logger = logging.getLogger(__name__)
 
 
 def snapshot_cached_image(controller: Any) -> Optional[Any]:

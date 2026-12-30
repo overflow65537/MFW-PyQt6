@@ -108,14 +108,13 @@ from app.view.bundle_interface.bundle_interface import BundleInterface
 from app.common.config import cfg
 from app.common.constants import _CONTROLLER_
 from app.common.signal_bus import signalBus
-from app.utils.asset_paths import app_logo_icon, resolve_window_icon
+from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, app_logo_icon, resolve_window_icon
 from app.utils.hotkey_manager import GlobalHotkeyManager
 from app.utils.logger import logger
 from app.utils.release_notes import _safe_path_segment, _safe_version_file_stem
-from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, app_logo_icon
 from app.utils.version_policy import resolve_resource_version
 from app.utils.local_update import path_is_update_archive_readable
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.core.utils.debug_cleanup import (
     build_debug_retention,
     cleanup_old_debug_files,
@@ -1322,7 +1321,8 @@ class MainWindow(MSFluentWindow):
         signalBus.controller_setup_hint_requested.connect(
             self._on_controller_setup_hint_requested
         )
-        signalBus.resource_run_confirmation_requested.connect(
+        signalBus.desktop_exit_requested.connect(self.close, Qt.ConnectionType.QueuedConnection)
+        self.service_coordinator.runtime.set_confirmation_handler(
             self._on_resource_run_confirmation_requested
         )
         signalBus.tutorial_replay_requested.connect(self._replay_tutorial_sequence)
@@ -2953,12 +2953,13 @@ class MainWindow(MSFluentWindow):
         dialog.show()
 
     def _on_focus_modal(self, message: str):
-        """处理 focus modal 渠道：阻塞式弹窗，任务暂停等待用户确认"""
+        """Show a modal window without entering a nested qasync event loop."""
         from qfluentwidgets import MessageBox
 
         dialog = MessageBox(self.tr("Confirm"), message, self)
         dialog.cancelButton.hide()
-        dialog.exec()
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
 
     def _on_resource_run_confirmation_requested(self, payload: dict):
         """首次运行资源包前弹窗确认名称 / 联系方式 / GitHub。"""
@@ -2973,8 +2974,21 @@ class MainWindow(MSFluentWindow):
             github_owner=str(info.get("github_owner") or ""),
             github_repo=str(info.get("github_repo") or ""),
         )
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        self.service_coordinator.runtime.submit_resource_run_confirmation(accepted)
+        def finish(code):
+            self.service_coordinator.runtime.submit_resource_run_confirmation(
+                info, code == QDialog.DialogCode.Accepted
+            )
+            dialog.deleteLater()
+
+        dialog.finished.connect(finish)
+        dialog.open()
+        # The dialog may be deleted before qasync dispatches the answer.
+        def dismiss():
+            from shiboken6 import isValid
+            if isValid(dialog) and dialog.isVisible():
+                dialog.reject()
+
+        return dismiss
 
     def is_admin(self):
         """判断是否为管理员权限"""
@@ -3139,7 +3153,7 @@ class MainWindow(MSFluentWindow):
             QTimer.singleShot(100, self._reapply_mica_after_theme_change)
 
     def clear_thread_async(self) -> None:
-        """先异步请求全部运行时停止，再在后台执行同步兜底清理。"""
+        """异步等待运行和监控退出，再清理桌面服务。"""
         if self._shutdown_cleanup_completed:
             self._allow_window_close = True
             QTimer.singleShot(0, self.close)
@@ -3151,7 +3165,7 @@ class MainWindow(MSFluentWindow):
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            logger.exception("无法调度异步 stop-all，直接进入同步兜底清理")
+            logger.exception("事件循环已停止，运行时由主入口收尾")
             self._start_shutdown_cleanup_thread()
             return
         self._shutdown_stop_task = loop.create_task(
@@ -3160,24 +3174,19 @@ class MainWindow(MSFluentWindow):
         )
 
     async def _stop_all_runtimes_before_cleanup(self) -> None:
-        """在 Qt/qasync 事件循环中给予每个 RuntimeContext 有界的优雅退出时间。"""
+        """超时只报告等待中的配置，不能并发销毁仍在运行的原生对象。"""
         try:
-            pending = await self.service_coordinator.shutdown_all_configurations(
-                timeout=5.0
-            )
+            pending = await self.service_coordinator.close(timeout=5.0)
             if pending:
-                logger.warning(
-                    "部分运行时未在优雅退出期限内停止，将执行同步兜底: %s",
-                    ", ".join(pending),
-                )
-        except asyncio.CancelledError:
-            logger.warning("异步 stop-all 被取消，将执行同步兜底")
-            raise
+                logger.warning("仍在等待以下配置安全退出: %s", ", ".join(pending))
+            await self.service_coordinator.close()
         except Exception:
-            logger.exception("异步 stop-all 失败，将执行同步兜底")
+            self._shutdown_cleanup_started = False
+            logger.exception("关闭运行时失败")
+            return
         finally:
             self._shutdown_stop_task = None
-            self._start_shutdown_cleanup_thread()
+        self._start_shutdown_cleanup_thread()
 
     def _start_shutdown_cleanup_thread(self) -> None:
         """启动不会阻塞 Qt 主线程的同步资源清理线程。"""
@@ -3199,8 +3208,6 @@ class MainWindow(MSFluentWindow):
     def _run_shutdown_cleanup(self) -> None:
         """执行可能阻塞的退出清理；每个步骤独立失败，避免阻断后续回收。"""
         cleanup_steps: tuple[tuple[str, Callable[[], None]], ...] = (
-            ("遥测", self.service_coordinator.shutdown_telemetry),
-            ("MaaFW 运行时", self._clear_maafw_sync),
             (
                 "通知线程",
                 self.service_coordinator.runtime.stop_notification_thread,
@@ -3225,13 +3232,9 @@ class MainWindow(MSFluentWindow):
         self._allow_window_close = True
         self.close()
 
-    def _clear_maafw_sync(self) -> None:
-        """同步清理 MaaFW 主任务与监控运行时。"""
-        self.service_coordinator.shutdown_all_runtimes_sync()
-
     def _stop_update_workers(self):
         """停止更新相关线程/进程，避免退出时残留。"""
-        setting_interface = getattr(self, "settingInterface", None)
+        setting_interface = getattr(self, "SettingInterface", None)
         if not setting_interface:
             return
 
@@ -3282,49 +3285,3 @@ class MainWindow(MSFluentWindow):
                 logger.debug("关闭更新自身进程")
             except Exception as e:
                 logger.exception("关闭更新自身进程失败", exc_info=e)
-
-    def _terminate_child_processes(self):
-        """终止所有子进程，防止主程序退出后残留。"""
-        try:
-            import os
-            import psutil
-
-            # 不要误杀正在执行更新的外部更新器
-            UPDATER_NAMES = {
-                "MFWUpdater.exe",
-                "MFWUpdater1.exe",
-                "MFWUpdater",
-                "MFWUpdater1",
-            }
-
-            current = psutil.Process(os.getpid())
-            children = current.children(recursive=True)
-            if not children:
-                return
-            logger.debug("检测到 %d 个子进程，正在关闭", len(children))
-            for proc in children:
-                try:
-                    name = (proc.name() or "").lower()
-                    cmdline = " ".join(proc.cmdline()).lower()
-                    if any(up.lower() in name for up in UPDATER_NAMES) or any(
-                        up.lower() in cmdline for up in UPDATER_NAMES
-                    ):
-                        logger.debug(
-                            "检测到更新器进程，跳过终止: pid=%s, name=%s",
-                            proc.pid,
-                            proc.name(),
-                        )
-                        continue
-                    proc.terminate()
-                except Exception:
-                    logger.debug("发送终止信号失败: pid=%s", proc.pid)
-            gone, alive = psutil.wait_procs(children, timeout=3)
-            for proc in alive:
-                try:
-                    proc.kill()
-                except Exception:
-                    logger.debug("强制结束子进程失败: pid=%s", proc.pid)
-        except ImportError:
-            logger.debug("未安装 psutil，跳过子进程强制终止")
-        except Exception as e:
-            logger.exception("终止子进程时出错", exc_info=e)

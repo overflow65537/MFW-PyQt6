@@ -4,15 +4,13 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QLabel,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from qfluentwidgets import (
-    IndeterminateProgressRing,
-    PixmapLabel,
-)
+from qfluentwidgets import IndeterminateProgressRing
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
@@ -21,7 +19,7 @@ if TYPE_CHECKING:
     from app.view.monitor_interface.monitor_interface import MonitorInterface
 
 
-class _ClickablePreviewLabel(PixmapLabel):
+class _ClickablePreviewLabel(QLabel):
     clicked = Signal()
 
     def __init__(self, parent=None):

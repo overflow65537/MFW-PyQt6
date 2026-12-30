@@ -15,7 +15,9 @@ from typing import Any, Dict, Optional
 
 import jsonc
 
-from app.utils.logger import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class I18nService:

@@ -5,10 +5,9 @@ from unittest.mock import AsyncMock, Mock
 
 from PySide6.QtWidgets import QApplication
 
-from app.core.runner.runtime_context import (
+from app.desktop.runtime_context import (
     RuntimeLogStore,
     RuntimeMonitorState,
-    RuntimeState,
 )
 from app.view.monitor_interface.monitor_interface import MonitorInterface
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
@@ -24,7 +23,6 @@ class RuntimeUiReplayTests(unittest.TestCase):
         store_b = RuntimeLogStore()
         store_a.append("INFO", "from-a")
         store_b.append("WARNING", "from-b")
-        active = {"store": store_a}
         rendered = []
         widget = SimpleNamespace(
             service_coordinator=SimpleNamespace(
@@ -35,10 +33,14 @@ class RuntimeUiReplayTests(unittest.TestCase):
             _on_runtime_log_entry=Mock(),
             _clear_log_widgets=Mock(side_effect=lambda: rendered.clear()),
             _render_runtime_log_entry=Mock(
-                side_effect=lambda entry, capture_image=False: rendered.append(entry.text)
+                side_effect=lambda entry, capture_image=False: rendered.append(
+                    entry.text
+                )
             ),
         )
-        widget._reload_runtime_logs = lambda: LogoutputWidget._reload_runtime_logs(widget)
+        widget._reload_runtime_logs = lambda: LogoutputWidget._reload_runtime_logs(
+            widget
+        )
 
         LogoutputWidget._bind_runtime_log_store(widget)
         self.assertEqual(["from-a"], rendered)
@@ -66,16 +68,22 @@ class RuntimeUiReplayTests(unittest.TestCase):
                 runtime=SimpleNamespace(monitor=state_b),
             ),
             _runtime_monitor_state=state_a,
+            _on_preview_ready=Mock(),
             _on_recognition_roi=Mock(side_effect=lambda roi: applied_rois.append(roi)),
             _create_monitor_session=Mock(),
             _clear_preview_widgets=Mock(),
-            _roi_store=SimpleNamespace(update=Mock(side_effect=lambda roi: applied_rois.append(roi))),
+            _roi_store=SimpleNamespace(
+                update=Mock(side_effect=lambda roi: applied_rois.append(roi))
+            ),
             _apply_preview_from_pil=Mock(
                 side_effect=lambda frame, persist=False: applied_frames.append(frame)
             ),
         )
-        monitor._restore_runtime_monitor_state = lambda: MonitorInterface._restore_runtime_monitor_state(monitor)
+        monitor._restore_runtime_monitor_state = lambda: (
+            MonitorInterface._restore_runtime_monitor_state(monitor)
+        )
         state_a.roi_changed.connect(monitor._on_recognition_roi)
+        state_a.ready_changed.connect(monitor._on_preview_ready)
 
         MonitorInterface._bind_runtime_context(monitor)
 
@@ -88,128 +96,97 @@ class RuntimeUiReplayTests(unittest.TestCase):
         state_b.update_roi({"x": 4})
         monitor._on_recognition_roi.assert_called_once_with({"x": 4})
 
-    def test_switching_away_from_running_config_detaches_preview_only(self):
-        old_session = SimpleNamespace(
-            stop_loop=Mock(),
-            monitor_task=SimpleNamespace(config_id="config-a"),
-        )
+        state_a.set_ready(True)
+        monitor._on_preview_ready.assert_not_called()
+        state_b.set_ready(True)
+        monitor._on_preview_ready.assert_called_once_with(True)
+
+    def test_click_mapping_uses_actual_size_and_rejects_letterbox(self):
+        from PySide6.QtCore import QSize
+
         monitor = SimpleNamespace(
-            _session=old_session,
-            service_coordinator=SimpleNamespace(
-                get_runtime_state=Mock(return_value=RuntimeState.RUNNING),
-            ),
-            _schedule_session_detach=Mock(),
-            _schedule_session_teardown=Mock(),
-            _starting_monitoring=True,
-            _stopping_monitoring=True,
-            _set_monitor_control_running=Mock(),
-            _bind_runtime_context=Mock(),
-            _resume_monitoring_for_active_runtime=Mock(),
+            _current_pil_image=SimpleNamespace(size=(300, 500)),
+            _preview_scaled_size=QSize(150, 250),
+            preview_label=SimpleNamespace(width=lambda: 250, height=lambda: 250),
         )
-
-        MonitorInterface._on_runtime_config_changed(monitor, "config-b")
-
-        old_session.stop_loop.assert_called_once_with()
-        monitor._schedule_session_detach.assert_called_once_with(old_session)
-        monitor._schedule_session_teardown.assert_not_called()
-        monitor._bind_runtime_context.assert_called_once_with()
-        monitor._resume_monitoring_for_active_runtime.assert_called_once_with(
-            "config-b"
+        mapped = lambda x, y: MonitorInterface._map_visual_click_to_device(
+            monitor, x, y
         )
+        self.assertIsNone(mapped(42, 100))
+        self.assertIsNone(mapped(200, 100))
+        self.assertEqual((150, 250), mapped(125, 125))
 
-    def test_switching_away_from_idle_config_releases_monitor_controller(self):
-        old_session = SimpleNamespace(
-            stop_loop=Mock(),
-            monitor_task=SimpleNamespace(config_id="config-a"),
-        )
+    def test_manual_preview_survives_end_of_run(self):
         monitor = SimpleNamespace(
-            _session=old_session,
-            service_coordinator=SimpleNamespace(
-                get_runtime_state=Mock(return_value=RuntimeState.IDLE),
-            ),
-            _schedule_session_detach=Mock(),
-            _schedule_session_teardown=Mock(),
-            _starting_monitoring=False,
-            _stopping_monitoring=False,
-            _set_monitor_control_running=Mock(),
-            _bind_runtime_context=Mock(),
-            _resume_monitoring_for_active_runtime=Mock(),
+            _session=SimpleNamespace(auto=False, monitoring_active=True),
+            _request_stop_monitoring=Mock(),
         )
-
-        MonitorInterface._on_runtime_config_changed(monitor, "config-b")
-
-        old_session.stop_loop.assert_called_once_with()
-        monitor._schedule_session_detach.assert_not_called()
-        monitor._schedule_session_teardown.assert_called_once_with(old_session)
-        monitor._bind_runtime_context.assert_called_once_with()
-        monitor._resume_monitoring_for_active_runtime.assert_called_once_with(
-            "config-b"
-        )
+        MonitorInterface._on_preview_ready(monitor, False)
+        monitor._request_stop_monitoring.assert_not_called()
+        monitor._session.auto = True
+        MonitorInterface._on_preview_ready(monitor, False)
+        monitor._request_stop_monitoring.assert_called_once()
 
 
-class RuntimeUiMonitorResumeTests(unittest.TestCase):
-    def test_running_target_with_connected_controller_resumes_preview(self):
-        session = SimpleNamespace(
-            monitoring_active=False,
-            is_controller_connected=Mock(return_value=True),
-            start_loop=Mock(),
-        )
+class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_switch_closes_old_subscription_without_touching_task(self):
+        old = SimpleNamespace(monitoring_active=True, stop=AsyncMock())
+        state = RuntimeMonitorState()
+        state.set_ready(True)
+        runtime = SimpleNamespace(monitor=state, config_id="B")
         monitor = SimpleNamespace(
-            service_coordinator=SimpleNamespace(
-                get_runtime_state=Mock(return_value=RuntimeState.RUNNING),
-            ),
-            _session=session,
-            _starting_monitoring=False,
+            _session=old,
+            _start_debounce_timer=Mock(),
+            _set_loading=Mock(),
             _set_monitor_control_running=Mock(),
-        )
-
-        MonitorInterface._resume_monitoring_for_active_runtime(
-            monitor,
-            "config-b",
-        )
-
-        session.start_loop.assert_called_once_with()
-        monitor._set_monitor_control_running.assert_called_once_with(True)
-
-    def test_disconnected_target_does_not_attempt_monitor_reconnect(self):
-        session = SimpleNamespace(
-            monitoring_active=False,
-            is_controller_connected=Mock(return_value=False),
-            start_loop=Mock(),
-        )
-        monitor = SimpleNamespace(
-            service_coordinator=SimpleNamespace(
-                get_runtime_state=Mock(return_value=RuntimeState.RUNNING),
+            _set_control_button_enabled=Mock(),
+            _runtime_monitor_state=RuntimeMonitorState(),
+            _bind_runtime_context=lambda: setattr(
+                monitor, "_runtime_monitor_state", state
             ),
-            _session=session,
-            _starting_monitoring=False,
-            _set_monitor_control_running=Mock(),
+            _on_preview_ready=Mock(),
+            service_coordinator=SimpleNamespace(runtime=runtime),
         )
-
-        MonitorInterface._resume_monitoring_for_active_runtime(
-            monitor,
-            "config-b",
-        )
-
-        session.start_loop.assert_not_called()
-        monitor._set_monitor_control_running.assert_not_called()
-
-
-class RuntimeUiDetachTests(unittest.IsolatedAsyncioTestCase):
-    async def test_detach_finishes_preview_processing_without_stopping_session(self):
-        session = SimpleNamespace(
-            wait_for_image_processing_complete=AsyncMock(),
-            stop=AsyncMock(),
-        )
-
-        MonitorInterface._schedule_session_detach(session)
+        MonitorInterface._on_runtime_config_changed(monitor, "A")
+        old.stop.assert_not_called()
+        MonitorInterface._on_runtime_config_changed(monitor, "B")
         await asyncio.sleep(0)
+        old.stop.assert_awaited_once()
+        monitor._on_preview_ready.assert_called_once_with(True)
 
-        session.wait_for_image_processing_complete.assert_awaited_once_with(
-            timeout=1.0
-        )
-        session.stop.assert_not_awaited()
+    async def test_start_finishes_after_page_switch_releases_without_rendering(self):
+        from app.view.monitor import MonitorSession
 
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        sub = Mock()
 
-if __name__ == "__main__":
-    unittest.main()
+        async def subscribe(**kwargs):
+            entered.set()
+            await gate.wait()
+            return sub
+
+        endpoint = SimpleNamespace(subscribe=subscribe, unsubscribe=AsyncMock())
+        frame = Mock()
+        session = MonitorSession(endpoint, on_frame=frame, on_ended=Mock())
+        task = asyncio.create_task(session.start(auto=True))
+        await entered.wait()
+        await session.stop()
+        gate.set()
+        self.assertFalse(await task)
+        endpoint.unsubscribe.assert_awaited_once_with(sub)
+        self.assertFalse(session.monitoring_active)
+        frame.assert_not_called()
+
+    async def test_click_never_uses_a_new_connection_for_the_previous_frame(self):
+        from app.view.monitor import MonitorSession
+        from app.core.model import CoreError
+
+        endpoint = SimpleNamespace(click=AsyncMock())
+        session = MonitorSession(endpoint, on_frame=Mock(), on_ended=Mock())
+        session.frame = SimpleNamespace(connection_id="B", size=(5, 10))
+        with self.assertRaisesRegex(CoreError, "STALE_FRAME"):
+            await session.click(SimpleNamespace(connection_id="A", size=(5, 10)), 0, 0)
+        endpoint.click.assert_not_called()
+        await session.click(session.frame, 4, 9)
+        endpoint.click.assert_awaited_once_with("B", 4, 9)

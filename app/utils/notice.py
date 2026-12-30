@@ -1035,6 +1035,7 @@ def broadcast_enabled_notices(
     image_bytes: bytes | None = None,
     *,
     content_kind: str = "simple",
+    channels: tuple[str, ...] | None = None,
 ) -> None:
     if content_kind == "logs":
         payload = build_log_summary(title, text, image_bytes=image_bytes)
@@ -1044,10 +1045,11 @@ def broadcast_enabled_notices(
         payload = build_simple_message(title, text, image_bytes=image_bytes)
     msg = payload.as_message_dict()
 
-    for channel, status_cfg in NOTICE_CHANNEL_STATUS.items():
-        if cfg.get(status_cfg):
-            send_thread.add_task(channel, msg, True)
-            logger.debug(f"{channel}发送通知")
+    if channels is None:
+        channels = tuple(key for key, item in NOTICE_CHANNEL_STATUS.items() if cfg.get(item))
+    for channel in channels:
+        send_thread.add_task(channel, msg, True)
+        logger.debug(f"{channel}发送通知")
 
 
 def send_notice(

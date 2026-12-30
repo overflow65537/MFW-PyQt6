@@ -5,12 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 
-def _normalize_box(box: Any, *, allow_non_positive_size: bool = False) -> tuple[int, int, int, int] | None:
+def _normalize_box(
+    box: Any, *, allow_non_positive_size: bool = False
+) -> tuple[int, int, int, int] | None:
     """将 Maa Rect 或 [x, y, w, h] 序列转为 (x, y, w, h)。"""
     if box is None:
         return None
 
-    if hasattr(box, "x") and hasattr(box, "y") and hasattr(box, "w") and hasattr(box, "h"):
+    if (
+        hasattr(box, "x")
+        and hasattr(box, "y")
+        and hasattr(box, "w")
+        and hasattr(box, "h")
+    ):
         w, h = int(box.w), int(box.h)
         if not allow_non_positive_size and (w <= 0 or h <= 0):
             return None
@@ -62,7 +69,9 @@ def _extract_roi_from_param(param: Any) -> tuple[int, int, int, int] | None:
     return _apply_roi_offset(box, roi_offset)
 
 
-def extract_node_recognition_roi(context: Any, node_name: str) -> tuple[int, int, int, int] | None:
+def extract_node_recognition_roi(
+    context: Any, node_name: str
+) -> tuple[int, int, int, int] | None:
     """从 get_node_data / get_node_object 提取节点配置的识别 ROI。"""
     if not node_name:
         return None

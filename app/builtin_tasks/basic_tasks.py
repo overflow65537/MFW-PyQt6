@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta
 import shlex
 import sys
@@ -135,15 +134,9 @@ async def execute_external_notification(context, task_option: dict[str, Any]):
         text = "$builtin_default_external_notification"
     text = context.tr(text)
 
-    image_bytes = None
-    if _switch_enabled(task_option, "include_screenshot", False):
-        image_bytes = await context.capture_screenshot()
-        if image_bytes is None:
-            context.log(
-                "WARNING",
-                context.tr("$builtin_log_external_screenshot_unavailable"),
-            )
-    context.notify_external("MFW", text, image_bytes)
+    await context.notify_external(
+        "MFW", text, _switch_enabled(task_option, "include_screenshot", False)
+    )
     return True
 
 

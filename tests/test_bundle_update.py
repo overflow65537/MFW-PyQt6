@@ -1,0 +1,208 @@
+"""Exercise real bundle files and update entry points without network or devices."""
+
+import asyncio
+import json
+import shutil
+import threading
+from pathlib import Path
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+import pytest
+from core_case import CoreCase
+
+from app.core.config.locks import ConfigBusy, bundle_lock
+from app.core.model import CoreError
+from app.utils.update import MultiResourceUpdate, Update
+
+
+class BundleOwnershipTests(CoreCase):
+    async def test_run_holds_bundle_until_cleanup_and_manual_preview_has_its_own_use(
+        self,
+    ):
+        self.write()
+        bundle = self.root / "bundle A"
+        entered, release = threading.Event(), threading.Event()
+
+        def cleanup(**_):
+            entered.set()
+            release.wait(5)
+
+        self.native.release.side_effect = cleanup
+        task = asyncio.create_task(self.core.run())
+        try:
+            await self.wait_for(entered)
+            with self.assertRaises(ConfigBusy), bundle_lock(bundle, update=True):
+                self.fail("writer entered before cleanup")
+        finally:
+            release.set()
+        self.assertTrue((await task).ok)
+        with bundle_lock(bundle, update=True):
+            with self.assertRaisesRegex(CoreError, "BUNDLE_BUSY"):
+                await self.core.monitor()
+        preview = await self.core.monitor()
+        self.assertTrue((await self.core.run()).ok)
+        with self.assertRaises(ConfigBusy), bundle_lock(bundle, update=True):
+            self.fail("writer entered during manual preview")
+        await preview.close()
+        with bundle_lock(bundle, update=True):
+            pass
+
+    async def test_confirmation_protects_bundle_before_controller_exists(self):
+        self.write(trusted=False)
+        bundle = self.root / "bundle A"
+        entered = asyncio.Event()
+
+        async def ask(_):
+            entered.set()
+            await asyncio.Future()
+
+        core = self.make_core(interact=ask)
+        task = asyncio.create_task(core.run())
+        await asyncio.wait_for(entered.wait(), 3)
+        try:
+            with self.assertRaises(ConfigBusy), bundle_lock(bundle, update=True):
+                self.fail("writer entered during confirmation")
+            with bundle_lock(bundle), bundle_lock(self.root / "another", update=True):
+                pass
+        finally:
+            await core.stop()
+            await task
+        with bundle_lock(bundle, update=True):
+            pass
+
+
+@pytest.fixture(params=[Update, MultiResourceUpdate])
+def hotfix(tmp_path, monkeypatch, request):
+    monkeypatch.chdir(tmp_path)
+    bundle = tmp_path / "demo"
+    interface = {
+        "name": "demo",
+        "version": "v1",
+        "mirrorchyan_multiplatform": True,
+        "resource": [{"name": "main", "path": ["res"]}],
+        "controller": [{"name": "device", "attach_resource_path": ["extra"]}],
+    }
+    for name in (
+        "res/pipeline/old.json",
+        "extra/pipeline/old.json",
+        "agent/old.py",
+        "res/keep",
+    ):
+        target = bundle / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_text("old")
+    (bundle / "interface.json").write_text(json.dumps(interface))
+    archive = tmp_path / "package.zip"
+    with ZipFile(archive, "w") as f:
+        f.writestr(
+            "demo/assets/interface.json", json.dumps({**interface, "version": "v2"})
+        )
+        f.writestr("demo/assets/res/pipeline/new.json", "{}")
+        f.writestr("demo/assets/extra/pipeline/new.json", "{}")
+        f.writestr("demo/assets/res/added", "new")
+        f.writestr("demo/agent/new.py", "pass")
+    with patch.object(Update, "Mirror_ckd", return_value=""):
+        updater = request.param(
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            interface,
+            force_full_download=True,
+            bundle_path=str(bundle),
+        )
+    updater.latest_update_version = "v2"
+    updater.check_update = Mock(
+        return_value={
+            "url": "local",
+            "source": "github",
+            "update_type": "incremental",
+        }
+    )
+    updater.download_file = Mock(return_value=(archive, None))
+    updater.get_proxy_data = Mock(return_value=None)
+    run = (
+        updater._run_normal
+        if request.param is Update
+        else updater._run_multi_resource_update
+    )
+    with patch("app.utils.update.signalBus") as bus:
+        yield updater, run, bundle, bus
+
+
+def files(bundle: Path):
+    return {
+        p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*") if p.is_file()
+    }
+
+
+def test_busy_bundle_rejects_both_update_paths_and_retry_succeeds(hotfix):
+    updater, run, bundle, bus = hotfix
+    before = files(bundle)
+    with bundle_lock(bundle):
+        run()
+    updater.stop_signal.emit.assert_called_once_with(0)
+    bus.coordinator_reinit_requested.emit.assert_not_called()
+    assert files(bundle) == before
+
+    updater.stop_signal.reset_mock()
+    with patch(
+        "app.core.utils.resource_hash.apply_resource_hashes_to_interface",
+        return_value=0,
+    ):
+        run()
+    updater.stop_signal.emit.assert_called_once_with(1)
+    bus.coordinator_reinit_requested.emit.assert_called_once()
+    assert json.loads((bundle / "interface.json").read_text())["version"] == "v2"
+    assert (bundle / "res/keep").read_text() == "old"
+    assert (bundle / "agent/new.py").is_file()
+    assert not (bundle / "agent/old.py").exists()
+    for prefix in ("res", "extra"):
+        assert not (bundle / prefix / "pipeline/old.json").exists()
+        assert (bundle / prefix / "pipeline/new.json").is_file()
+
+
+def test_update_failure_restores_old_bundle_before_unlock(hotfix):
+    updater, run, bundle, bus = hotfix
+    before = files(bundle)
+
+    def fail(*_):
+        with pytest.raises(ConfigBusy), bundle_lock(bundle):
+            pytest.fail("reader entered mid-update")
+        assert (bundle / "agent/new.py").exists()
+        raise OSError("injected sync failure")
+
+    with patch(
+        "app.utils.update.sync_interface_after_hotfix", side_effect=fail
+    ) as sync:
+        run()
+    sync.assert_called_once()
+    updater.stop_signal.emit.assert_called_once_with(0)
+    bus.coordinator_reinit_requested.emit.assert_not_called()
+    with bundle_lock(bundle):
+        assert files(bundle) == before
+
+
+def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch):
+    updater, _, bundle, _ = hotfix
+    work = tmp_path / "work"
+    staged, backup = work / "staged", work / "backup"
+    staged.mkdir(parents=True)
+    original = (bundle / "interface.json").read_bytes()
+    (staged / "interface.json").write_text("{}")
+    copy = shutil.copy2
+
+    def locked(src, dst, *args, **kwargs):
+        if Path(src) == backup / "interface.json":
+            raise PermissionError("file in use")
+        return copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", locked)
+    with (
+        patch("app.utils.update.sync_interface_after_hotfix", return_value=False),
+        pytest.raises(RuntimeError, match="sync hotfix"),
+    ):
+        updater._install_hotfix(bundle, staged, backup)
+    assert (tmp_path / "work-recovery/interface.json").read_bytes() == original
+    assert (bundle / "res/pipeline/old.json").read_text() == "old"

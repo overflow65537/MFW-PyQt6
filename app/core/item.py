@@ -1,63 +1,7 @@
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
-from PySide6.QtCore import QObject, Signal
 from app.common.constants import _PRETASK_, POST_ACTION, _CONTROLLER_, _SETTING_, _RESOURCE_
-
-
-# ==================== 信号总线 ====================
-class CoreSignalBus(QObject):
-    """核心信号总线，用于组件间通信。"""
-
-    # 配置相关信号 (多数使用 object 以传递 dataclass 对象)
-    config_changed = Signal(str)  # 配置ID
-
-    # 任务相关信号
-    tasks_loaded = Signal(object)  # List[TaskItem]
-    task_updated = Signal(object)  # TaskItem
-
-    # 选项相关信号
-    options_loaded = Signal()  # 选项加载完成信号，不携带数据
-    option_updated = Signal(object)  # 选项更新(dict)
-
-
-class ViewSignalBus(QObject):
-    """由 ServiceCoordinator 暴露给 View 的单向域事件总线。"""
-
-    task_modified = Signal(object)  # TaskItem
-    task_removed = Signal(str)  # task_id
-    config_added = Signal(object)  # ConfigItem
-    config_removed = Signal(str)  # config_id
-    config_changed = Signal(str)
-    runtime_state_changed = Signal(str, str)  # config_id, runtime state
-    options_loaded = Signal()
-    option_updated = Signal(object)
-    schedules_changed = Signal(list)
-
-
-class RunnerEvents(QObject):
-    """Runner 运行时事件，仅供 Core 内部向协调器上报。"""
-
-    callback = Signal(dict)
-    telemetry = Signal(dict)
-    log_output = Signal(str, str)
-    set_window_title = Signal(str)
-    task_status_changed = Signal(str, str)
-    task_options_synced = Signal(str)  # 运行前补全了指定配置的选项
-    task_flow_finished = Signal(dict)
-    # {"text": "START"|"STOP", "status": "enabled"|"disabled", "device_ready"?: bool}
-    start_button_status = Signal(dict)
-    log_clear_requested = Signal()
-    info_bar_requested = Signal(str, str)
-    focus_toast = Signal(str)
-    focus_notification = Signal(str)
-    focus_dialog = Signal(str)
-    focus_modal = Signal(str)
-    monitor_recognition_roi = Signal(dict)
-    # 控制器配置不完整时请求主界面遮罩引导；载荷包含当前控制器和资源支持控制器列表
-    controller_setup_hint_requested = Signal(dict)
-    # 首次运行资源包前请求用户确认；载荷含 name/contact/github
-    resource_run_confirmation_requested = Signal(dict)
 
 
 # ==================== 数据模型 ====================
@@ -73,6 +17,7 @@ class TaskItem:
     builtin_key: str = ""
     is_hidden: bool = False  # 标记任务是否被隐藏（不保存到配置，仅运行时使用）
     unread_options: list[str] = field(default_factory=list)
+    unread_option_paths: list[list[str]] = field(default_factory=list)
 
     def is_base_task(self) -> bool:
         """判断是否为基础任务（预任务/控制器/资源/完成后操作）"""
@@ -96,6 +41,8 @@ class TaskItem:
             payload["builtin_key"] = self.builtin_key
         if self.unread_options:
             payload["unread_options"] = list(self.unread_options)
+            if self.unread_option_paths:
+                payload["unread_option_paths"] = self.unread_option_paths
         return payload
 
     @staticmethod
@@ -112,6 +59,9 @@ class TaskItem:
         
         task_option = data.get("task_option", {})
         unread = data.get("unread_options", [])
+        paths = data.get("unread_option_paths", [])
+        if not isinstance(paths, list):
+            paths = []
         if not isinstance(unread, list):
             unread = []
         
@@ -171,6 +121,10 @@ class TaskItem:
             task_source=data.get("task_source", "resource") or "resource",
             builtin_key=data.get("builtin_key", "") or "",
             unread_options=[key for key in unread if isinstance(key, str) and key],
+            unread_option_paths=[
+                path for path in paths
+                if isinstance(path, list) and path and all(isinstance(s, str) for s in path)
+            ],
         )
 
 

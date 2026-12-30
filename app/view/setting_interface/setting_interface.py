@@ -52,7 +52,7 @@ from app.widget.notice_message import NoticeMessageBox
 from app.common.config import cfg, isWin11, Config
 from app.common import __version__ as version_meta
 from app.common.signal_bus import signalBus
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.utils.crypto import crypto_manager
 from app.utils.asset_paths import (
     DEFAULT_APP_LOGO_FILE,
@@ -323,7 +323,8 @@ class SettingInterface(QWidget):
         self._updater: Optional[Update] = None
         # 使用 Update 本身作为“仅检查更新”的线程对象（check_only=True）
         self._update_checker: Optional[Update] = None
-        self._latest_update_check_result: str | bool | None = None
+        self._check_target = None
+        self._latest_versions = {}
         self._updater_started = False
         self._local_update_package: Path | None = None
         self._local_update_metadata: Dict[str, Any] | None = None
@@ -337,8 +338,8 @@ class SettingInterface(QWidget):
         self.Setting_expand_layout = ExpandLayout(self.Setting_scroll_widget)
         self.scroll_area = ScrollArea(self)
         self._setup_ui()
+        service_coordinator.view_signals.config_changed.connect(self._on_config_changed)
         self.connect_notice_card_clicked()
-        self._init_updater()
 
         self._local_update_package = self._refresh_local_update_package(
             restart_required=True
@@ -1178,25 +1179,15 @@ class SettingInterface(QWidget):
         self.privacy_group = SettingCardGroup(
             self.tr("Privacy"), self.Setting_scroll_widget
         )
+        enabled, description = self._telemetry_policy()
         self.telemetry_card = SwitchSettingCard(
             FIF.INFO,
             self.tr("Help improve software"),
-            self.tr(
-                "Allow anonymous crash and task statistics to be sent to the "
-                "resource author's Sentry project."
-            ),
+            description,
             configItem=cfg.telemetry_enabled,
             parent=self.privacy_group,
         )
-        self.telemetry_card.checkedChanged.connect(
-            self._service_coordinator.set_telemetry_enabled
-        )
-        if self._service_coordinator.is_telemetry_forced_disabled():
-            self.telemetry_card.setEnabled(False)
-            if hasattr(self.telemetry_card, "contentLabel"):
-                self.telemetry_card.contentLabel.setText(
-                    self.tr("Telemetry is disabled in development builds.")
-                )
+        self.telemetry_card.setEnabled(enabled)
         self.privacy_group.addSettingCard(self.telemetry_card)
         self.add_setting_group(self.privacy_group)
 
@@ -1466,12 +1457,20 @@ class SettingInterface(QWidget):
             self.tr("Task Settings"), self.Setting_scroll_widget
         )
 
+        self.monitor_auto_card = SwitchSettingCard(
+            FIF.CAMERA,
+            self.tr("Start monitoring automatically"),
+            self.tr("Show a live preview after a task connects to the device."),
+            configItem=cfg.monitor_auto_start,
+            parent=self.taskGroup,
+        )
+        self.taskGroup.addSettingCard(self.monitor_auto_card)
+
         self.monitor_capture_fps_card = SliderSettingCard(
             FIF.CAMERA,
             self.tr("Monitor capture rate"),
             self.tr(
-                "Screenshot frames per second for the monitoring preview "
-                "(uses a separate controller connection based on your controller settings)"
+                "Preview frames per second shared by all views of this device."
             ),
             parent=self.taskGroup,
             minimum=1,
@@ -1870,21 +1869,34 @@ class SettingInterface(QWidget):
                 self.tr("Failed to save GitHub token: {}.").format(str(exc)),
             )
 
+    def _telemetry_policy(self) -> tuple[bool, str]:
+        if self._service_coordinator.is_telemetry_forced_disabled():
+            return False, self.tr("Telemetry is disabled in development builds.")
+        return True, self.tr(
+            "Allow anonymous crash and task statistics to be sent to the "
+            "resource author's Sentry project."
+        )
+
+    def _on_config_changed(self) -> None:
+        self._refresh_update_header()
+        self._configure_mirror_card()
+        enabled, description = self._telemetry_policy()
+        self.telemetry_card.setEnabled(enabled)
+        self.telemetry_card.setContent(description)
+        self._apply_resource_auto_update_policy()
+
     def _refresh_header_from_interface(self) -> None:
         """
         使用当前任务的 interface 数据刷新头部展示（资源信息视角）。
         """
-        # 每次刷新时都从服务协调器重新获取一次最新的 interface 数据，避免使用旧缓存
-        latest_metadata = self._get_interface_metadata()
-        if latest_metadata:
-            self.interface_data = latest_metadata
-        metadata = self.interface_data or {}
+        metadata = self.interface_data
         icon_path = metadata.get("icon", "")
         name = metadata.get("name", "")
         # 保存项目名称，用于更新日志等功能
         self.name = name if name else "MFW_CFA"
         current_version = metadata.get("version", "0.0.1")
-        last_version = cfg.get(cfg.latest_update_version) or current_version
+        path = self._service_coordinator.interface_api.path
+        last_version = self._latest_versions.get(path) or current_version
         license_value = metadata.get("license", "None License")
         github = metadata.get("github", metadata.get("url", ""))
         description = metadata.get("description", "")
@@ -1921,6 +1933,8 @@ class SettingInterface(QWidget):
         self._github_url = github
         self._license_content = license_value
         self.license_button.setText(self.tr("License"))
+        if icon_path and not icon_path.startswith(":") and path:
+            icon_path = str(Path(path).parent / icon_path)
         self._apply_header_icon(icon_path)
 
     def _refresh_header_as_mfw(self) -> None:
@@ -1980,6 +1994,7 @@ class SettingInterface(QWidget):
         - multi_resource_adaptation = False: 显示当前任务资源的 interface 信息
         - multi_resource_adaptation = True: 显示 MFW-ChainFlow Assistant 本体信息
         """
+        self.interface_data = self._get_interface_metadata()
         if cfg.get(cfg.multi_resource_adaptation):
             self._refresh_header_as_mfw()
         else:
@@ -2076,12 +2091,7 @@ class SettingInterface(QWidget):
         )
 
     def run_multi_resource_post_enable_tasks(self) -> None:
-        """开启多资源适配后执行的后续操作占位方法。
-
-        当前仅作为占位，后续可在此实现多配置资源目录重建等逻辑。
-
-        注意：此方法具有幂等性，即使重复调用也不会重复执行迁移操作。
-        """
+        """刷新多资源界面，必要时迁移旧版根目录资源。"""
         # 启用多资源适配后，显示"更新 UI"按钮，并通知主界面刷新标题等信息，
         # 同时隐藏多资源适配开关，避免重复误操作。
         self.multi_resource_adaptation_card.setEnabled(False)
@@ -2099,21 +2109,16 @@ class SettingInterface(QWidget):
         self._reload_service_interface_after_migration()
 
     def _is_bundle_migration_completed(self) -> bool:
-        """
-        检查 bundle 迁移是否已完成。
-
-        通过检查以下条件判断：
-        1. bundle 目录是否存在且包含文件
-        2. multi_config.json 中是否已配置了 bundle 路径
-
-        Returns:
-            True 如果迁移已完成，False 如果未完成
-        """
-        # 读取 interface.json 获取项目名称
+        """独立资源包可以直接使用。旧版根目录资源还要核对迁移结果。"""
         interface_file = Path.cwd() / "interface.json"
         if not interface_file.exists():
-            logger.debug("未找到 interface.json，无法检查迁移状态")
-            return False
+            # 迁移后入口文件随资源移走，多资源安装也可能从未有过根目录入口。
+            active = self._service_coordinator.interface_api.path
+            return bool(
+                active
+                and Path(active).is_file()
+                and Path(active).resolve().parent != Path.cwd().resolve()
+            )
 
         try:
             with open(interface_file, "r", encoding="utf-8") as f:
@@ -2686,6 +2691,8 @@ class SettingInterface(QWidget):
     def __connectSignalToSlot(self):
         """连接信号到对应的槽函数。"""
         cfg.appRestartSig.connect(self.__showRestartTooltip)
+        signalBus.update_progress.connect(self._on_download_progress)
+        signalBus.update_stopped.connect(self._on_update_stopped)
 
         self.run_after_startup.checkedChanged.connect(self._onRunAfterStartupCardChange)
 
@@ -2703,27 +2710,29 @@ class SettingInterface(QWidget):
         """根据输入更新启动前运行的程序脚本路径。"""
         cfg.set(cfg.run_after_startup, self.run_after_startup.isChecked())
 
-    def _init_updater(self):
-        """初始化更新器对象并绑定信号"""
-        if not self._service_coordinator:
-            logger.warning("service_coordinator 未初始化，跳过更新器初始化")
-            return
-
-        # 创建更新器
-        interface = self._service_coordinator.tasks.interface
+    def _start_resource_update(self, *, force_full_download: bool = False) -> bool:
+        """Capture the resource and its destination together, before starting the thread."""
+        if self._updater and self._updater.isRunning():
+            return True
+        coordinator = self._service_coordinator
+        if not coordinator:
+            return False
+        config = coordinator.configs.get_current_config()
+        bundle = coordinator.configs.get_bundle_info_for_config(config)
         self._updater = Update(
-            service_coordinator=self._service_coordinator,
+            service_coordinator=coordinator,
             stop_signal=signalBus.update_stopped,
             progress_signal=signalBus.update_progress,
             info_bar_signal=signalBus.info_bar_requested,
-            interface=interface,
+            interface=coordinator.tasks.interface,
+            bundle_path=bundle.get("path") if bundle else None,
+            force_full_download=force_full_download,
         )
-
-        # 绑定信号
-        signalBus.update_progress.connect(self._on_download_progress)
-        signalBus.update_stopped.connect(self._on_update_stopped)
-
-        logger.info("更新器初始化完成")
+        self._show_progress_bar()
+        self._bind_stop_button(self.tr("Stop update"), enable=False)
+        self._lock_update_button_temporarily()
+        self._updater.start()
+        return True
 
     def _init_update_checker(self):
         """在后台检查资源更新，并在完成后回传结果"""
@@ -2736,6 +2745,7 @@ class SettingInterface(QWidget):
             return
         # 使用 Update 本身的仅检查模式进行后台检查，不触发下载与热更新流程
         interface = self._service_coordinator.tasks.interface
+        self._check_target = self._service_coordinator.interface_api.path
         self._update_checker = Update(
             service_coordinator=self._service_coordinator,
             stop_signal=signalBus.update_stopped,
@@ -2747,7 +2757,6 @@ class SettingInterface(QWidget):
         )
         # 仅检查模式下，Update 不会发出 InfoBar / 进度相关信号，只通过 check_result_ready 返回结果
         self._update_checker.check_result_ready.connect(self._on_update_check_result)
-        self._update_checker.finished.connect(self._update_checker.deleteLater)
         self._update_checker.start()
 
     def _should_skip_update_checker(self) -> tuple[bool, str]:
@@ -2776,15 +2785,16 @@ class SettingInterface(QWidget):
         from app.utils.version_policy import version_disallows_auto_update
 
         version = str(self._get_interface_metadata().get("version", "") or "")
-        if not version_disallows_auto_update(version):
-            return
-        self.auto_update.setEnabled(False)
-        self.auto_update.switchButton.setEnabled(False)
+        disabled = version_disallows_auto_update(version)
+        self.auto_update.setEnabled(not disabled)
+        self.auto_update.switchButton.setEnabled(not disabled)
         self.auto_update.setContent(
             self.tr(
                 "Auto update is disabled for CI/Alpha resource versions. "
                 "Please update manually."
             )
+            if disabled
+            else self.tr("Automatically download and apply updates once available")
         )
 
     def _detect_local_update_package(self) -> Path | None:
@@ -2982,29 +2992,11 @@ class SettingInterface(QWidget):
             and self._local_update_metadata.get("source") != "mirror"
         )
 
-    def _start_hotfix_update(self) -> bool:
-        if not self._updater:
-            self._init_updater()
-        if not self._updater:
-            logger.warning("更新器未初始化，无法执行热更新")
-            return False
-        if self._updater.isRunning():
-            logger.info("更新器已在运行")
-            return True
-        self._show_progress_bar()
-        self._bind_stop_button(self.tr("Stop update"), enable=False)
-        self._lock_update_button_temporarily()
-        self._updater.start()
-        return True
-
     def start_auto_update(self) -> bool:
         """供主窗口调用的自动更新入口，复用设置页的更新器。"""
         if not self._service_coordinator:
             logger.warning("service_coordinator 未初始化，跳过自动更新")
             return False
-
-        if not self._updater:
-            self._init_updater()
 
         if self._updater and self._updater.isRunning():
             logger.info("自动更新已在进行，跳过重复启动")
@@ -3023,30 +3015,23 @@ class SettingInterface(QWidget):
                 logger.info(
                     "自动更新检测到热更新包，直接启动热更新流程（auto_accept=True）"
                 )
-                return self._start_hotfix_update()
+                return self._start_resource_update()
             logger.info(
                 "自动更新检测到本地更新包，直接进入立即更新确认（auto_accept=True）"
             )
             self._handle_instant_update(auto_accept=True, notify_if_cancel=True)
             return True
 
-        if not self._updater:
-            logger.warning("更新器未初始化，无法自动更新")
-            return False
-
-        self._show_progress_bar()
-        self._bind_stop_button(self.tr("Stop update"), enable=False)
-        self._lock_update_button_temporarily()
-        self._updater.start()
-        return True
+        return self._start_resource_update()
 
     def _on_update_check_result(self, result: dict):
-        """预留的接口，用于接收后台检查结果"""
-        latest_version = result.get("latest_update_version") or cfg.get(
-            cfg.latest_update_version
-        )
+        """A background check may finish after the user selected another project."""
+        latest_version = result.get("latest_update_version")
         if latest_version:
-            # 无论是否发现新版本，都同步显示最新的版本号
+            self._latest_versions[self._check_target] = latest_version
+        if self._check_target != self._service_coordinator.interface_api.path:
+            return
+        if latest_version:
             self._refresh_update_header()
 
         if not result.get("enable"):
@@ -3078,16 +3063,8 @@ class SettingInterface(QWidget):
         if self._refresh_local_update_package(restart_required=True):
             self._handle_instant_update()
             return
-        if not self._updater:
-            logger.warning("更新器未初始化")
-            if self._github_url:
-                QDesktopServices.openUrl(QUrl(self._github_url))
-            return
-
-        self._show_progress_bar()
-        self._bind_stop_button(self.tr("Stop update"), enable=False)
-        self._lock_update_button_temporarily()
-        self._updater.start()
+        if not self._start_resource_update() and self._github_url:
+            QDesktopServices.openUrl(QUrl(self._github_url))
 
     def _on_update_stop_clicked(self):
         """点击停止更新"""
@@ -3135,25 +3112,8 @@ class SettingInterface(QWidget):
             return
 
         self._restart_update_required = True
-        self._show_progress_bar()
-        self._bind_stop_button(self.tr("Stop update"), enable=False)
-        self._lock_update_button_temporarily()
-        logger.info(
-            "触发资源重置，强制全量下载最新资源包（跳过 CFA_setting/update_flag/hotfix）"
-        )
         signalBus.info_bar_requested.emit("info", self.tr("Starting Reset Resource"))
-
-        # 创建强制全量下载的更新器实例
-        interface = self._service_coordinator.tasks.interface
-        self._updater = Update(
-            service_coordinator=self._service_coordinator,
-            stop_signal=signalBus.update_stopped,
-            progress_signal=signalBus.update_progress,
-            info_bar_signal=signalBus.info_bar_requested,
-            interface=interface,
-            force_full_download=True,
-        )
-        self._updater.start()
+        self._start_resource_update(force_full_download=True)
 
     def _handle_instant_update(
         self, *, auto_accept: bool = False, notify_if_cancel: bool = False

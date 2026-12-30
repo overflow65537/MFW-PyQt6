@@ -7,8 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.common.signal_bus import signalBus
-from app.core.core import _RunnerUiSignalBridge, ServiceCoordinator
-from app.core.item import RunnerEvents
+from app.desktop.coordinator import _RunnerUiSignalBridge, ServiceCoordinator
+from app.desktop.signals import RuntimeSignals
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +21,7 @@ class RunnerUiSignalBridgeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_start_button_status_is_forwarded_once_with_payload_unchanged(self):
-        runner_events = RunnerEvents()
+        runner_events = RuntimeSignals()
         bridge = _RunnerUiSignalBridge()
         received: list[dict] = []
 
@@ -90,7 +90,7 @@ class RunnerArchitectureTests(unittest.TestCase):
         self.assertEqual(
             [],
             violations,
-            msg="Runner 只能通过 RunnerEvents/自身 Signal 上报运行时事件",
+            msg="Runner 只能通过 RuntimeSignals/自身 Signal 上报运行时事件",
         )
 
 

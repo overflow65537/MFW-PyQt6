@@ -1,0 +1,212 @@
+"""GUI-only orchestration. All methods except executor shutdown run on qasync."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from typing import Callable
+
+from app.common.config import cfg
+from app.core.config.repository import JsonConfigRepository
+from app.core.model import Interaction
+from app.core.runner.executors import ExecutionPools
+from app.desktop.runtime_context import RuntimeContext, RuntimeState
+from app.utils.logger import logger
+
+
+class InstanceManager:
+    def __init__(
+        self,
+        repo: JsonConfigRepository,
+        view_signals,
+        *,
+        activate: Callable[[str], bool],
+        refresh: Callable[[str], None],
+    ):
+        self.repo = repo
+        self.root = repo.main_config_path.parent.parent
+        self.pools = ExecutionPools()
+        self.activate = activate
+        self.refresh = refresh
+        self._signals = view_signals
+        self._contexts: dict[str, RuntimeContext] = {}
+        self._dialog = asyncio.Lock()
+        self.prompt = None
+        self._request: tuple[Interaction, asyncio.Future] | None = None
+        self._awake: set[str] = set()
+        self._stopping = 0
+        self._shutdown: asyncio.Task | None = None
+        self._exiting = False
+
+    @property
+    def closing(self):
+        return self._shutdown is not None or self._exiting
+
+    def get(self, config_id: str) -> RuntimeContext:
+        context = self._contexts.get(config_id)
+        if context is None:
+            if self.closing:
+                raise RuntimeError("Desktop is closing")
+            context = RuntimeContext(config_id, self)
+            self._contexts[config_id] = context
+            context.state_changed.connect(
+                lambda state: self._signals.runtime_state_changed.emit(config_id, state)
+            )
+        return context
+
+    def state(self, config_id: str) -> RuntimeState:
+        context = self._contexts.get(config_id)
+        return context.state if context else RuntimeState.IDLE
+
+    def running(self) -> list[str]:
+        return [key for key, c in self._contexts.items() if c.is_running]
+
+    def set_preview_fps(self, fps: int) -> None:
+        for context in self._contexts.values():
+            context.core.set_preview_fps(fps)
+
+    def in_use(self, key):
+        c = self._contexts.get(key)
+        return c is not None and (c.is_running or c.monitoring)
+
+    def discard(self, config_id):
+        if self.in_use(config_id):
+            raise RuntimeError("Cannot delete a live instance")
+        context = self._contexts.pop(config_id, None)
+        if context is not None:
+            context.retired = True
+            context.deleteLater()
+
+    def reserve_exit(self, key) -> bool:
+        if self.closing or any(
+            c.monitoring or (c.config_id != key and c.is_running)
+            for c in self._contexts.values()
+        ):
+            return False
+        self._exiting = True
+        return True
+
+    def release_exit(self):
+        self._exiting = False
+
+    async def start(
+        self,
+        config_id,
+        task_id=None,
+        *,
+        start_task_id=None,
+        clear_logs=False,
+        activate_ui=False,
+    ) -> bool:
+        if self._stopping or self.closing or not config_id:
+            return False
+        if not cfg.get(cfg.multi_instance_enabled) and self.running():
+            return False
+        if config_id not in self.repo.list_configs():
+            return False
+        context = self.get(config_id)
+        if context.is_running:
+            return False
+        accepted = await context.start(
+            task_id, start_task_id=start_task_id, clear_logs=clear_logs
+        )
+        if activate_ui and accepted and not self.closing:
+            self.activate(config_id)
+        return accepted
+
+    async def confirm(self, request: Interaction) -> bool | None:
+        """Serialize dialogs, never their runs. Stop cancels even a queued request."""
+        async with self._dialog:
+            if self.closing:
+                return None
+            answer = asyncio.get_running_loop().create_future()
+            self._request = (request, answer)
+            dismiss = None
+            try:
+                if self.prompt is None:
+                    return None
+                dismiss = self.prompt(
+                    {
+                        **request.identity,
+                        "config_id": request.config_id,
+                        "run_id": request.run_id,
+                        "request_id": request.request_id,
+                    }
+                )
+                return await answer
+            finally:
+                self._request = None
+                if dismiss:
+                    dismiss()
+
+    def answer(self, info: dict, accepted: bool) -> bool:
+        if self._request is None:
+            return False
+        request, answer = self._request
+        if answer.done() or any(
+            info.get(k) != getattr(request, k)
+            for k in ("config_id", "run_id", "request_id")
+        ):
+            return False
+        answer.set_result(accepted is True)
+        return True
+
+    def awake(self, key, enabled):
+        before = bool(self._awake)
+        if enabled:
+            self._awake.add(key)
+        else:
+            self._awake.discard(key)
+        if before == bool(self._awake) or sys.platform != "win32":
+            return
+        try:
+            import ctypes
+
+            # SetThreadExecutionState applies to the calling (GUI) thread.
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | int(enabled))
+        except Exception:
+            logger.exception("Could not update execution state")
+
+    async def stop(self, config_id, *, manual=True):
+        context = self._contexts.get(config_id)
+        if not context or not context.is_running:
+            return False
+        return await context.stop(manual=manual)
+
+    async def stop_all(self, *, manual=False, timeout=None) -> list[str]:
+        """Stop our sessions, allowing a later IPC restart. Never cancel a native wait."""
+        self._stopping += 1
+        try:
+            contexts = [c for c in self._contexts.values() if c.is_running]
+            results = await asyncio.gather(
+                *(c.stop(manual=manual) for c in contexts), return_exceptions=True
+            )
+            for c, error in zip(contexts, results):
+                if isinstance(error, BaseException):
+                    logger.error("Could not stop %s: %s", c.config_id, error)
+            pending = {c.run_task: c.config_id for c in contexts if c.run_task}
+            if not pending:
+                return []
+            _, left = await asyncio.wait(pending, timeout=timeout)
+            return [key for task, key in pending.items() if task in left]
+        finally:
+            self._stopping -= 1
+
+    async def _close(self):
+        contexts = tuple(self._contexts.values())
+        results = await asyncio.gather(
+            *(c.close() for c in contexts), return_exceptions=True
+        )
+        for c, error in zip(contexts, results):
+            if isinstance(error, BaseException):
+                logger.error("Failed to close %s: %s", c.config_id, error)
+        await asyncio.to_thread(self.pools.close)
+
+    async def close(self, timeout: float | None = None) -> list[str]:
+        if self._shutdown is None:
+            self._shutdown = asyncio.create_task(self._close())
+        _, pending = await asyncio.wait([self._shutdown], timeout=timeout)
+        if pending:
+            return [key for key, c in self._contexts.items() if not c.closed]
+        await self._shutdown
+        return []

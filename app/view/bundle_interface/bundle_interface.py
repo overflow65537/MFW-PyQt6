@@ -38,7 +38,7 @@ from qfluentwidgets import (
 )
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.utils.logger import logger
 from app.utils.update import Update, MultiResourceUpdate
 from app.common.signal_bus import signalBus
@@ -761,6 +761,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
         button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Close, parent=dialog
         )
+        button_box.button(QDialogButtonBox.StandardButton.Close).setText(self.tr("Close"))
         button_box.rejected.connect(dialog.reject)
         layout.addWidget(button_box)
 
@@ -808,6 +809,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
         button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Close, parent=dialog
         )
+        button_box.button(QDialogButtonBox.StandardButton.Close).setText(self.tr("Close"))
         button_box.rejected.connect(dialog.reject)
         layout.addWidget(button_box)
 
@@ -1156,6 +1158,7 @@ class BundleInterface(UI_BundleInterface, QWidget):
             progress_signal=signalBus.update_progress,
             info_bar_signal=signalBus.info_bar_requested,
             interface=interface_data,
+            bundle_path=bundle_data["path"],
             force_full_download=False,
             suppress_info_bar=self._is_updating_all,
         )

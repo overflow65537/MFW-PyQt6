@@ -5,8 +5,6 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from app.common.config import cfg
-from app.core.item import RunnerEvents
 from app.core.service.telemetry_service import (
     TelemetryService,
     build_task_option_summary,
@@ -16,7 +14,7 @@ from app.core.service.telemetry_service import (
 
 
 def _enabled_interface(**sentry_extra) -> dict:
-    sentry = {"dsn": "https://example.invalid/1"}
+    sentry = {"dsn": "https://public@example.invalid/1"}
     sentry.update(sentry_extra)
     return {
         "name": "demo",
@@ -26,20 +24,15 @@ def _enabled_interface(**sentry_extra) -> dict:
     }
 
 
-def _cfg_get(item):
-    return True if item is cfg.telemetry_enabled else 2
-
-
 def _make_service(fake_sentry, **sentry_extra) -> TelemetryService:
     with (
-        patch.object(cfg, "get", side_effect=_cfg_get),
         patch(
             "app.core.service.telemetry_service.importlib.import_module",
             return_value=fake_sentry,
         ),
     ):
         return TelemetryService(
-            RunnerEvents(), _enabled_interface(**sentry_extra), debug_override=False
+            _enabled_interface(**sentry_extra), debug_override=False
         )
 
 
@@ -52,8 +45,8 @@ class FakeSpan:
         self.status = ""
         self.finished = False
 
-    def start_child(self, op: str, description: str):
-        child = FakeSpan(op, description)
+    def start_child(self, op: str, name: str):
+        child = FakeSpan(op, name)
         self.children.append(child)
         return child
 
@@ -79,6 +72,15 @@ class FakeScope:
     def __init__(self):
         self.attachments: list[dict[str, object]] = []
 
+    def set_client(self, client):
+        self.client = client
+
+    def set_user(self, user):
+        self.user = user
+
+    def set_tag(self, *args):
+        pass
+
     def add_attachment(self, **kwargs):
         self.attachments.append(kwargs)
 
@@ -98,9 +100,9 @@ class FakeSentry:
         self.messages: list[dict[str, object]] = []
         self.scopes: list[FakeScope] = []
 
-    def init(self, **kwargs):
+    def Client(self, **kwargs):
         self.init_kwargs = kwargs
-        return self.guard
+        return self
 
     def set_user(self, _user):
         pass
@@ -121,8 +123,11 @@ class FakeSentry:
     def capture_message(self, message, level="info"):
         self.messages.append({"message": message, "level": level})
 
-    def flush(self, timeout: int):
-        pass
+    def get_current_scope(self):
+        return self.scopes[-1]
+
+    def close(self, timeout: int):
+        self.guard.closed = True
 
 
 class TestResolveTrace(unittest.TestCase):
@@ -156,11 +161,7 @@ class TestResolveTrace(unittest.TestCase):
         self.assertTrue(
             should_process_node(
                 "Node.PipelineNode.Succeeded",
-                {
-                    "focus": {
-                        "Node.PipelineNode.Succeeded": {"trace": True}
-                    }
-                },
+                {"focus": {"Node.PipelineNode.Succeeded": {"trace": True}}},
             )
         )
 
@@ -214,37 +215,33 @@ class TestTelemetryConfiguration(unittest.TestCase):
         with patch(
             "app.core.service.telemetry_service.importlib.import_module"
         ) as import_module:
-            service = TelemetryService(
-                RunnerEvents(), {"name": "demo"}, debug_override=False
-            )
+            service = TelemetryService({"name": "demo"}, debug_override=False)
         self.assertFalse(service.is_active)
         import_module.assert_not_called()
 
     def test_user_disabled_does_not_initialize(self):
-        interface = {"telemetry": {"sentry": {"dsn": "https://example.invalid/1"}}}
+        interface = {
+            "telemetry": {"sentry": {"dsn": "https://public@example.invalid/1"}}
+        }
         with (
-            patch.object(cfg, "get", return_value=False),
             patch(
                 "app.core.service.telemetry_service.importlib.import_module"
             ) as import_module,
         ):
-            service = TelemetryService(
-                RunnerEvents(), interface, debug_override=False
-            )
+            service = TelemetryService(interface, enabled=False, debug_override=False)
         self.assertFalse(service.is_active)
         import_module.assert_not_called()
 
     def test_debug_build_does_not_initialize(self):
-        interface = {"telemetry": {"sentry": {"dsn": "https://example.invalid/1"}}}
+        interface = {
+            "telemetry": {"sentry": {"dsn": "https://public@example.invalid/1"}}
+        }
         with (
-            patch.object(cfg, "get", return_value=True),
             patch(
                 "app.core.service.telemetry_service.importlib.import_module"
             ) as import_module,
         ):
-            service = TelemetryService(
-                RunnerEvents(), interface, debug_override=True
-            )
+            service = TelemetryService(interface, debug_override=True)
         self.assertFalse(service.is_active)
         import_module.assert_not_called()
 
@@ -253,23 +250,17 @@ class TestTelemetryConfiguration(unittest.TestCase):
         interface = {
             "name": "demo",
             "version": "1.0.0",
-            "telemetry": {"sentry": {"dsn": "https://example.invalid/1"}},
+            "telemetry": {"sentry": {"dsn": "https://public@example.invalid/1"}},
             "option": {},
         }
 
-        def get_config(item):
-            return True if item is cfg.telemetry_enabled else 2
-
         with (
-            patch.object(cfg, "get", side_effect=get_config),
             patch(
                 "app.core.service.telemetry_service.importlib.import_module",
                 return_value=fake_sentry,
             ),
         ):
-            service = TelemetryService(
-                RunnerEvents(), interface, debug_override=False
-            )
+            service = TelemetryService(interface, debug_override=False)
             service.on_run_start(["Task"], {"name": "Win32", "type": "Win32"})
             service.prepare_task("Entry", {})
             service.on_task_start(42, "Entry")
@@ -283,74 +274,36 @@ class TestTelemetryConfiguration(unittest.TestCase):
         self.assertEqual("mfw.task", task_span.op)
         self.assertEqual("mfw.node", task_span.children[0].op)
         self.assertEqual("internal_error", task_span.children[0].status)
-        with (
-            patch.object(cfg, "set"),
-            patch.object(cfg, "get", return_value=False),
-        ):
-            service.set_user_enabled(False)
+        service.shutdown()
         self.assertFalse(service.is_active)
         self.assertTrue(fake_sentry.guard.closed)
 
     def test_concurrent_runner_sources_keep_independent_transactions(self):
-        fake_sentry = FakeSentry()
-        interface = {
-            "name": "demo",
-            "version": "1.0.0",
-            "telemetry": {"sentry": {"dsn": "https://example.invalid/1"}},
-            "option": {},
-        }
-        events_a = RunnerEvents()
-        events_b = RunnerEvents()
-
-        def get_config(item):
-            return True if item is cfg.telemetry_enabled else 2
-
-        with (
-            patch.object(cfg, "get", side_effect=get_config),
-            patch(
-                "app.core.service.telemetry_service.importlib.import_module",
-                return_value=fake_sentry,
-            ),
-        ):
-            service = TelemetryService(events_a, interface, debug_override=False)
-            service.add_runner_events(events_b)
-
-            events_a.telemetry.emit(
-                {"event": "run_start", "tasks": ["A"], "controller": None}
-            )
-            events_b.telemetry.emit(
-                {"event": "run_start", "tasks": ["B"], "controller": None}
-            )
-            transaction_a, transaction_b = fake_sentry.transactions
-
-            events_b.telemetry.emit({"event": "run_finished"})
-            self.assertTrue(transaction_b.finished)
-            self.assertFalse(transaction_a.finished)
-
-            events_a.telemetry.emit(
-                {"event": "prepare_task", "name": "EntryA", "options": {}}
-            )
-            events_a.callback.emit(
-                {"name": "task", "task_id": 101, "status": 1, "task": "EntryA"}
-            )
-            events_a.callback.emit(
-                {
-                    "name": "node",
-                    "message": "Node.PipelineNode.Failed",
-                    "details": {
-                        "task_id": 101,
-                        "node_id": 7,
-                        "name": "NodeA",
-                    },
-                }
-            )
-
-            self.assertEqual("mfw.task", transaction_a.children[0].op)
-            self.assertEqual("mfw.node", transaction_a.children[0].children[0].op)
-            self.assertEqual([], transaction_b.children)
-
-            events_a.telemetry.emit({"event": "run_finished"})
-            self.assertTrue(transaction_a.finished)
+        a, b = FakeSentry(), FakeSentry()
+        first, second = _make_service(a), _make_service(b)
+        first.on_run_start(["A"])
+        second.on_run_start(["B"])
+        second.on_run_finished()
+        second.shutdown()
+        self.assertTrue(b.transaction.finished)
+        self.assertFalse(a.transaction.finished)
+        self.assertFalse(a.guard.closed)
+        first.prepare_task("EntryA", {})
+        first.on_callback(
+            {"name": "task", "task_id": 101, "status": 1, "task": "EntryA"}
+        )
+        first.on_callback(
+            {
+                "name": "node",
+                "message": "Node.PipelineNode.Failed",
+                "details": {"task_id": 101, "node_id": 7, "name": "NodeA"},
+            }
+        )
+        self.assertEqual("mfw.task", a.transaction.children[0].op)
+        self.assertEqual("mfw.node", a.transaction.children[0].children[0].op)
+        self.assertEqual([], b.transaction.children)
+        first.on_run_finished()
+        self.assertTrue(a.transaction.finished)
 
 
 class TestFailureAttachmentsAndRunFailed(unittest.TestCase):
@@ -378,53 +331,38 @@ class TestFailureAttachmentsAndRunFailed(unittest.TestCase):
         self.assertFalse(service._tracing)
         self.assertEqual(0.0, fake_sentry.init_kwargs["traces_sample_rate"])
 
-        with patch(
-            "app.core.service.telemetry_service.collect_failure_diagnostic_files",
-            return_value=[
+        service.on_run_failed(
+            error="boom",
+            attachments=[
                 {
-                    "filename": "maafw.log.tail.txt",
+                    "filename": "run.txt",
                     "content_type": "text/plain",
-                    "bytes": b"log",
+                    "bytes": b"diagnostic",
                 }
             ],
-        ):
-            service.on_run_failed(error="boom")
-
-        self.assertEqual(
-            [{"message": "boom", "level": "error"}], fake_sentry.messages
         )
+        self.assertEqual([{"message": "boom", "level": "error"}], fake_sentry.messages)
         self.assertEqual(1, len(fake_sentry.scopes))
-        self.assertEqual("maafw.log.tail.txt", fake_sentry.scopes[0].attachments[0]["filename"])
+        self.assertEqual("run.txt", fake_sentry.scopes[-1].attachments[0]["filename"])
         self.assertIsNone(fake_sentry.transaction)
 
     def test_rate_zero_omits_attachments_but_still_reports_error(self):
         fake_sentry = FakeSentry()
         service = _make_service(fake_sentry, failure_attachments_sample_rate=0)
-        with patch(
-            "app.core.service.telemetry_service.collect_failure_diagnostic_files",
-            return_value=[
+        service.on_run_failed(
+            attachments=[
                 {
-                    "filename": "maafw.log.tail.txt",
-                    "content_type": "text/plain",
-                    "bytes": b"log",
+                    "filename": "screenshot.png",
+                    "content_type": "image/png",
+                    "bytes": b"png",
                 }
             ],
-        ) as collect:
-            service.on_run_failed(
-                attachments=[
-                    {
-                        "filename": "screenshot.png",
-                        "content_type": "image/png",
-                        "bytes": b"png",
-                    }
-                ],
-                error="failed",
-            )
-        collect.assert_not_called()
+            error="failed",
+        )
         self.assertEqual(
             [{"message": "failed", "level": "error"}], fake_sentry.messages
         )
-        self.assertEqual([], fake_sentry.scopes[0].attachments)
+        self.assertEqual([], fake_sentry.scopes[-1].attachments)
 
     def test_run_failed_finishes_transaction_as_failed(self):
         fake_sentry = FakeSentry()
@@ -433,64 +371,55 @@ class TestFailureAttachmentsAndRunFailed(unittest.TestCase):
         transaction = fake_sentry.transaction
         self.assertIsNotNone(transaction)
 
-        with patch(
-            "app.core.service.telemetry_service.collect_failure_diagnostic_files",
-            return_value=[],
-        ):
-            service.on_run_failed(
-                attachments=[
-                    {
-                        "filename": "screenshot.png",
-                        "content_type": "image/png",
-                        "bytes": b"png",
-                    }
-                ],
-                error="task failed",
-            )
+        service.on_run_failed(
+            attachments=[
+                {
+                    "filename": "screenshot.png",
+                    "content_type": "image/png",
+                    "bytes": b"png",
+                }
+            ],
+            error="task failed",
+        )
 
         self.assertTrue(transaction.finished)
         self.assertEqual("internal_error", transaction.status)
         self.assertEqual("failed", transaction.data["result"])
-        self.assertEqual("screenshot.png", fake_sentry.scopes[0].attachments[0]["filename"])
-        self.assertEqual(b"png", fake_sentry.scopes[0].attachments[0]["bytes"])
+        self.assertEqual(
+            "screenshot.png", fake_sentry.scopes[-1].attachments[0]["filename"]
+        )
+        self.assertEqual(b"png", fake_sentry.scopes[-1].attachments[0]["bytes"])
 
     def test_run_failed_event_payload_is_routed(self):
         fake_sentry = FakeSentry()
         service = _make_service(fake_sentry)
         service.on_run_start(["Task"])
-        with patch(
-            "app.core.service.telemetry_service.collect_failure_diagnostic_files",
-            return_value=[],
-        ):
-            service.runner_events.telemetry.emit(
+        service.on_run_failed(
+            error="pipeline failed",
+            attachments=[
                 {
-                    "event": "run_failed",
-                    "error": "pipeline failed",
-                    "attachments": [
-                        {
-                            "filename": "screenshot.png",
-                            "content_type": "image/png",
-                            "bytes": b"png",
-                        }
-                    ],
+                    "filename": "screenshot.png",
+                    "content_type": "image/png",
+                    "bytes": b"png",
                 }
-            )
-
+            ],
+        )
         self.assertEqual("pipeline failed", fake_sentry.messages[0]["message"])
         self.assertEqual("failed", fake_sentry.transaction.data["result"])
         self.assertTrue(fake_sentry.transaction.finished)
 
 
 class TestTaskTerminalStatus(unittest.TestCase):
-    def _emit_task_status(self, status: int) -> tuple[TelemetryService, FakeSentry, FakeSpan]:
+    def _emit_task_status(
+        self, status: int
+    ) -> tuple[TelemetryService, FakeSentry, FakeSpan]:
         fake_sentry = FakeSentry()
         service = _make_service(fake_sentry)
         service.on_run_start(["Task"])
-        events = service.runner_events
-        events.callback.emit(
+        service.on_callback(
             {"name": "task", "task_id": 7, "status": 1, "task": "Entry"}
         )
-        events.callback.emit(
+        service.on_callback(
             {"name": "task", "task_id": 7, "status": status, "task": "Entry"}
         )
         transaction = fake_sentry.transaction
@@ -529,9 +458,7 @@ class TestObservabilityEnhancements(unittest.TestCase):
         self.assertTrue(should_process_node("Node.Action.Cancelled", focused))
         self.assertTrue(resolve_trace(focused, "Node.Action.Cancelled"))
         focused_off = {"focus": {"Node.Action.Cancelled": {"trace": False}}}
-        self.assertFalse(
-            should_process_node("Node.Action.Cancelled", focused_off)
-        )
+        self.assertFalse(should_process_node("Node.Action.Cancelled", focused_off))
 
     def test_existing_pipeline_node_gates_unchanged(self):
         self.assertTrue(should_process_node("Node.PipelineNode.Starting", {}))
@@ -596,9 +523,7 @@ class TestObservabilityEnhancements(unittest.TestCase):
         self.assertEqual("ok", task_span.children[0].status)
         self.assertEqual("matched", task_span.children[0].data["reason"])
         self.assertEqual("internal_error", task_span.children[1].status)
-        self.assertEqual(
-            "recognition_timeout", task_span.children[1].data["reason"]
-        )
+        self.assertEqual("recognition_timeout", task_span.children[1].data["reason"])
         self.assertNotIn("context_id", task_span.children[1].data)
 
     def test_transition_updates_task_span_without_creating_node_span(self):
@@ -622,10 +547,60 @@ class TestObservabilityEnhancements(unittest.TestCase):
         self.assertEqual("NodeA", task_span.data["transition_from"])
         self.assertEqual("NodeB", task_span.data["transition_to"])
         self.assertEqual("matched", task_span.data["transition_reason"])
-        self.assertEqual(
-            0, service._default_trace_state.traced_nodes.get(42, 0)
-        )
+        self.assertEqual(0, service._state.traced_nodes.get(42, 0))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRealSdkIsolation(unittest.TestCase):
+    def test_real_sdk_transactions_are_sent_to_the_owning_client_only(self):
+        import sentry_sdk as sdk
+
+        original = sdk.get_client()
+        envelopes = []
+
+        class Transport(sdk.transport.Transport):
+            def capture_envelope(self, envelope):
+                envelopes.append((self.options["dsn"], envelope))
+
+        real = sdk.Client
+
+        def client(**kwargs):
+            return real(transport=Transport, **kwargs)
+
+        with patch.object(sdk, "Client", side_effect=client):
+            services = [
+                TelemetryService(
+                    _enabled_interface(dsn=f"https://p@example.invalid/{i}"),
+                    debug_override=False,
+                )
+                for i in (1, 2)
+            ]
+            for i, service in enumerate(services):
+                self.assertTrue(service.is_active)
+                self.assertFalse(service._client.should_send_default_pii())
+                self.assertFalse(service._client.options["data_collection"]["user_info"])
+                service.on_run_start([str(i)])
+                service.prepare_task("Check", {})
+                service.on_task_start(i, "Check")
+            services[1].on_run_finished()
+            services[1].shutdown()
+            services[0].on_run_failed(error="FAIL_A")
+            services[0].shutdown()
+        received = [
+            (dsn, item.type, item.get_bytes())
+            for dsn, envelope in envelopes
+            for item in envelope
+        ]
+        self.assertEqual(2, sum(kind == "transaction" for _, kind, _ in received))
+        self.assertEqual(2, sum(b"mfw.task" in data for _, _, data in received))
+        self.assertEqual(
+            ["https://p@example.invalid/1"],
+            [dsn for dsn, kind, data in received if b"FAIL_A" in data],
+        )
+        self.assertFalse(
+            any(b"FAIL_A" in data for dsn, kind, data in received if dsn.endswith("/2"))
+        )
+        self.assertEqual(original.is_active(), sdk.get_client().is_active())

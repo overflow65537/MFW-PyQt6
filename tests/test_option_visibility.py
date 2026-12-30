@@ -5,8 +5,9 @@ from __future__ import annotations
 import unittest
 
 from app.common.constants import _CONTROLLER_, _RESOURCE_
-from app.core.item import CoreSignalBus, TaskItem
-from app.core.service.option_service import OptionService
+from app.core.item import TaskItem
+from app.desktop.signals import EditorSignals
+from app.desktop.option_service import OptionService
 
 
 class _SettingTaskService:
@@ -51,7 +52,7 @@ class TestSettingOptionVisibility(unittest.TestCase):
         )
         service = OptionService(
             _SettingTaskService(resource_task, controller_task),  # type: ignore[arg-type]
-            CoreSignalBus(),
+            EditorSignals(),
         )
 
         form = service.get_setting_form_structure()

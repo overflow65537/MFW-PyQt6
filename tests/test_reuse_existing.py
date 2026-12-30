@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime
 
-from app.core.service.schedule_service import ScheduleEntry
+from app.desktop.schedule_service import ScheduleEntry
 from mfw_cli import (
     FLAG_REUSE_EXISTING,
     StartupOptions,

@@ -6,13 +6,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_, _RESOURCE_, POST_ACTION
-from app.core.core import _CoreUiSignalBridge, ServiceCoordinator
-from app.core.item import (
-    CoreSignalBus,
-    TaskItem,
-    ViewSignalBus,
-)
-from app.core.service.option_service import OptionService
+from app.desktop.coordinator import _CoreUiSignalBridge, ServiceCoordinator
+from app.core.item import TaskItem
+from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.option_service import OptionService
 
 
 class CoreUiSignalBridgeTests(unittest.TestCase):
@@ -21,7 +18,7 @@ class CoreUiSignalBridgeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.core_signals = CoreSignalBus()
+        self.core_signals = EditorSignals()
         self.view_signals = ViewSignalBus()
         self.bridge = _CoreUiSignalBridge(self.view_signals)
 
@@ -114,7 +111,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
             task_option={"gpu": 1},
         )
         task_service = _FakeTaskService(resource_task)
-        core_signals = CoreSignalBus()
+        core_signals = EditorSignals()
         service = OptionService(task_service, core_signals)  # type: ignore[arg-type]
         received: list[object] = []
         core_signals.option_updated.connect(received.append)
@@ -141,7 +138,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
             },
         )
         task_service = _FakeTaskService(resource_task)
-        core_signals = CoreSignalBus()
+        core_signals = EditorSignals()
         service = OptionService(task_service, core_signals)  # type: ignore[arg-type]
         received: list[object] = []
         core_signals.option_updated.connect(received.append)
@@ -181,7 +178,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
                 raise AssertionError("controller_type did not change")
 
         task_service = _ControllerTaskService()
-        core_signals = CoreSignalBus()
+        core_signals = EditorSignals()
         service = OptionService(task_service, core_signals)  # type: ignore[arg-type]
         received: list[object] = []
         core_signals.option_updated.connect(received.append)
@@ -228,7 +225,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
                 return True
 
         task_service = _ControllerTaskService()
-        core_signals = CoreSignalBus()
+        core_signals = EditorSignals()
         service = OptionService(task_service, core_signals)  # type: ignore[arg-type]
         received: list[object] = []
         core_signals.option_updated.connect(received.append)
@@ -268,7 +265,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
                 return True
 
         task_service = _PostTaskService()
-        core_signals = CoreSignalBus()
+        core_signals = EditorSignals()
         service = OptionService(task_service, core_signals)  # type: ignore[arg-type]
         received: list[object] = []
         core_signals.option_updated.connect(received.append)

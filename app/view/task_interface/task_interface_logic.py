@@ -91,36 +91,11 @@ class TaskInterface(UI_TaskInterface, QWidget):
             task_list.setCurrentRow(-1)
             task_list.update()
 
-    def _on_start_button_clicked(self):
-        """处理开始按钮点击事件"""
-        # 启动任务流
-        asyncio.create_task(self.service_coordinator.runtime.run())
-
-    def _on_stop_button_clicked(self):
-        """处理停止按钮点击事件"""
-        # 停止任务流
-        asyncio.create_task(self.service_coordinator.runtime.stop())
-
     def _on_run_button_clicked(self):
-        """处理启动/停止按钮点击事件"""
-        # 检查按钮当前状态并执行相应操作
-        if self.start_bar.run_button.text() == self.tr("Start"):
-            # 立即禁用按钮
-            self.start_bar.run_button.setDisabled(True)
-            def _start_task():
-                self.log_output_widget.clear_log()
-                asyncio.create_task(self.service_coordinator.runtime.run())
-
-            # 使用 QTimer 延迟执行，避免阻塞UI更新
-            QTimer.singleShot(0, _start_task)
-        else:
-            # 立即禁用按钮
-            self.start_bar.run_button.setDisabled(True)
-            def _stop_task():
-                asyncio.create_task(self.service_coordinator.runtime.stop())
-
-            # 使用 QTimer 延迟执行
-            QTimer.singleShot(0, _stop_task)
+        """点击时固定配置和运行实例，获得执行锁后再清空该配置的日志。"""
+        runtime = self.service_coordinator.runtime
+        command = runtime.stop() if runtime.is_running else runtime.run(clear_logs=True)
+        return asyncio.create_task(command)
 
     def _on_button_status_changed(self, status):
         """处理按钮状态变化信号"""
@@ -142,51 +117,15 @@ class TaskInterface(UI_TaskInterface, QWidget):
         self.start_bar.run_button.setEnabled(status.get("status") != "disabled")
     
     def _set_task_list_editable(self, enabled: bool):
-        """设置任务列表的编辑功能是否可用
-        
-        Args:
-            enabled: True 表示启用编辑功能，False 表示禁用
-        """
-        if not hasattr(self, 'task_info') or not self.task_info:
-            return
-        
-        task_list = getattr(self.task_info, 'task_list', None)
-        if not task_list:
-            return
-        
-        # 禁用/启用拖动功能
-        task_list.setDragEnabled(enabled)
-        task_list.setAcceptDrops(enabled)
-        
-        # 禁用/启用工具栏按钮
-        if hasattr(self.task_info, 'add_button'):
-            self.task_info.add_button.setEnabled(enabled)
-        if hasattr(self.task_info, 'delete_button'):
-            self.task_info.delete_button.setEnabled(enabled)
-        if hasattr(self.task_info, 'select_all_button'):
-            self.task_info.select_all_button.setEnabled(enabled)
-        if hasattr(self.task_info, 'deselect_all_button'):
-            self.task_info.deselect_all_button.setEnabled(enabled)
-        
-        # 禁用/启用所有任务项的 checkbox 和删除按钮
-        for i in range(task_list.count()):
-            item = task_list.item(i)
-            if not item:
-                continue
-            widget = task_list.itemWidget(item)
-            if not widget:
-                continue
-            # 禁用/启用 checkbox（基础任务始终保持禁用）
-            if hasattr(widget, 'checkbox') and hasattr(widget, 'task'):
-                # 基础任务的 checkbox 始终保持禁用状态
-                if not widget.task.is_base_task():
-                    widget.checkbox.setEnabled(enabled)
-            # 禁用/启用删除按钮（基础任务的删除按钮始终保持禁用）
-            if hasattr(widget, 'setting_button') and hasattr(widget, 'task'):
-                # 基础任务的删除按钮始终保持禁用状态
-                if not widget.task.is_base_task():
-                    widget.setting_button.setEnabled(enabled)
-    
+        self.task_info.task_list.set_editable(enabled)
+        for button in (
+            self.task_info.add_button,
+            self.task_info.delete_button,
+            self.task_info.select_all_button,
+            self.task_info.deselect_all_button,
+        ):
+            button.setEnabled(enabled)
+
     def showEvent(self, event: QShowEvent):
         """界面显示时延迟重置选项区与任务选中（与主窗口页面切换动画错开）。"""
         super().showEvent(event)

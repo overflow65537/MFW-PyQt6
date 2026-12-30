@@ -15,15 +15,19 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _RESOURCE_
-from app.core.facade.option_facade import OptionFacade
-from app.core.facade.task_facade import TaskFacade
-from app.core.item import ConfigItem, CoreSignalBus, TaskItem, ViewSignalBus
-from app.core.service.config_service import ConfigService, JsonConfigRepository
-from app.core.service.option_service import OptionService
-from app.core.service.task_service import TaskService
+from app.desktop.facade.option_facade import OptionFacade
+from app.desktop.facade.task_facade import TaskFacade
+from app.core.item import ConfigItem, TaskItem
+from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.config_service import ConfigService, JsonConfigRepository
+from app.desktop.option_service import OptionService
+from app.desktop.task_service import TaskService
 from app.core.utils.pipeline_helper import get_pipeline_override_from_task_option
 from app.core.utils.task_options import sync_task_options
 from app.view.task_interface.components.list_widget import TaskDragListWidget
+from app.view.task_interface.components.option_framework.option_form_widget import (
+    OptionFormWidget,
+)
 from app.view.task_interface.components.option_widget import OptionWidget
 
 
@@ -203,7 +207,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         path = Path(root.name)
-        self.bus = CoreSignalBus()
+        self.bus = EditorSignals()
         self.interface = _interface()
         repo = JsonConfigRepository(
             path / "main.json", path / "configs", self.interface
@@ -216,6 +220,41 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         ]
         config.interface_task_list_materialized = True
         self.configs.update_config(self.config_id, config)
+
+    def test_form_restores_hidden_siblings_by_branch_and_ignores_removed_cases(self):
+        child = {
+            "name": "level",
+            "type": "combobox",
+            "options": ["X", "Y"],
+        }
+        structure = {
+            "mode": {
+                "type": "combobox",
+                "options": ["A", "B"],
+                "children": {"A": child, "B": child},
+            }
+        }
+        saved = {
+            "mode": {
+                "value": "A",
+                "branches": {
+                    "A": {"level": {"value": "X"}},
+                    "B": {"level": {"value": "Y", "hidden": True}},
+                    "removed": {"level": {"value": "Y"}},
+                },
+            }
+        }
+        form = OptionFormWidget()
+        self.addCleanup(form.deleteLater)
+        form.build_from_structure(structure, saved)
+        branches = form.get_options()["mode"]["branches"]
+        self.assertEqual({"value": "Y", "hidden": True}, branches["B"]["level"])
+        self.assertEqual({"value": "X"}, branches["A"]["level"])
+        self.assertNotIn("removed", branches)
+        form.option_items["mode"].set_value("B")
+        branches = form.get_options()["mode"]["branches"]
+        self.assertEqual({"value": "Y"}, branches["B"]["level"])
+        self.assertEqual({"value": "X", "hidden": True}, branches["A"]["level"])
 
     def test_startup_persists_once_and_read_state_is_per_instance(self):
         with patch.object(
@@ -264,6 +303,27 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         service.get_task(_RESOURCE_).task_option["resource"] = "Other"
         self.assertEqual(["hidden"], options.get_visible_unread_options("t1"))
 
+    def test_unread_child_is_acknowledged_only_in_the_branch_that_added_it(self):
+        service = TaskService(self.configs, self.bus, self.interface)
+        options = OptionService(service, self.bus)
+        service.mark_options_read("t1", ["collect"])
+        self.interface["option"]["extra"] = {"cases": [{"name": "x"}]}
+        for case in self.interface["option"]["collect"]["cases"]:
+            case["option"] = ["extra"]
+        service.reload_interface(self.interface)
+        options.select_task("t1")
+        self.assertEqual(["extra"], options.get_visible_unread_options("t1"))
+        self.assertTrue(service.mark_options_read("t1", ["extra"]))
+        self.assertEqual([], options.get_visible_unread_options("t1"))
+        service.on_config_changed(self.config_id)
+        task = service.get_task("t1")
+        self.assertEqual([["collect", "No", "extra"]], task.unread_option_paths)
+        self.assertFalse(service.mark_options_read("t1", ["extra"]))
+        task.task_option["collect"]["value"] = "No"
+        self.assertEqual(["extra"], options.get_visible_unread_options("t1"))
+        self.assertTrue(service.mark_options_read("t1", ["extra"]))
+        self.assertEqual([], self.configs.get_current_config().tasks[3].unread_options)
+
     def test_hot_reload_and_bundle_switch_target_only_the_new_config(self):
         old = _interface()
         old["task"][0].pop("option")
@@ -304,7 +364,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             tasks=TaskFacade(service),
             options=OptionFacade(options),
             view_signals=signals,
-            runtime=SimpleNamespace(is_running=False),
+            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None),
             interface_api=SimpleNamespace(data=self.interface),
             select_task=options.select_task,
             update_task_checked=service.update_task_checked,

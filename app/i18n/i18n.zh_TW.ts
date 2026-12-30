@@ -973,6 +973,10 @@ You downloaded the single UI, please download the resource file from the corresp
     <context>
         <name>BundleInterface</name>
         <message>
+            <source>Close</source>
+            <translation>關閉</translation>
+        </message>
+        <message>
             <source>Open update log</source>
             <translation type="vanished">開啟更新記錄</translation>
         </message>
@@ -3041,6 +3045,10 @@ Supported controllers in the current resource: {controllers}</source>
     </context>
     <context>
         <name>MultiResourceUpdate</name>
+        <message>
+            <source>Resource bundle is in use. Stop tasks and previews before updating.</source>
+            <translation>資源包正在使用中，請先停止相關任務並關閉預覽再更新</translation>
+        </message>
         <message>
             <location filename="../utils/update.py" line="2630" />
             <source>Checking for updates...</source>
@@ -5222,6 +5230,18 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>Local update package ready</source>
             <translation>本機更新套件已就緒</translation>
         </message>
+        <message>
+            <source>Start monitoring automatically</source>
+            <translation>自動開啟監控</translation>
+        </message>
+        <message>
+            <source>Show a live preview after a task connects to the device.</source>
+            <translation>任務連線到裝置後顯示即時預覽。</translation>
+        </message>
+        <message>
+            <source>Preview frames per second shared by all views of this device.</source>
+            <translation>此裝置的所有預覽共用同一擷取幀率。</translation>
+        </message>
     </context>
     <context>
         <name>RunRuleConfigWidget</name>
@@ -5704,6 +5724,10 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>TaskFlowRunner</name>
         <message>
+            <source>Resource update in progress. Try again when it finishes.</source>
+            <translation>資源包正在更新，請在更新完成後重試</translation>
+        </message>
+        <message>
             <location filename="../core/runner/task_flow.py" line="571" />
             <source>Resource or controller not initialized</source>
             <translation>資源或控制器未初始化</translation>
@@ -5892,7 +5916,7 @@ You can copy the detailed stack trace below and report it to the developer.</sou
         </message>
         <message>
             <source>Task Flow Completed</source>
-            <translation type="vanished">任務流程完成</translation>
+            <translation>任務流程已完成</translation>
         </message>
         <message>
             <location filename="../core/runner/task_flow.py" line="1607" />
@@ -6434,6 +6458,154 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Linux controller connected successfully</source>
             <translation>Linux 控制器連線成功</translation>
         </message>
+        <message>
+            <source>Failed to send notification</source>
+            <translation>通知傳送失敗</translation>
+        </message>
+        <message>
+            <source>Task '{}' failed.</source>
+            <translation>任務「{}」失敗。</translation>
+        </message>
+        <message>
+            <source>Task flow cancelled</source>
+            <translation>任務流程已取消</translation>
+        </message>
+        <message>
+            <source>Connecting to device</source>
+            <translation>正在連線到裝置</translation>
+        </message>
+        <message>
+            <source>Waiting for device · {}s</source>
+            <translation>等待裝置連線 · {} 秒</translation>
+        </message>
+        <message>
+            <source>Configuration is already in use</source>
+            <translation>設定正由其他任務使用</translation>
+        </message>
+        <message>
+            <source>Device is in use by another task or preview</source>
+            <translation>裝置正由其他任務或監控使用</translation>
+        </message>
+        <message>
+            <source>Resource hash differs from the declared value</source>
+            <translation>資源雜湊值與宣告不符</translation>
+        </message>
+        <message>
+            <source>No tasks to run</source>
+            <translation>沒有可執行的任務</translation>
+        </message>
+        <message>
+            <source>No screenshot available for this notification</source>
+            <translation>此通知沒有可用的截圖</translation>
+        </message>
+        <message>
+            <source>This controller requires administrator privileges</source>
+            <translation>目前的控制器需要系統管理員權限</translation>
+        </message>
+        <message>
+            <source>All tasks skipped</source>
+            <translation>已略過所有任務</translation>
+        </message>
+        <message>
+            <source>Post-run action failed</source>
+            <translation>執行完成後的操作失敗</translation>
+        </message>
+        <message>
+            <source>Next configuration is missing or busy</source>
+            <translation>接續設定不存在或使用中</translation>
+        </message>
+        <message>
+            <source>Run rule notification</source>
+            <translation>任務條件通知</translation>
+        </message>
+        <message>
+            <source>Cannot identify this run's device. Leaving it open.</source>
+            <translation>無法判斷本次裝置，已略過關閉操作</translation>
+        </message>
+        <message>
+            <source>Cannot verify the target. Leaving it open.</source>
+            <translation>無法確認關閉目標，已略過關閉操作</translation>
+        </message>
+        <message>
+            <source>Timed out waiting for the device to close</source>
+            <translation>等待裝置關閉逾時</translation>
+        </message>
+        <message>
+            <source>Device is in use. Leaving it open.</source>
+            <translation>裝置使用中，已略過關閉操作</translation>
+        </message>
+        <message>
+            <source>No program specified for the post-run action</source>
+            <translation>未指定執行完成後的程式路徑</translation>
+        </message>
+        <message>
+            <source>Post-run program exited with code {}</source>
+            <translation>完成後程式的結束代碼為 {}</translation>
+        </message>
+        <message>
+            <source>Timed out waiting for notifications</source>
+            <translation>等待傳送通知逾時</translation>
+        </message>
+        <message>
+            <source>Another task or preview is active. Skipped exit or shutdown.</source>
+            <translation>其他任務或監控仍在執行，已略過結束或關機</translation>
+        </message>
+        <message>
+            <source>No next configuration selected</source>
+            <translation>未選擇接續設定</translation>
+        </message>
+        <message>
+            <source>Skipped by run rule</source>
+            <translation>依執行規則略過</translation>
+        </message>
+        <message>
+            <source>Task cancelled</source>
+            <translation>任務已取消</translation>
+        </message>
+        <message>
+            <source>Agent stopped unexpectedly</source>
+            <translation>Agent 異常結束</translation>
+        </message>
+        <message>
+            <source>Agent entry script is missing</source>
+            <translation>找不到 Agent 入口指令碼</translation>
+        </message>
+        <message>
+            <source>Agent identifier is already in use</source>
+            <translation>Agent 識別碼使用中</translation>
+        </message>
+        <message>
+            <source>Failed to connect to the Agent</source>
+            <translation>無法連線至 Agent</translation>
+        </message>
+        <message>
+            <source>Reconnecting after a cached image error</source>
+            <translation>讀取快取影像失敗，正在重新連線</translation>
+        </message>
+        <message>
+            <source>Device settings changed. Close the preview and reconnect.</source>
+            <translation>裝置設定已變更，請先關閉預覽再重新連線。</translation>
+        </message>
+        <message>
+            <source>Cannot save the task's run history</source>
+            <translation>無法儲存任務執行紀錄</translation>
+        </message>
+        <message>
+            <source>Could not save the detected device settings</source>
+            <translation>無法儲存偵測到的裝置設定</translation>
+        </message>
+        <message>
+            <source>Failed to capture a screenshot</source>
+            <translation>裝置截圖失敗</translation>
+        </message>
+        <message>
+            <source>The requested starting task is missing. Starting from the first task.</source>
+            <translation>找不到指定的起始任務，將從頭執行。</translation>
+        </message>
+        <message>
+            <source>Execution aborted</source>
+            <translation>任務執行中止</translation>
+        </message>
     </context>
     <context>
         <name>TaskInterface</name>
@@ -6589,6 +6761,10 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     </context>
     <context>
         <name>Update</name>
+        <message>
+            <source>Resource bundle is in use. Stop tasks and previews before updating.</source>
+            <translation>資源包正在使用中，請先停止相關任務並關閉預覽再更新</translation>
+        </message>
         <message>
             <location filename="../utils/update.py" line="1415" />
             <location filename="../utils/update.py" line="1508" />

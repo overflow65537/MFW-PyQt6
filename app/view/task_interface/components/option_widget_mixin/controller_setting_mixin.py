@@ -1,4 +1,4 @@
-from typing import Dict, Any, Type
+from typing import Dict, Any, Type, TYPE_CHECKING
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout
 from PySide6.QtGui import QIntValidator
 from PySide6.QtCore import QTimer
@@ -16,7 +16,8 @@ from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.utils.gpu_cache import gpu_cache
 from app.utils.logger import logger
 from app.common.config import cfg
-from app.core.core import ServiceCoordinator
+if TYPE_CHECKING:
+    from app.desktop.coordinator import ServiceCoordinator
 from app.widget.path_line_edit import PathLineEdit
 from app.view.task_interface.components.option_widget_mixin.device_finder_widget import (
     DeviceFinderWidget,
@@ -554,7 +555,7 @@ class ControllerSettingWidget(QWidget):
 
     def __init__(
         self,
-        service_coordinator: ServiceCoordinator,
+        service_coordinator: "ServiceCoordinator",
         parent_layout: QVBoxLayout,
         parent=None,
     ):

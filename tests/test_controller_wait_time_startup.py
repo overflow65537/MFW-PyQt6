@@ -8,26 +8,22 @@ from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from app.common.constants import _CONTROLLER_
-from app.core.item import CoreSignalBus, RunnerEvents, TaskItem
-from app.core.runner.task_flow import TaskFlowRunner
-from app.core.service.i18n_service import I18nService
-from app.core.service.option_service import OptionService
+from app.core.item import TaskItem
+from app.desktop.signals import EditorSignals
+from pathlib import Path
+from app.core.device.connection import Connector
+from app.core.plan import DeviceSpec
+from app.desktop.option_service import OptionService
 from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
     ControllerSettingWidget,
 )
 
 WIN32 = "Win32-Window"
 ANDROID = "Android"
-
-
-class _Signal:
-    def __init__(self):
-        self.connect = Mock()
 
 
 class _FakeTaskService:
@@ -87,7 +83,7 @@ class ControllerWaitTimePersistenceTests(unittest.TestCase):
             task_option=task_option,
         )
         task_service = _FakeTaskService(task, interface)
-        service = OptionService(task_service, CoreSignalBus())
+        service = OptionService(task_service, EditorSignals())
         service.select_task(_CONTROLLER_)
         coordinator = SimpleNamespace(
             interface_api=SimpleNamespace(data=interface),
@@ -174,26 +170,12 @@ class PollConnectStartupDelayTests(unittest.IsolatedAsyncioTestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        source_i18n = I18nService(language="zh_cn")
-        task_service = SimpleNamespace(
-            interface={},
-            builtin_task_loader=SimpleNamespace(i18n_service=source_i18n),
-            get_tasks=Mock(return_value=[]),
-            update_task=Mock(return_value=True),
+        self.events = []
+        self.runner = Connector(
+            DeviceSpec(Path.cwd(), {"name": "PC", "type": "Win32"}, {}, {"name": "R"}),
+            Mock(),
+            lambda kind, **data: self.events.append((kind, data)),
         )
-        maafw = SimpleNamespace(
-            callback=_Signal(),
-            custom_info=_Signal(),
-            agent_info=_Signal(),
-        )
-        self.runner = TaskFlowRunner(
-            task_service=task_service,
-            config_service=SimpleNamespace(),
-            runner_events=RunnerEvents(),
-            maafw=maafw,
-        )
-        self.logs: list[tuple[str, str]] = []
-        self.runner.log_output.connect(lambda level, text: self.logs.append((level, text)))
 
     async def test_first_attempt_happens_after_initial_startup_grace(self):
         started = time.monotonic()
@@ -203,16 +185,13 @@ class PollConnectStartupDelayTests(unittest.IsolatedAsyncioTestCase):
             attempt_times.append(time.monotonic() - started)
             return True
 
-        ok = await self.runner._poll_connect(
-            2, "waiting for program start...", connect, retry_interval=3
-        )
+        self.runner.options["wait_time"] = 2
+        ok = await self.runner._poll(connect, retry_interval=3)
 
         self.assertTrue(ok)
         self.assertEqual(1, len(attempt_times))
         self.assertGreaterEqual(attempt_times[0], 1.8)
-        self.assertTrue(
-            any("waiting for program start...2 seconds" in text for _, text in self.logs)
-        )
+        self.assertIn(("device_waiting", {"seconds": 2}), self.events)
 
     async def test_failed_attempt_after_grace_is_retried_until_success(self):
         started = time.monotonic()
@@ -222,9 +201,8 @@ class PollConnectStartupDelayTests(unittest.IsolatedAsyncioTestCase):
             attempt_times.append(time.monotonic() - started)
             return len(attempt_times) >= 2
 
-        ok = await self.runner._poll_connect(
-            3, "waiting for program start...", connect, retry_interval=1
-        )
+        self.runner.options["wait_time"] = 3
+        ok = await self.runner._poll(connect, retry_interval=1)
 
         self.assertTrue(ok)
         self.assertEqual(2, len(attempt_times))

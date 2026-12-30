@@ -1,0 +1,11 @@
+numpy
+# 6.0 起 MaaAgent 协议升到 9，第三方 agent 需使用匹配的 MaaFw 版本
+MaaFw>=6.0.0,<7
+psutil
+pywin32; sys_platform == "win32"
+cryptography
+pillow
+json-with-comments
+croniter
+# 遥测通过独立 Client 和 start_transaction 驱动，使用 2.x 的跟踪接口
+sentry-sdk>=2.73,<3

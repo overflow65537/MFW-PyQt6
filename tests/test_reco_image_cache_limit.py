@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import call, patch
 
 from maa.tasker import Tasker
 
 from app.common.config import cfg
-from app.core.runner.maafw import MaaFW, apply_reco_image_cache_limit
+from app.core.runner.maafw import apply_reco_image_cache_limit
 
 
 class RecoImageCacheLimitTests(unittest.TestCase):
@@ -23,75 +22,67 @@ class RecoImageCacheLimitTests(unittest.TestCase):
 
     def test_positive_limit_sets_bytes(self):
         with (
-            patch.object(cfg, "get", return_value=128),
             patch.object(
                 Tasker, "set_reco_image_cache_bytes", return_value=True
             ) as setter,
         ):
-            result = apply_reco_image_cache_limit()
+            result = apply_reco_image_cache_limit(128)
 
         self.assertTrue(result)
         setter.assert_called_once_with(128 * 1024 * 1024)
 
-    def test_zero_limit_does_not_call_native(self):
+    def test_zero_limit_clears_previous_limit(self):
         with (
-            patch.object(cfg, "get", return_value=0),
             patch.object(
                 Tasker, "set_reco_image_cache_bytes", return_value=True
             ) as setter,
         ):
-            result = apply_reco_image_cache_limit()
+            result = apply_reco_image_cache_limit(0)
 
-        self.assertIsNone(result)
-        setter.assert_not_called()
+        self.assertTrue(result)
+        setter.assert_called_once_with(0)
 
-    def test_invalid_limit_treated_as_unlimited(self):
+    def test_invalid_limit_is_ignored(self):
         with (
-            patch.object(cfg, "get", return_value="not-a-number"),
             patch.object(
                 Tasker, "set_reco_image_cache_bytes", return_value=True
             ) as setter,
         ):
-            result = apply_reco_image_cache_limit()
+            result = apply_reco_image_cache_limit("not-a-number")
 
         self.assertIsNone(result)
         setter.assert_not_called()
 
     def test_native_failure_logs_warning(self):
         with (
-            patch.object(cfg, "get", return_value=512),
             patch.object(Tasker, "set_reco_image_cache_bytes", return_value=False),
             patch("app.core.runner.maafw.logger.warning") as warning,
         ):
-            result = apply_reco_image_cache_limit()
+            result = apply_reco_image_cache_limit(512)
 
         self.assertFalse(result)
         warning.assert_called_once()
 
-    def test_init_tasker_applies_limit_when_creating_tasker(self):
-        runtime = MaaFW.__new__(MaaFW)
-        runtime._lifecycle_lock = threading.RLock()
-        runtime.tasker = None
-        runtime.maa_context_sink = None
-        runtime._embedded_context_sinks = []
-        runtime._embedded_tasker_sinks = []
-        runtime.maa_tasker_sink = None
-        runtime.resource = object()
-        runtime.controller = object()
-        fake_tasker = Mock()
+    def test_only_toolkit_initialization_is_once_per_process(self):
+        from pathlib import Path
+
+        from app.core.runner import maafw
 
         with (
-            patch("app.core.runner.maafw.Tasker", return_value=fake_tasker),
-            patch("app.core.runner.maafw.apply_reco_image_cache_limit") as apply_limit,
+            patch.object(maafw, "_initialized", False),
+            patch.object(maafw, "_cache_limit_mb", 0),
+            patch.object(maafw, "_save_draw", None),
+            patch.object(maafw.Toolkit, "init_option") as init,
+            patch.object(maafw.Tasker, "set_stdout_level"),
+            patch.object(maafw.Tasker, "set_save_draw", return_value=True) as draw,
+            patch.object(
+                maafw, "apply_reco_image_cache_limit", return_value=True
+            ) as limit,
         ):
-            result = runtime._init_tasker()
-
-        self.assertIs(fake_tasker, result)
-        apply_limit.assert_called_once_with()
-        fake_tasker.bind.assert_called_once_with(
-            runtime.resource, runtime.controller
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+            maafw.configure_process(Path("."), 512, True)
+            maafw.configure_process(Path("."), 512, True)
+            maafw.configure_process(Path("."), 128)
+            maafw.configure_process(Path("."), 0)
+        init.assert_called_once()
+        self.assertEqual([call(512), call(128), call(0)], limit.call_args_list)
+        self.assertEqual([call(True), call(False)], draw.call_args_list)

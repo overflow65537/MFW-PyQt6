@@ -6,7 +6,9 @@ from typing import Optional, Union
 from cryptography.fernet import Fernet
 from cryptography.fernet import InvalidToken
 
-from app.utils.logger import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 APP_NAME = "MFW-ChainFlow Assistant"
 

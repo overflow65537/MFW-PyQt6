@@ -106,6 +106,11 @@ def _detect_default_home_cover_image() -> str:
 class Config(QConfig):
     """Application configuration container."""
 
+    def save(self):
+        from app.core.config.settings import save_preferences
+
+        save_preferences(self._cfg.file, self._cfg.toDict())
+
     class LanguageSerializer(ConfigSerializer):
         """序列化 Language 枚举，方便写入/读取 settting."""
 
@@ -199,9 +204,10 @@ class Config(QConfig):
     )
 
     # ===== 任务设置 =====
+    monitor_auto_start = ConfigItem("Task", "monitor_auto_start", True, BoolValidator())
     monitor_capture_fps = RangeConfigItem(
         "Task", "monitor_capture_fps", 30, RangeValidator(1, 120)
-    )  # 监控截图帧率（独立控制器连接，类型跟随主配置）
+    )  # 同一配置的监控订阅共享截图帧率
     reco_image_cache_limit_mb = RangeConfigItem(
         "Task", "reco_image_cache_limit_mb", 0, RangeValidator(0, 4096)
     )  # 每个 Tasker 的识别图缓存字节上限（MB），0 表示不限制
@@ -367,6 +373,9 @@ class Config(QConfig):
 cfg = Config()
 cfg.themeMode.value = Theme.AUTO
 qconfig.load("config/config.json", cfg)
+# Fluent setting cards call the library singleton directly. Use the same locked
+# merge as cfg.set() so a preferences edit cannot discard a Core confirmation.
+qconfig.save = cfg.save
 
 
 def _parse_defaults_apple_languages(output: str) -> list[str]:

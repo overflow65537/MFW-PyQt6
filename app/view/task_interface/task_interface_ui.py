@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.list_tool_bar_widget import (
     TaskListToolBarWidget,

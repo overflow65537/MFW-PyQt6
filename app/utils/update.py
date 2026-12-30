@@ -22,31 +22,28 @@ MFW-ChainFlow Assistant 更新单元
 作者:overflow65537
 """
 
-from PySide6.QtCore import QThread, SignalInstance, QObject, Signal
-from enum import Enum
-from datetime import datetime
+from PySide6.QtCore import QThread, SignalInstance, Signal
 from time import perf_counter
 import requests
 from requests import Response, HTTPError
 import jsonc
 import os
-import re
 import shutil
 import sys
 import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from typing import Any, Callable, Dict, Literal, Optional, TYPE_CHECKING, cast
-from urllib.parse import unquote, urlparse
 
 import platform
 
 if TYPE_CHECKING:
-    from app.core.core import ServiceCoordinator
-    from app.common.config import QConfig
+    from app.desktop.coordinator import ServiceCoordinator
 
 from app.utils.logger import logger
 from app.common.config import cfg, Config
+from app.core.config.locks import ConfigBusy, bundle_lock
 from app.utils.crypto import crypto_manager
 from app.utils.release_notes import ensure_release_note
 from app.utils.network_error_helper import (
@@ -57,17 +54,14 @@ from app.utils.network_error_helper import (
     normalize_network_error,
 )
 from app.common.signal_bus import signalBus
-from app.core.core import ServiceCoordinator
+from app.desktop.coordinator import ServiceCoordinator
 from app.utils.archive_seven import (
     extract_7z_filtered_tree,
     import_py7zr,
     path_readable_by_py7zr,
 )
 from app.utils.local_update import (
-    local_update_package_dir,
-    path_is_update_archive_readable,
     path_is_zip_backed_archive,
-    stage_local_update_package,
     write_local_update_metadata,
 )
 from hotfix_extract import (
@@ -112,7 +106,9 @@ def collect_hotfix_resource_dirs(
         if not isinstance(resource, dict):
             continue
         paths = resource.get("path", [])
-        if isinstance(paths, list):
+        if isinstance(paths, str):
+            _try_add(paths)
+        elif isinstance(paths, list):
             for item in paths:
                 _try_add(item)
 
@@ -120,7 +116,9 @@ def collect_hotfix_resource_dirs(
         if not isinstance(controller, dict):
             continue
         attach_paths = controller.get("attach_resource_path", [])
-        if isinstance(attach_paths, list):
+        if isinstance(attach_paths, str):
+            _try_add(attach_paths)
+        elif isinstance(attach_paths, list):
             for item in attach_paths:
                 _try_add(item)
 
@@ -130,6 +128,7 @@ def collect_hotfix_resource_dirs(
 # region 更新
 class BaseUpdate(QThread):
     service_coordinator: Optional[ServiceCoordinator]
+    bundle_path: str | None = None
     stop_flag = False
     channel_map = {0: "stable", 1: "beta", 2: "alpha"}
 
@@ -494,94 +493,9 @@ class BaseUpdate(QThread):
         try:
             shutil.copytree(src, dst, dirs_exist_ok=True)
             return True
-        except Exception as e:
+        except Exception:
             logger.exception(f"移动文件时出错{src} -> {dst}")
             return False
-
-    def _backup_file(self, target: Path, backup_target: Path) -> None:
-        backup_target.parent.mkdir(parents=True, exist_ok=True)
-        if backup_target.exists():
-            if backup_target.is_dir():
-                shutil.rmtree(backup_target)
-            else:
-                backup_target.unlink()
-        shutil.copy2(target, backup_target)
-        target.unlink()
-
-    def _backup_directory(self, target: Path, backup_target: Path) -> None:
-        backup_target.parent.mkdir(parents=True, exist_ok=True)
-        if backup_target.exists():
-            shutil.rmtree(backup_target)
-        shutil.copytree(target, backup_target)
-        shutil.rmtree(target)
-
-    def _cleanup_targets(self, project_path: Path, relatives: list[Path]) -> None:
-        for relative in sorted(relatives, key=lambda rel: len(rel.parts), reverse=True):
-            target = project_path / relative
-            if target.exists():
-                try:
-                    if target.is_dir():
-                        shutil.rmtree(target)
-                    else:
-                        target.unlink()
-                except Exception as cleanup_err:
-                    logger.warning(f"恢复进程时清理 {target} 失败: {cleanup_err}")
-
-    def _restore_from_backup(self, project_path: Path, backup_root: Path) -> None:
-        if not backup_root.exists():
-            return
-        project_path.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copytree(backup_root, project_path, dirs_exist_ok=True)
-        except Exception as restore_err:
-            logger.exception(f"备份恢复失败: {restore_err}")
-
-    def _backup_model_dir(self, project_path: Path) -> Path | None:
-        """
-        备份项目内的 model 目录到临时位置，用于全量覆盖前的保留。
-        """
-        model_dir = project_path / "model"
-        if not model_dir.exists() or not model_dir.is_dir():
-            return None
-        try:
-            backup_root = Path.cwd() / "update"
-            backup_root.mkdir(parents=True, exist_ok=True)
-            backup_dir = backup_root / ".model_backup"
-            if backup_dir.exists():
-                shutil.rmtree(backup_dir)
-            shutil.copytree(model_dir, backup_dir, dirs_exist_ok=True)
-            logger.info("已备份 model 目录到临时位置: %s", backup_dir)
-            return backup_dir
-        except Exception as backup_err:
-            logger.warning("备份 model 目录失败: %s", backup_err)
-            return None
-
-    def _restore_model_dir(self, project_path: Path, backup_dir: Path | None) -> None:
-        """
-        将备份的 model 目录还原到项目路径，若备份不存在则忽略。
-        """
-        if not backup_dir or not backup_dir.exists():
-            return
-        target = project_path / "model"
-        try:
-            if target.exists():
-                shutil.rmtree(target)
-            shutil.copytree(backup_dir, target, dirs_exist_ok=True)
-            logger.info("已将 model 目录恢复到: %s", target)
-        except Exception as restore_err:
-            logger.warning("恢复 model 目录失败: %s", restore_err)
-
-    def _cleanup_paths(self, paths: list[Path]) -> None:
-        for path in paths:
-            if not path.exists():
-                continue
-            try:
-                if path.is_dir():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink()
-            except Exception as cleanup_err:
-                logger.warning(f"清理 {path} 时失败: {cleanup_err}")
 
     def _cleanup_update_artifacts(
         self, download_dir: Path, zip_file_path: Path
@@ -617,14 +531,6 @@ class BaseUpdate(QThread):
         except Exception as exc:
             logger.warning("记录更新元数据失败: %s", exc)
 
-    def _is_under_any(self, relative: Path, parents: list[Path]) -> bool:
-        for parent in parents:
-            if len(parent.parts) > len(relative.parts):
-                continue
-            if relative.parts[: len(parent.parts)] == parent.parts:
-                return True
-        return False
-
     def remove_temp_files(self, *paths):
         for path in paths:
             if os.path.isdir(path):
@@ -639,7 +545,7 @@ class BaseUpdate(QThread):
                 return ""
             decrypted = crypto_manager.decrypt_payload(cdk_encrypted)
             return decrypted.decode("utf-8")
-        except Exception as e:
+        except Exception:
             logger.exception("获取ckd失败")
             return ""
 
@@ -865,7 +771,7 @@ class BaseUpdate(QThread):
 
     def clear_change(self, target_path):
         # 清理旧文件
-        bundle_path = self._get_bundle_path()
+        bundle_path = self.bundle_path
         if not bundle_path:
             logger.error("无法获取 bundle 路径，无法执行清理操作")
             return {
@@ -904,36 +810,12 @@ class BaseUpdate(QThread):
                 logger.warning("未找到 changes.json 文件,执行全部清理")
                 shutil.rmtree(bundle_path)
 
-        except Exception as e:
+        except Exception:
             logger.exception("清理旧文件时发生错误")
             return {
                 "status": "failed_info",
                 "msg": self.tr("Failed to clean up temporary files"),
             }
-
-    def _get_bundle_path(self) -> str | None:
-        """安全获取当前 bundle 路径"""
-        if not self.service_coordinator:
-            logger.error("service_coordinator 未初始化")
-            return None
-        try:
-            config = self.service_coordinator.configs.get_current_config()
-            bundle_path = (
-                self.service_coordinator.configs.get_bundle_path_for_config(
-                    config
-                )
-                or ""
-            )
-            if not bundle_path:
-                logger.error("未能获取当前 bundle 路径")
-                return None
-            return bundle_path
-        except FileNotFoundError as e:
-            logger.warning(f"当前 bundle 配置不存在: {e}")
-            return None
-        except Exception as e:
-            logger.error(f"获取 bundle 路径失败: {e}")
-            return None
 
     @staticmethod
     def _resolve_bundle_base(bundle_path: str | Path) -> Path:
@@ -942,42 +824,8 @@ class BaseUpdate(QThread):
             base = Path.cwd() / base
         return base.resolve()
 
-    def _backup_hotfix_resource_dirs(
-        self,
-        bundle_base: Path,
-        resource_backup_dir: Path,
-        resource_backups: list[tuple[Path, Path]],
-    ) -> None:
-        """备份资源目录并删除其下 pipeline，供热更新覆盖前使用。"""
-        resource_backup_dir.mkdir(parents=True, exist_ok=True)
-        resource_dirs = collect_hotfix_resource_dirs(self.interface or {}, bundle_base)
-        resource_backups.clear()
-        for resource_path in resource_dirs:
-            backup_target = resource_backup_dir / resource_path.name
-            try:
-                if backup_target.is_dir():
-                    shutil.rmtree(backup_target)
-                shutil.copytree(str(resource_path), str(backup_target))
-                logger.debug("[步骤5] 已备份资源目录: %s", resource_path)
-                resource_backups.append((resource_path, backup_target))
-
-                pipeline_path = resource_path / "pipeline"
-                if pipeline_path.exists():
-                    shutil.rmtree(str(pipeline_path))
-                    logger.debug(
-                        "[步骤5] 已删除旧 pipeline 目录: %s", pipeline_path
-                    )
-            except Exception as backup_err:
-                logger.exception(
-                    "[步骤5] 备份或清理资源目录时出错: %s -> %s",
-                    resource_path,
-                    backup_err,
-                )
-                raise
-
-
     def _read_local_update_flag(self) -> str | None:
-        bundle_path = self._get_bundle_path()
+        bundle_path = self.bundle_path
         if not bundle_path:
             return None
         setting = read_cfa_setting(bundle_path)
@@ -1132,6 +980,7 @@ class Update(BaseUpdate):
         interface: dict[str, Any],
         force_full_download: bool = False,
         *,
+        bundle_path: str | None = None,
         check_only: bool = False,
         suppress_info_bar: bool = False,
     ):
@@ -1149,6 +998,7 @@ class Update(BaseUpdate):
             info_bar_signal: 信息栏信号
             interface: 接口配置字典，包含项目信息（name, version, github/url, mirrorchyan_rid 等）
             force_full_download: 是否强制完整下载
+            bundle_path: 与 interface 一起确定的目标目录。仅检查时可省略。
             check_only: 是否仅检查更新
             suppress_info_bar: 是否抑制 InfoBar（批量更新时由上层汇总提示）
         """
@@ -1158,6 +1008,7 @@ class Update(BaseUpdate):
         self.progress_signal = progress_signal
         self.info_bar_signal = info_bar_signal
         self.force_full_download = force_full_download
+        self.bundle_path = bundle_path
         self.check_only = check_only
         self.suppress_info_bar = suppress_info_bar
         self._last_check_error: str | None = None
@@ -1471,10 +1322,6 @@ class Update(BaseUpdate):
         正常更新流程：检查更新、下载更新包并执行热更新/重启流程。
         """
         self.stop_flag = False
-        deleted_backups: list[tuple[Path, Path]] = []
-        # 资源目录热更新时使用的备份信息，用于异常时整体回滚
-        resource_backup_dir: Path | None = None
-        resource_backups: list[tuple[Path, Path]] = []
 
         try:
             if not self.service_coordinator:
@@ -1608,121 +1455,111 @@ class Update(BaseUpdate):
             if not hotfix:
                 logger.info("[步骤3] 热更新标志位仍不匹配，转向补丁准备流程")
                 return self._stop_with_notice(2)
-            logger.info("[步骤4] 开始执行热更新，准备解压更新包...")
-            self._emit_info_bar("info", self.tr("Applying hotfix..."))
-
-            logger.debug("[步骤4] 解压更新包到 hotfix 目录")
-            hotfix_dir = Path.cwd() / "hotfix"
-            hotfix_root = self.extract_zip(
-                zip_file_path, hotfix_dir, classic_archives_only=True
-            )
-            if not hotfix_root:
-                logger.error("[步骤4] 解压更新包失败")
-                return self._stop_with_notice(2)
-            logger.info("[步骤4] 更新包解压完成: %s", hotfix_root)
-
             # 获取 bundle 路径
-            bundle_path = self._get_bundle_path()
+            bundle_path = self.bundle_path
             if not bundle_path:
                 logger.warning("[步骤4] Bundle 配置不存在，跳过热更新")
                 return self._stop_with_notice(2)
-            bundle_path_obj = Path(bundle_path)
-            logger.debug("[步骤4] Bundle 路径: %s", bundle_path_obj)
-
-            logger.info("[步骤5] 使用安全覆盖模式进行热更新")
-            project_path = bundle_path_obj
-            if not hotfix_root or not hotfix_root.exists():
-                logger.error("[步骤5] hotfix 目录不存在，无法覆盖")
-                return self._stop_with_notice(2)
-
-            # 备份 resource.path 与 controller.attach_resource_path，并清理 pipeline
-            resource_backup_dir = Path.cwd() / "backup" / "resource"
-            bundle_base = self._resolve_bundle_base(project_path)
-            self._backup_hotfix_resource_dirs(
-                bundle_base, resource_backup_dir, resource_backups
-            )
-
-            logger.info("[步骤5] 开始覆盖项目目录: %s", project_path)
-            # 允许目标目录已存在（Python 3.8+ 支持 dirs_exist_ok）
-            # 这样在 bundle 目录本身已存在时不会因 WinError 183 直接失败
-            shutil.copytree(hotfix_root, project_path, dirs_exist_ok=True)
-
-            if not extract_agent_folder_from_archive(zip_file_path, project_path):
-                logger.error("[步骤5] 提取 agent 目录失败")
-                raise RuntimeError("failed to extract agent folder")
-
-            interface_path = [
-                bundle_path_obj / "interface.jsonc",
-                bundle_path_obj / "interface.json",
-            ]
-            if sync_interface_after_hotfix(
-                interface_path,
-                str(self.latest_update_version or ""),
-                bundle_path_obj,
-            ):
-                logger.info("[步骤5] interface 配置同步完毕")
-            # 步骤5: 完成
-            logger.info("[步骤5] 热更新成功完成!")
-            logger.info("=" * 50)
-            self._emit_info_bar("success", self.tr("Update applied successfully"))
-            self._cleanup_update_artifacts(download_dir, zip_file_path)
-            # 触发服务协调器重新初始化
-            signalBus.coordinator_reinit_requested.emit()
-            self.stop_signal.emit(1)
-
-        except Exception as e:
-            # 资源目录异常回滚
-            if resource_backups:
-                logger.warning("[步骤5] 更新失败，正在恢复资源备份目录...")
-                for original_path, backup_path in reversed(resource_backups):
-                    try:
-                        if not backup_path.exists():
-                            continue
-                        # 清理已被部分覆盖/删除的原目录
-                        if original_path.exists():
-                            if original_path.is_file():
-                                original_path.unlink()
-                            else:
-                                shutil.rmtree(original_path)
-                        # 使用备份进行还原
-                        if backup_path.is_dir():
-                            shutil.copytree(backup_path, original_path)
-                        else:
-                            original_path.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(backup_path, original_path)
-                        logger.debug("[步骤5] 已恢复资源目录: %s", original_path)
-                    except Exception as restore_err:
-                        logger.exception(
-                            "[步骤5] 恢复资源目录失败: %s -> %s",
-                            original_path,
-                            restore_err,
-                        )
-                resource_backups.clear()
-
-            if deleted_backups:
-                logger.warning("[步骤5] 更新失败，正在恢复已删除文件...")
-                for original_path, backup_path in reversed(deleted_backups):
-                    try:
-                        if backup_path.exists():
-                            original_path.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(backup_path, original_path)
-                            logger.debug("[步骤5] 已恢复文件: %s", original_path)
-                    except Exception as restore_err:
-                        logger.exception(
-                            "[步骤5] 恢复文件失败: %s -> %s",
-                            original_path,
-                            restore_err,
-                        )
-                deleted_backups.clear()
-            logger.exception("更新过程中出现错误: %s", e)
+            self._apply_hotfix(Path(bundle_path), zip_file_path, download_dir)
+        except Exception as exc:
+            logger.exception("更新过程中出现错误: %s", exc)
             self._stop_with_notice(0, "error", self.tr("Failed to update"))
-        finally:
-            # 清理资源备份目录
-            if resource_backup_dir and resource_backup_dir.exists():
+
+    def _apply_hotfix(self, project_path: Path, archive: Path, download_dir: Path) -> None:
+        """两个更新入口共用同一段互斥区，完成回滚后才允许新的运行读取资源。"""
+        bundle = self._resolve_bundle_base(project_path)
+        try:
+            with (
+                bundle_lock(bundle, update=True),
+                TemporaryDirectory(prefix="mfw-hotfix-", ignore_cleanup_errors=True) as work,
+            ):
+                self._emit_info_bar("info", self.tr("Applying hotfix..."))
+                root = self.extract_zip(
+                    archive, Path(work) / "staged", classic_archives_only=True
+                )
+                if not root or not root.is_dir():
+                    return self._stop_with_notice(2)
+                if not extract_agent_folder_from_archive(archive, root):
+                    raise RuntimeError("failed to extract agent folder")
+                self._install_hotfix(bundle, root, Path(work) / "backup")
+        except ConfigBusy:
+            message = self.tr(
+                "Resource bundle is in use. Stop tasks and previews before updating."
+            )
+            logger.warning("%s: %s", message, bundle)
+            self._last_check_error = message
+            return self._stop_with_notice(0, "warning", message)
+
+        self._cleanup_update_artifacts(download_dir, archive)
+        self._emit_info_bar("success", self.tr("Update applied successfully"))
+        signalBus.coordinator_reinit_requested.emit()
+        self.stop_signal.emit(1)
+
+    def _install_hotfix(self, bundle: Path, staged: Path, backup: Path) -> None:
+        """备份会整体替换的目录及其余覆盖文件，保留未参与更新的本地文件。"""
+        replacements = [
+            path / "pipeline"
+            for path in collect_hotfix_resource_dirs(self.interface, bundle)
+        ]
+        if (staged / "agent").is_dir():
+            replacements.append(bundle / "agent")
+        interfaces = [bundle / "interface.jsonc", bundle / "interface.json"]
+        targets = set(interfaces)
+        targets.update(
+            bundle / path.relative_to(staged) for path in staged.rglob("*") if path.is_file()
+        )
+        # 目录替换包含其下的全部文件，只备份、恢复一次。
+        directories = [
+            d for d in dict.fromkeys(replacements)
+            if not any(parent in replacements for parent in d.parents)
+        ]
+        files = [p for p in targets if not any(p.is_relative_to(d) for d in directories)]
+        originals = {}
+        for path in [*directories, *files]:
+            if not path.resolve().is_relative_to(bundle):
+                raise ValueError(f"Invalid hotfix target: {path}")
+            if not path.exists():
+                continue
+            saved = backup / path.relative_to(bundle)
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_dir():
+                shutil.copytree(path, saved)
+            else:
+                shutil.copy2(path, saved)
+            originals[path] = saved
+
+        try:
+            for directory in directories:
+                if directory.is_dir():
+                    shutil.rmtree(directory)
+            shutil.copytree(staged, bundle, dirs_exist_ok=True)
+            if not sync_interface_after_hotfix(
+                interfaces, str(self.latest_update_version or ""), bundle
+            ):
+                raise RuntimeError("failed to sync hotfix interface")
+        except Exception:
+            restore_failed = False
+            for path in [*directories, *files]:
                 try:
-                    shutil.rmtree(resource_backup_dir)
-                except Exception as cleanup_err:
-                    logger.debug("[步骤5] 清理资源备份目录失败: %s", cleanup_err)
+                    saved = originals.get(path)
+                    if saved is not None and saved.is_file():
+                        shutil.copy2(saved, path)
+                        continue
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink(missing_ok=True)
+                    if saved is not None:
+                        shutil.copytree(saved, path)
+                except OSError:
+                    restore_failed = True
+                    logger.exception("恢复热更新文件失败: %s", path)
+            if restore_failed and backup.exists():
+                # Keep the original files outside the auto-cleaned staging folder.
+                recovery = backup.parent.with_name(backup.parent.name + "-recovery")
+                backup.rename(recovery)
+                logger.error("热更新回滚未完成，原始文件已保留在 %s", recovery)
+            raise
 
     def _persist_release_note_if_missing(self, version: str | None = None) -> None:
         """把本次检查顺带拿到的更新日志正文落盘，本地已有同名日志则跳过。
@@ -2552,43 +2389,6 @@ class MultiResourceUpdate(Update):
     继承自 Update 类，重写 run 方法以使用多资源更新流程。
     """
 
-    def _get_bundle_path(self) -> str | None:
-        """根据 interface 中的 name 获取对应的 bundle 路径"""
-        if not self.service_coordinator:
-            logger.error("service_coordinator 未初始化")
-            return None
-
-        # 从 interface 中获取 bundle 名称
-        bundle_name = self.interface.get("name", "")
-        if not bundle_name:
-            logger.error("interface 中未找到 bundle 名称")
-            return None
-
-        try:
-            # 根据 bundle 名称获取 bundle 信息
-            bundle_info = self.service_coordinator.configs.get_bundle(
-                bundle_name
-            )
-            bundle_path = bundle_info.get("path", "")
-
-            if not bundle_path:
-                logger.error(f"Bundle '{bundle_name}' 没有路径信息")
-                return None
-
-            # 处理相对路径
-            bundle_path_obj = Path(bundle_path)
-            if not bundle_path_obj.is_absolute():
-                bundle_path_obj = Path.cwd() / bundle_path_obj
-
-            logger.debug(f"获取到 bundle '{bundle_name}' 的路径: {bundle_path_obj}")
-            return str(bundle_path_obj)
-        except FileNotFoundError as e:
-            logger.warning(f"Bundle '{bundle_name}' 不存在: {e}")
-            return None
-        except Exception as e:
-            logger.error(f"获取 bundle '{bundle_name}' 路径失败: {e}")
-            return None
-
     def run(self):
         """
         线程入口，使用多资源更新流程。
@@ -2616,11 +2416,6 @@ class MultiResourceUpdate(Update):
         多资源适配模式更新流程：检查更新、下载更新包并执行热更新流程。
         """
         self.stop_flag = False
-
-        deleted_backups: list[tuple[Path, Path]] = []
-        # 资源目录热更新时使用的备份信息，用于异常时整体回滚
-        resource_backup_dir: Path | None = None
-        resource_backups: list[tuple[Path, Path]] = []
 
         try:
             if not self.service_coordinator:
@@ -2697,21 +2492,8 @@ class MultiResourceUpdate(Update):
             )
             self._emit_info_bar("success", self.tr("Download complete"))
 
-            logger.info("[步骤4] 开始执行热更新，准备解压更新包...")
-            self._emit_info_bar("info", self.tr("Applying hotfix..."))
-
-            logger.debug("[步骤4] 解压更新包到 hotfix 目录")
-            hotfix_dir = Path.cwd() / "hotfix"
-            hotfix_root = self.extract_zip(
-                zip_file_path, hotfix_dir, classic_archives_only=True
-            )
-            if not hotfix_root:
-                logger.error("[步骤4] 解压更新包失败")
-                return self._stop_with_notice(2)
-            logger.info("[步骤4] 更新包解压完成: %s", hotfix_root)
-
             # 获取 bundle 路径
-            bundle_path = self._get_bundle_path()
+            bundle_path = self.bundle_path
             if not bundle_path:
                 interface_name = str(self.interface.get("name", "") or "").strip()
                 message = self.tr(
@@ -2727,102 +2509,7 @@ class MultiResourceUpdate(Update):
                 signalBus.focus_modal.emit(message)
                 self._last_check_error = message
                 return self._stop_with_notice(0, "error", message)
-            bundle_path_obj = Path(bundle_path)
-            logger.debug("[步骤4] Bundle 路径: %s", bundle_path_obj)
-
-            logger.info("[步骤5] 使用安全覆盖模式进行热更新")
-
-            project_path = bundle_path_obj
-            if not hotfix_root or not hotfix_root.exists():
-                logger.error("[步骤5] hotfix 目录不存在，无法覆盖")
-                return self._stop_with_notice(2)
-
-            # 备份 resource.path 与 controller.attach_resource_path，并清理 pipeline
-            resource_backup_dir = Path.cwd() / "backup" / "resource"
-            bundle_base = self._resolve_bundle_base(project_path)
-            self._backup_hotfix_resource_dirs(
-                bundle_base, resource_backup_dir, resource_backups
-            )
-
-            logger.info("[步骤5] 开始覆盖项目目录: %s", project_path)
-            # 允许目标目录已存在（Python 3.8+ 支持 dirs_exist_ok）
-            # 这样在 bundle 目录本身已存在时不会因 WinError 183 直接失败
-            shutil.copytree(hotfix_root, project_path, dirs_exist_ok=True)
-
-            if not extract_agent_folder_from_archive(zip_file_path, project_path):
-                logger.error("[步骤5] 提取 agent 目录失败")
-                raise RuntimeError("failed to extract agent folder")
-
-            interface_path = [
-                bundle_path_obj / "interface.jsonc",
-                bundle_path_obj / "interface.json",
-            ]
-            if sync_interface_after_hotfix(
-                interface_path,
-                str(self.latest_update_version or ""),
-                bundle_path_obj,
-            ):
-                logger.info("[步骤5] interface 配置同步完毕")
-
-            # 步骤5: 完成
-            logger.info("[步骤5] 热更新成功完成!")
-            logger.info("=" * 50)
-            self._emit_info_bar("success", self.tr("Update applied successfully"))
-            self._cleanup_update_artifacts(download_dir, zip_file_path)
-            # 触发服务协调器重新初始化
-            signalBus.coordinator_reinit_requested.emit()
-            self.stop_signal.emit(1)
-
-        except Exception as e:
-            # 资源目录异常回滚
-            if resource_backups:
-                logger.warning("[步骤5] 更新失败，正在恢复资源备份目录...")
-                for original_path, backup_path in reversed(resource_backups):
-                    try:
-                        if not backup_path.exists():
-                            continue
-                        # 清理已被部分覆盖/删除的原目录
-                        if original_path.exists():
-                            if original_path.is_file():
-                                original_path.unlink()
-                            else:
-                                shutil.rmtree(original_path)
-                        # 使用备份进行还原
-                        if backup_path.is_dir():
-                            shutil.copytree(backup_path, original_path)
-                        else:
-                            original_path.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(backup_path, original_path)
-                        logger.debug("[步骤5] 已恢复资源目录: %s", original_path)
-                    except Exception as restore_err:
-                        logger.exception(
-                            "[步骤5] 恢复资源目录失败: %s -> %s",
-                            original_path,
-                            restore_err,
-                        )
-                resource_backups.clear()
-
-            if deleted_backups:
-                logger.warning("[步骤5] 更新失败，正在恢复已删除文件...")
-                for original_path, backup_path in reversed(deleted_backups):
-                    try:
-                        if backup_path.exists():
-                            original_path.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(backup_path, original_path)
-                            logger.debug("[步骤5] 已恢复文件: %s", original_path)
-                    except Exception as restore_err:
-                        logger.exception(
-                            "[步骤5] 恢复文件失败: %s -> %s",
-                            original_path,
-                            restore_err,
-                        )
-                deleted_backups.clear()
-            logger.exception("更新过程中出现错误: %s", e)
+            self._apply_hotfix(Path(bundle_path), zip_file_path, download_dir)
+        except Exception as exc:
+            logger.exception("更新过程中出现错误: %s", exc)
             self._stop_with_notice(0, "error", self.tr("Failed to update"))
-        finally:
-            # 清理资源备份目录
-            if resource_backup_dir and resource_backup_dir.exists():
-                try:
-                    shutil.rmtree(resource_backup_dir)
-                except Exception as cleanup_err:
-                    logger.debug("[步骤5] 清理资源备份目录失败: %s", cleanup_err)

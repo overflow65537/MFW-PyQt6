@@ -1,21 +1,10 @@
 from __future__ import annotations
 
 import unittest
-from copy import deepcopy
-from types import SimpleNamespace
-from unittest.mock import Mock
-
 from PySide6.QtWidgets import QApplication
 
-from app.core.item import RunnerEvents
-from app.core.runner.task_flow import TaskFlowRunner
-from app.core.service.i18n_service import I18nService
+from app.desktop.preflight import controller_hint
 from app.view.main_window.main_window import MainWindow
-
-
-class _Signal:
-    def __init__(self):
-        self.connect = Mock()
 
 
 class _FakeWindow:
@@ -45,67 +34,40 @@ class ControllerSetupHintTests(unittest.TestCase):
                 {"name": "All"},
             ],
         }
-        source_i18n = I18nService(language="zh_cn")
-        task_service = SimpleNamespace(
-            interface=deepcopy(interface),
-            builtin_task_loader=SimpleNamespace(i18n_service=source_i18n),
-            get_tasks=Mock(return_value=[]),
-            update_task=Mock(return_value=True),
-        )
-        maafw = SimpleNamespace(
-            callback=_Signal(),
-            custom_info=_Signal(),
-            agent_info=_Signal(),
-        )
-        self.runner = TaskFlowRunner(
-            task_service=task_service,
-            config_service=SimpleNamespace(),
-            runner_events=RunnerEvents(),
-            maafw=maafw,
-        )
-        self.runner._runtime_interface = deepcopy(interface)
+        self.interface = interface
+
+    def supported(self, resource):
+        return controller_hint(self.interface, "adb", resource)["supported_controllers"]
 
     def test_resource_supported_controllers_prefer_label_and_fallback_to_name(self):
         self.assertEqual(
             ["Win32Controller", "Android 设备"],
-            self.runner._get_resource_supported_controller_names("Filtered"),
+            self.supported("Filtered"),
         )
 
     def test_string_controller_constraint_uses_display_label(self):
         self.assertEqual(
             ["Android 设备"],
-            self.runner._get_resource_supported_controller_names("StringAllowed"),
+            self.supported("StringAllowed"),
         )
 
     def test_unconstrained_resource_lists_all_display_names(self):
         self.assertEqual(
             ["Android 设备", "Win32Controller", "WhitespaceLabel", "NameOnly"],
-            self.runner._get_resource_supported_controller_names("All"),
+            self.supported("All"),
         )
 
     def test_unknown_controller_constraint_falls_back_to_raw_name(self):
-        self.runner._runtime_interface["resource"].append(
+        self.interface["resource"].append(
             {"name": "Unknown", "controller": ["missing"]}
         )
         self.assertEqual(
             ["missing"],
-            self.runner._get_resource_supported_controller_names("Unknown"),
+            self.supported("Unknown"),
         )
 
     def test_setup_hint_payload_contains_display_names(self):
-        payloads: list[dict] = []
-        self.runner.runner_events.controller_setup_hint_requested.connect(
-            payloads.append
-        )
-
-        self.runner._emit_controller_setup_hint(
-            reason="controller_name_empty",
-            controller_name="adb",
-            resource_name="Filtered",
-        )
-
-        self.assertEqual(1, len(payloads))
-        payload = payloads[0]
+        payload = controller_hint(self.interface, "adb", "Filtered")
         self.assertEqual("adb", payload["controller_name"])
         self.assertEqual("Android 设备", payload["controller_display_name"])
         self.assertEqual(

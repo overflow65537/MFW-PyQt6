@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from app.core.service.schedule_service import (
+from app.desktop.schedule_service import (
     SCHEDULE_DAILY,
     ScheduleEntry,
     ScheduleService,

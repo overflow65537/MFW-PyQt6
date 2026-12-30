@@ -40,8 +40,8 @@ from qfluentwidgets import (
 from app.common.fluent_form import form_label
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
-from app.core.core import ServiceCoordinator
-from app.core.facade.schedule_facade import (
+from app.desktop.coordinator import ServiceCoordinator
+from app.desktop.facade.schedule_facade import (
     SCHEDULE_DAILY,
     SCHEDULE_MONTHLY,
     SCHEDULE_SINGLE,

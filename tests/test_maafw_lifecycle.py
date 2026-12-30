@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -45,40 +44,7 @@ class _Controller:
 class MaaFWLifecycleTests(unittest.TestCase):
     @staticmethod
     def _make_runtime() -> MaaFW:
-        runtime = MaaFW.__new__(MaaFW)
-        runtime._lifecycle_lock = threading.RLock()
-        runtime._cleanup_condition = threading.Condition()
-        runtime._cleanup_in_progress = False
-        runtime.maa_controller_sink = object()
-        runtime._embedded_controller_sinks = []
-        runtime.controller = None
-        runtime.tasker = None
-        runtime.resource = None
-        runtime.agents = []
-        runtime.agent_threads = []
-        runtime.agent_output_threads = []
-        runtime.agent = None
-        runtime.agent_thread = None
-        runtime.agent_output_thread = None
-        runtime.agent_data_raw = None
-        runtime.agent_project_dir = None
-        runtime.agent_env_vars = {}
-        runtime.agent_connection_timeout_seconds = None
-        runtime._last_agent_connect_timeout_seconds = None
-        runtime._last_custom_root = None
-        runtime._embedded_resource_sinks = []
-        runtime._embedded_tasker_sinks = []
-        runtime._embedded_context_sinks = []
-        runtime._custom_sys_paths = []
-        runtime._purge_modules_under_root = Mock()
-        runtime._remove_custom_sys_paths = Mock()
-        return runtime
-
-    def test_cleanup_in_progress_is_reported_as_active(self):
-        runtime = self._make_runtime()
-        runtime._cleanup_in_progress = True
-
-        self.assertTrue(runtime.has_active_runtime())
+        return MaaFW()
 
     def test_failed_connection_is_not_published(self):
         runtime = self._make_runtime()
@@ -88,7 +54,6 @@ class MaaFWLifecycleTests(unittest.TestCase):
 
         self.assertIsNone(runtime.controller)
         self.assertEqual(1, controller.inactive_calls)
-        self.assertEqual([runtime.maa_controller_sink], controller.sinks)
 
     def test_successful_connection_is_published(self):
         runtime = self._make_runtime()
@@ -132,205 +97,163 @@ class MaaFWLifecycleTests(unittest.TestCase):
         self.assertIsNone(runtime.controller)
         self.assertEqual(1, controller.inactive_calls)
 
-    def test_resource_cleanup_helpers_clear_current_resource(self):
-        runtime = self._make_runtime()
-        resource = SimpleNamespace(
-            clear=Mock(),
-            clear_custom_recognition=Mock(),
-            clear_custom_action=Mock(),
-        )
-        runtime.resource = resource
-
-        runtime.clear_resource_custom()
-        runtime.clear_resource()
-
-        resource.clear_custom_recognition.assert_called_once_with()
-        resource.clear_custom_action.assert_called_once_with()
-        resource.clear.assert_called_once_with()
-
-    def test_teardown_agents_uses_lifecycle_operation(self):
-        runtime = self._make_runtime()
-        cleanup_started = threading.Event()
-        allow_cleanup = threading.Event()
-        teardown_done = threading.Event()
-
-        def wait_for_stop():
-            cleanup_started.set()
-            self.assertTrue(allow_cleanup.wait(timeout=2))
-
-        runtime.tasker = SimpleNamespace(
-            post_stop=lambda: _Pending(on_wait=wait_for_stop),
-            running=False,
-            stopping=False,
-        )
-        runtime.controller = _Controller()
-        runtime.resource = SimpleNamespace(clear=Mock())
-
-        cleanup_thread = threading.Thread(target=runtime._cleanup_runtime)
-        teardown_thread = threading.Thread(
-            target=lambda: (runtime.teardown_agents(), teardown_done.set())
-        )
-        cleanup_thread.start()
-        self.assertTrue(cleanup_started.wait(timeout=1))
-        teardown_thread.start()
-        time.sleep(0.05)
-        self.assertFalse(teardown_done.is_set())
-
-        allow_cleanup.set()
-        cleanup_thread.join(timeout=2)
-        teardown_thread.join(timeout=2)
-
-        self.assertFalse(cleanup_thread.is_alive())
-        self.assertFalse(teardown_thread.is_alive())
-        self.assertTrue(teardown_done.is_set())
-
-    def test_natural_finish_cleanup_skips_post_stop(self):
-        runtime = self._make_runtime()
-        post_stop_calls = []
-        runtime.tasker = SimpleNamespace(
-            post_stop=lambda: post_stop_calls.append(1) or _Pending(),
-            running=False,
-            stopping=False,
-        )
-        controller = _Controller()
-        resource = SimpleNamespace(clear=Mock())
-        runtime.controller = controller
-        runtime.resource = resource
-        runtime._teardown_agents = Mock()
-
-        runtime._cleanup_runtime(post_stop=False)
-
-        self.assertEqual([], post_stop_calls)
-        self.assertIsNone(runtime.tasker)
-        self.assertIsNone(runtime.controller)
-        self.assertIsNone(runtime.resource)
+    def test_release_attempts_all_cleanup_after_sink_and_agent_failures(self):
+        fw = MaaFW()
+        tasker = fw.tasker = Mock(running=False)
+        fw._task_sinks = (1, 2, object(), object())
+        tasker.remove_context_sink.side_effect = RuntimeError("context")
+        fw.agents = Mock()
+        fw.agents.close.side_effect = RuntimeError("agent")
+        controller = fw.controller = _Controller()
+        resource = fw.resource = Mock()
+        fw._load_sink = 3
+        resource.remove_sink.side_effect = RuntimeError("resource")
+        with self.assertRaises(ExceptionGroup) as caught:
+            fw.release()
+        self.assertEqual(3, len(caught.exception.exceptions))
+        tasker.remove_sink.assert_called_once_with(2)
+        fw.agents.close.assert_called_once()
+        resource.clear.assert_called_once()
         self.assertEqual(1, controller.inactive_calls)
-        resource.clear.assert_called_once_with()
-        runtime._teardown_agents.assert_called_once_with()
+        self.assertIsNone(fw._task_sinks)
+        self.assertIsNone(fw.tasker)
+        self.assertIsNone(fw.resource)
+        self.assertIsNone(fw._load_sink)
 
-    def test_duplicate_cleanup_waits_and_does_not_clear_new_runtime(self):
-        runtime = self._make_runtime()
-        cleanup_started = threading.Event()
-        allow_cleanup = threading.Event()
-        second_cleanup_done = threading.Event()
+    def test_failed_resource_clear_is_reported_and_preview_stays_connected(self):
+        fw = MaaFW()
+        fw.resource = Mock()
+        fw.resource.clear.return_value = False
+        controller = fw.controller = _Controller()
+        with self.assertRaises(ExceptionGroup):
+            fw.release(keep_controller=True)
+        self.assertIs(controller, fw.controller)
+        self.assertIsNone(fw.resource)
 
-        def wait_for_stop():
-            cleanup_started.set()
-            self.assertTrue(allow_cleanup.wait(timeout=2))
+    def test_stop_before_post_never_submits(self):
+        fw = MaaFW()
+        fw.tasker = Mock()
+        fw.request_stop()
+        self.assertEqual("cancelled", fw.run_task("Demo"))
+        fw.tasker.post_task.assert_not_called()
+        fw.tasker.post_stop.assert_not_called()
 
-        runtime.tasker = SimpleNamespace(
-            post_stop=lambda: _Pending(on_wait=wait_for_stop),
-            running=False,
-            stopping=False,
+    def test_resource_release_waits_for_original_job_even_if_stop_completed(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        fw = MaaFW()
+        posted = threading.Event()
+        allow_wait = threading.Event()
+        stopped = threading.Event()
+        tasker = fw.tasker = Mock(running=False)
+        job = _Pending(on_wait=lambda: (posted.set(), allow_wait.wait(5)))
+        job.done = False
+        job.status = SimpleNamespace(cancelled=True, succeeded=False)
+        tasker.post_task.return_value = job
+        tasker.post_stop.return_value = _Pending(on_wait=stopped.set)
+        resource = fw.resource = Mock()
+        with ThreadPoolExecutor(3) as pool:
+            run = pool.submit(fw.run_task, "Demo")
+            self.assertTrue(posted.wait(2))
+            fw.request_stop()
+            fw.request_stop()
+            tasker.post_stop.assert_called_once()
+            first = pool.submit(fw.release)
+            self.assertTrue(stopped.wait(2))
+            second = pool.submit(fw.release)
+            resource.clear.assert_not_called()
+            self.assertFalse(first.done())
+            self.assertFalse(second.done())
+            allow_wait.set()
+            self.assertEqual("cancelled", run.result(3))
+            first.result(3)
+            second.result(3)
+            resource.clear.assert_called_once()
+
+    def test_stop_waits_for_an_atomic_submission_and_does_not_release(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        fw = MaaFW()
+        entering, proceed, stopped = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
         )
-        old_controller = _Controller()
-        runtime.controller = old_controller
-        old_resource = SimpleNamespace(clear=Mock())
-        runtime.resource = old_resource
+        tasker = fw.tasker = Mock(running=False)
+        job = _Pending(on_wait=lambda: stopped.wait(4))
+        job.status = SimpleNamespace(cancelled=True)
+        job.done = False
 
-        first = threading.Thread(target=runtime._cleanup_runtime)
-        second = threading.Thread(
-            target=lambda: (runtime._cleanup_runtime(), second_cleanup_done.set())
+        def submit(*args):
+            entering.set()
+            proceed.wait(2)
+            return job
+
+        tasker.post_task.side_effect = submit
+        tasker.post_stop.side_effect = lambda: (stopped.set(), _Pending())[1]
+        with ThreadPoolExecutor(2) as pool:
+            run = pool.submit(fw.run_task, "Demo")
+            self.assertTrue(entering.wait(2))
+            stop = pool.submit(fw.request_stop)
+            self.assertTrue(fw._cancel.wait(2))
+            tasker.post_stop.assert_not_called()
+            proceed.set()
+            stop.result(3)
+            self.assertEqual("cancelled", run.result(3))
+            tasker.post_stop.assert_called_once()
+        self.assertIs(tasker, fw.tasker)
+
+    def test_old_callback_cannot_abort_next_task(self):
+        fw = MaaFW()
+        tasker = fw.tasker = Mock(running=False)
+        contexts = []
+        tasker.add_context_sink.side_effect = contexts.append
+        job = _Pending()
+        job.status = SimpleNamespace(cancelled=False, succeeded=True)
+        tasker.post_task.return_value = job
+        self.assertEqual("succeeded", fw.run_task("one"))
+        job._on_wait = lambda: contexts[0].on_raw_notification(
+            None, "Node.Recognition.Succeeded", {"Abort": True}
         )
-        first.start()
-        self.assertTrue(cleanup_started.wait(timeout=1))
-        second.start()
-        time.sleep(0.05)
-        self.assertFalse(second_cleanup_done.is_set())
-
-        allow_cleanup.set()
-        first.join(timeout=2)
-        second.join(timeout=2)
-
-        self.assertFalse(first.is_alive())
-        self.assertFalse(second.is_alive())
-        self.assertTrue(second_cleanup_done.is_set())
-        self.assertIsNone(runtime.tasker)
-        self.assertIsNone(runtime.controller)
-        self.assertIsNone(runtime.resource)
-        self.assertEqual(1, old_controller.inactive_calls)
-        old_resource.clear.assert_called_once_with()
-
-    def test_start_after_cleanup_request_waits_for_cleanup_completion(self):
-        runtime = self._make_runtime()
-        cleanup_requested = threading.Event()
-        allow_cleanup = threading.Event()
-        connection_done = threading.Event()
-
-        runtime._lifecycle_lock.acquire()
-        cleanup_thread = threading.Thread(target=runtime._cleanup_runtime)
-        cleanup_thread.start()
-        deadline = time.monotonic() + 1
-        while time.monotonic() < deadline:
-            with runtime._cleanup_condition:
-                if runtime._cleanup_in_progress:
-                    cleanup_requested.set()
-                    break
-            time.sleep(0.01)
-        self.assertTrue(cleanup_requested.is_set())
-
-        replacement = _Controller()
-        connect_thread = threading.Thread(
-            target=lambda: (
-                runtime._connect_controller(replacement, "failed"),
-                connection_done.set(),
-            )
+        self.assertEqual("succeeded", fw.run_task("two"))
+        self.assertFalse(fw.aborted)
+        job._on_wait = lambda: contexts[-1].on_raw_notification(
+            None, "Node.Recognition.Succeeded", {"Abort": True}
         )
-        connect_thread.start()
-        time.sleep(0.05)
-        self.assertFalse(connection_done.is_set())
+        fw.run_task("three")
+        self.assertTrue(fw.aborted)
 
-        runtime._lifecycle_lock.release()
-        cleanup_thread.join(timeout=2)
-        connect_thread.join(timeout=2)
+    def test_failed_stop_wait_cannot_release_an_inflight_task(self):
+        from concurrent.futures import ThreadPoolExecutor
 
-        self.assertFalse(cleanup_thread.is_alive())
-        self.assertFalse(connect_thread.is_alive())
-        self.assertTrue(connection_done.is_set())
-        self.assertIs(replacement, runtime.controller)
-
-    def test_connection_waits_for_cleanup_before_publishing(self):
-        runtime = self._make_runtime()
-        cleanup_started = threading.Event()
-        allow_cleanup = threading.Event()
-        connection_done = threading.Event()
-
-        def wait_for_stop():
-            cleanup_started.set()
-            self.assertTrue(allow_cleanup.wait(timeout=2))
-
-        runtime.tasker = SimpleNamespace(
-            post_stop=lambda: _Pending(on_wait=wait_for_stop),
-            running=False,
-            stopping=False,
+        fw = MaaFW()
+        posted, ready, wait_failed = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
         )
-        runtime.controller = _Controller()
-        runtime.resource = SimpleNamespace(clear=Mock())
-        replacement = _Controller()
+        tasker = fw.tasker = Mock(running=False)
+        resource = fw.resource = Mock()
+        job = _Pending(on_wait=lambda: (posted.set(), ready.wait(6)))
+        job.done = False
+        job.status = SimpleNamespace(cancelled=True)
+        tasker.post_task.return_value = job
 
-        cleanup_thread = threading.Thread(target=runtime._cleanup_runtime)
-        connect_thread = threading.Thread(
-            target=lambda: (
-                runtime._connect_controller(replacement, "failed"),
-                connection_done.set(),
-            )
-        )
-        cleanup_thread.start()
-        self.assertTrue(cleanup_started.wait(timeout=1))
-        connect_thread.start()
-        time.sleep(0.05)
-        self.assertFalse(connection_done.is_set())
-        self.assertIsNot(replacement, runtime.controller)
+        def broken_wait():
+            wait_failed.set()
+            raise RuntimeError("stop failed")
 
-        allow_cleanup.set()
-        cleanup_thread.join(timeout=2)
-        connect_thread.join(timeout=2)
-
-        self.assertFalse(cleanup_thread.is_alive())
-        self.assertFalse(connect_thread.is_alive())
-        self.assertTrue(connection_done.is_set())
-        self.assertIs(replacement, runtime.controller)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        tasker.post_stop.return_value = _Pending(on_wait=broken_wait)
+        with ThreadPoolExecutor(2) as pool:
+            run = pool.submit(fw.run_task, "Demo")
+            self.assertTrue(posted.wait(3))
+            fw.request_stop()
+            wait = pool.submit(fw.wait_stopped)
+            self.assertTrue(wait_failed.wait(3))
+            self.assertFalse(wait.done())
+            ready.set()
+            self.assertEqual("cancelled", run.result(3))
+            with self.assertRaises(RuntimeError):
+                wait.result(3)
+        fw.release()
+        resource.clear.assert_called_once()

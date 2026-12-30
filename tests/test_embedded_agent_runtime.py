@@ -1,306 +1,120 @@
-import json
-import tempfile
-import unittest
 from pathlib import Path
+import sys
 
-from app.core.service.interface_manager import InterfaceManager
-from app.core.runner.maafw import MaaFW
+import pytest
+
+from app.core.model import CoreError
+from app.core.runner import agents
 
 
-INTERFACE_TEMPLATE = {
-    "name": "DemoProject",
-    "agent": {
+def test_worker_uses_source_entry_and_forwards_script_args(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "is_packed", lambda: False)
+    folder = tmp_path / "agent"
+    folder.mkdir()
+    entry = folder / "main.py"
+    entry.touch()
+    spec = {
         "embedded": True,
-        "child_args": ["agent/main.py"],
-    },
-    "task": [],
-    "controller": [],
-    "resource": [],
-}
+        "child_exec": "python",
+        "child_args": ["-u", "{PROJECT_DIR}/agent/main.py", "a b", "--yes"],
+    }
+    cmd = agents.agent_command(spec, tmp_path, "socket", None)
+    assert cmd[0] == sys.executable
+    assert Path(cmd[1]).is_file() and Path(cmd[1]).name == "main.py"
+    assert cmd[2:] == ["--agent-worker", str(entry), "a b", "--yes", "socket"]
+    assert agents.agent_command(spec, tmp_path, "socket", False) == [
+        "python",
+        "-u",
+        str(tmp_path) + "/agent/main.py",
+        "a b",
+        "--yes",
+        "socket",
+    ]
 
 
-def _write_agent_source(target_dir: Path, source: str) -> None:
-    agent_dir = target_dir / "agent"
-    agent_dir.mkdir(parents=True, exist_ok=True)
-    (agent_dir / "main.py").write_text(source, encoding="utf-8")
+def test_packed_worker_uses_real_exe_and_default_script(tmp_path, monkeypatch):
+    binary = tmp_path / "MFW.exe"
+    binary.touch()
+    entry = tmp_path / "agent" / "main.py"
+    entry.parent.mkdir()
+    entry.touch()
+    monkeypatch.setattr(agents, "is_packed", lambda: True)
+    monkeypatch.setattr(agents, "resolve_install_anchor", lambda: binary)
+    cmd = agents.agent_command({"child_exec": "python"}, tmp_path, "id", True)
+    assert cmd == [str(binary), "--agent-worker", str(entry), "id"]
 
 
-class EmbeddedAgentRuntimeTests(unittest.TestCase):
-    def test_load_embedded_agent_custom_imports_source_entry(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            _write_agent_source(
-                root,
-                '\n'.join(
-                    [
-                        'from agent_file import *',
-                        '',
-                    ]
-                ),
-            )
-            (root / "agent" / "agent_file.py").write_text(
-                '\n'.join(
-                    [
-                        'from maa.custom_action import CustomAction',
-                        'from maa.custom_recognition import CustomRecognition',
-                        'from maa.resource import resource',
-                        '',
-                        '@resource.custom_action("alpha")',
-                        'class AlphaAction(CustomAction):',
-                        '    def run(self, context, argv):',
-                        '        return True',
-                        '',
-                        '@resource.custom_recognition("beta")',
-                        'class BetaRecognition(CustomRecognition):',
-                        '    def analyze(self, context, argv):',
-                        '        return None',
-                        '',
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            maafw = MaaFW()
-            self.assertTrue(
-                maafw.load_embedded_agent_custom(
-                    agent_root=root / "agent",
-                    agent_entry=root / "agent" / "main.py",
-                )
-            )
-            self.assertIn("alpha", maafw.resource.custom_action_list)
-            self.assertIn("beta", maafw.resource.custom_recognition_list)
-
-    def test_load_embedded_agent_custom_rewrites_agent_server_decorators(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            _write_agent_source(root, "")
-            agent_file = root / "agent" / "agent_file.py"
-            agent_file.write_text(
-                '\n'.join(
-                    [
-                        'from maa.agent.agent_server import AgentServer',
-                        'from maa.custom_action import CustomAction',
-                        'from maa.custom_recognition import CustomRecognition',
-                        '',
-                        '@AgentServer.custom_action("legacy_action")',
-                        'class LegacyAction(CustomAction):',
-                        '    def run(self, context, argv):',
-                        '        return True',
-                        '',
-                        '@AgentServer.custom_recognition("legacy_reco")',
-                        'class LegacyRecognition(CustomRecognition):',
-                        '    def analyze(self, context, argv):',
-                        '        return None',
-                        '',
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            maafw = MaaFW()
-            self.assertTrue(
-                maafw.load_embedded_agent_custom(
-                    agent_root=root / "agent",
-                    agent_entry=root / "agent" / "main.py",
-                )
-            )
-            rewritten = agent_file.read_text(encoding="utf-8")
-            self.assertIn("from maa.resource import resource", rewritten)
-            self.assertIn('@resource.custom_action("legacy_action")', rewritten)
-            self.assertIn('@resource.custom_recognition("legacy_reco")', rewritten)
-            self.assertNotIn("AgentServer.custom_action", rewritten)
-            self.assertIn("legacy_action", maafw.resource.custom_action_list)
-            self.assertIn("legacy_reco", maafw.resource.custom_recognition_list)
-
-    def test_load_embedded_agent_custom_scans_non_agent_source_root(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            source_root = root / "plugin_src"
-            action_dir = source_root / "nested"
-            action_dir.mkdir(parents=True, exist_ok=True)
-            (source_root / "boot.py").write_text("", encoding="utf-8")
-            (action_dir / "actions.py").write_text(
-                '\n'.join(
-                    [
-                        'from maa.custom_action import CustomAction',
-                        'from maa.resource import resource',
-                        '',
-                        '@resource.custom_action("gamma")',
-                        'class GammaAction(CustomAction):',
-                        '    def run(self, context, argv):',
-                        '        return True',
-                        '',
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            maafw = MaaFW()
-            self.assertTrue(
-                maafw.load_embedded_agent_custom(
-                    agent_root=source_root,
-                    agent_entry=source_root / "boot.py",
-                )
-            )
-            self.assertIn("gamma", maafw.resource.custom_action_list)
-
-    def test_load_embedded_agent_custom_rewrites_agent_server_sink_decorators(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            _write_agent_source(
-                root,
-                '\n'.join(
-                    [
-                        'from custom.sink.event_sinks import *',
-                    ]
-                ),
-            )
-            sink_dir = root / "agent" / "custom" / "sink"
-            sink_dir.mkdir(parents=True, exist_ok=True)
-            sink_file = sink_dir / "event_sinks.py"
-            sink_file.write_text(
-                '\n'.join(
-                    [
-                        'from maa.agent.agent_server import AgentServer',
-                        'from maa.resource import ResourceEventSink',
-                        'from maa.controller import ControllerEventSink',
-                        'from maa.tasker import TaskerEventSink',
-                        'from maa.context import ContextEventSink',
-                        '',
-                        '@AgentServer.resource_sink()',
-                        'class ResourceSink(ResourceEventSink):',
-                        '    pass',
-                        '',
-                        '@AgentServer.controller_sink()',
-                        'class ControllerSink(ControllerEventSink):',
-                        '    pass',
-                        '',
-                        '@AgentServer.tasker_sink()',
-                        'class TaskerSink(TaskerEventSink):',
-                        '    pass',
-                        '',
-                        '@AgentServer.context_sink()',
-                        'class ContextSink(ContextEventSink):',
-                        '    pass',
-                        '',
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            maafw = MaaFW()
-            self.assertTrue(
-                maafw.load_embedded_agent_custom(
-                    agent_root=root / "agent",
-                    agent_entry=root / "agent" / "main.py",
-                )
-            )
-            self.assertTrue(maafw.load_embedded_aspect_ratio_sink())
-            self.assertEqual(1, len(maafw._embedded_resource_sinks))
-            self.assertEqual(1, len(maafw._embedded_controller_sinks))
-            self.assertEqual(1, len(maafw._embedded_tasker_sinks))
-            self.assertEqual(1, len(maafw._embedded_context_sinks))
-            sink_text = sink_file.read_text(encoding="utf-8")
-            self.assertNotIn("AgentServer.resource_sink", sink_text)
-            self.assertNotIn("AgentServer.controller_sink", sink_text)
-            self.assertNotIn("AgentServer.tasker_sink", sink_text)
-            self.assertNotIn("AgentServer.context_sink", sink_text)
-
-    def test_interface_manager_mutates_single_in_memory_interface_only(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            interface_path = root / "interface.json"
-            interface_path.write_text(
-                json.dumps(INTERFACE_TEMPLATE, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            _write_agent_source(
-                root,
-                '\n'.join(
-                    [
-                        'class AgentServer:',
-                        '    @staticmethod',
-                        '    def custom_action(name):',
-                        '        def decorator(cls):',
-                        '            return cls',
-                        '        return decorator',
-                        '',
-                        '@AgentServer.custom_action("alpha")',
-                        'class AlphaAction:',
-                        '    pass',
-                        '',
-                    ]
-                ),
-            )
-
-            manager = InterfaceManager()
-            manager.reload(interface_path=interface_path, language="zh_cn")
-
-            original_interface = manager.get_original_interface()
-            translated_interface = manager.get_interface()
-            disk_interface = json.loads(interface_path.read_text(encoding="utf-8"))
-
-            self.assertIn("agent", original_interface)
-            self.assertNotIn("custom", original_interface)
-            self.assertIn("agent", disk_interface)
-            self.assertNotIn("custom", disk_interface)
-            self.assertIn("agent", translated_interface)
-            self.assertNotIn("custom", translated_interface)
-
-            self.assertTrue(manager.apply_agent_customization())
-            self.assertIn("agent", translated_interface)
-            self.assertEqual("agent/main.py", translated_interface["agent"]["child_args"][0])
-            self.assertEqual("agent", translated_interface.get("custom"))
-            self.assertEqual(
-                "agent/main.py", translated_interface.get("__embedded_agent_entry")
-            )
-            self.assertTrue(translated_interface.get("__embedded_generated_custom"))
-            self.assertIn("agent", json.loads(interface_path.read_text(encoding="utf-8")))
-            self.assertNotIn("custom", json.loads(interface_path.read_text(encoding="utf-8")))
-
-    def test_resolve_agent_entry_falls_back_to_default_main_py(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            interface_path = root / "interface.json"
-            bad_interface = {
-                **INTERFACE_TEMPLATE,
-                "agent": {
-                    "embedded": True,
-                    "child_args": ["../agent/main.py"],
-                },
-            }
-            interface_path.write_text(
-                json.dumps(bad_interface, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            _write_agent_source(
-                root,
-                '\n'.join(
-                    [
-                        'class AgentServer:',
-                        '    @staticmethod',
-                        '    def custom_action(name):',
-                        '        def decorator(cls):',
-                        '            return cls',
-                        '        return decorator',
-                        '',
-                        '@AgentServer.custom_action("alpha")',
-                        'class AlphaAction:',
-                        '    pass',
-                        '',
-                    ]
-                ),
-            )
-
-            manager = InterfaceManager()
-            manager.reload(interface_path=interface_path, language="zh_cn")
-
-            self.assertTrue(manager.apply_agent_customization())
-            translated = manager.get_interface()
-            self.assertEqual("agent", translated.get("custom"))
-            self.assertEqual("agent/main.py", translated.get("__embedded_agent_entry"))
-            self.assertNotIn("__embedded_agent_error", translated)
+@pytest.mark.parametrize(
+    "args,code",
+    [
+        (["-m", "package"], "UNSUPPORTED_AGENT_FLAGS"),
+        (["-c", "print(1)"], "UNSUPPORTED_AGENT_FLAGS"),
+        (["missing.py"], "AGENT_ENTRY_MISSING"),
+    ],
+)
+def test_unsupported_launch_is_diagnostic(tmp_path, args, code):
+    with pytest.raises(CoreError) as exc:
+        agents.agent_command({"child_args": args}, tmp_path, "id", True)
+    assert exc.value.code == code
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_explicit_identifier_is_reserved_until_group_close(monkeypatch):
+    monkeypatch.setattr(agents, "AgentClient", lambda identifier: identifier)
+    a, b = agents.AgentGroup(print), agents.AgentGroup(print)
+    spec = {"identifier": "mfw-tests"}
+    try:
+        assert a._client(spec) == "mfw-tests"
+        with pytest.raises(CoreError) as conflict:
+            b._client(spec)
+        assert conflict.value.code == "AGENT_IDENTIFIER_BUSY"
+        a.close()
+        assert b._client(spec) == "mfw-tests"
+    finally:
+        a.close()
+        b.close()
+
+
+@pytest.mark.parametrize("failure", ["job", "client"])
+def test_failed_cleanup_still_reaps_agent_and_finishes_reader(monkeypatch, failure):
+    import subprocess
+    import threading
+    from unittest.mock import Mock
+
+    group = agents.AgentGroup(Mock())
+    client = Mock(connected=False)
+    if failure == "client":
+        client.set_timeout.side_effect = RuntimeError("set_timeout failed")
+    job = Mock()
+    close_job = Mock(
+        side_effect=RuntimeError("job failed") if failure == "job" else None
+    )
+    monkeypatch.setattr(agents, "_close_job", close_job)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time;time.sleep(15)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+    )
+    reader = threading.Thread(target=proc.stdout.read, daemon=True)
+    reader.start()
+    group._children.append(agents._Child(1, client, proc, reader, job))
+    try:
+        with pytest.raises(CoreError, match="AGENT_RELEASE_FAILED"):
+            group.close()
+        client.disconnect.assert_called_once()
+        close_job.assert_called_once_with(job)
+        assert proc.poll() is not None
+        assert not reader.is_alive()
+        group.close()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=3)
+        reader.join(timeout=3)
+        proc.stdout.close()
+
+
+@pytest.mark.parametrize(
+    "override,expected", [(None, 4000), (0, 4000), (-1, None), (1, 1000)]
+)
+def test_timeout_override(override, expected):
+    assert agents.timeout_ms({"timeout": "4"}, override) == expected
