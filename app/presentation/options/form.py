@@ -10,7 +10,6 @@ class FormState:
     binding: FormTarget
     structure: dict = field(repr=False)
     values: dict = field(repr=False)
-    unread: tuple[str, ...] = ()
 
     @property
     def kind(self):
@@ -40,7 +39,6 @@ class FormViewModel:
             binding,
             self.options.get_form_structure() or {},
             self.options.form_values(binding),
-            tuple(self.options.get_visible_unread_options(binding.task_id)),
         )
 
     def current(self, binding):

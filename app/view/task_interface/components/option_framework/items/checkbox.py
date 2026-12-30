@@ -4,7 +4,7 @@ Checkbox 选项项
 """
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QEasingCurve
+from PySide6.QtCore import QEasingCurve, QSignalBlocker
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import FlowLayout, TogglePushButton
 
@@ -109,9 +109,8 @@ class CheckBoxOptionItem(OptionItemBase):
 
         for toggle_button in self._toggle_buttons:
             name = self._button_name_map[toggle_button]
-            toggle_button.blockSignals(True)
-            toggle_button.setChecked(name in default_case)
-            toggle_button.blockSignals(False)
+            with QSignalBlocker(toggle_button):
+                toggle_button.setChecked(name in default_case)
 
         self.current_value = list(default_case)
         # 触发初始子选项显示（跳过动画）
@@ -128,9 +127,8 @@ class CheckBoxOptionItem(OptionItemBase):
             and len(selected) > max_count
             and isinstance(sender, TogglePushButton)
         ):
-            sender.blockSignals(True)
-            sender.setChecked(False)
-            sender.blockSignals(False)
+            with QSignalBlocker(sender):
+                sender.setChecked(False)
             signalBus.info_bar_requested.emit(
                 "warning",
                 self.tr("You can select at most {} items").format(max_count),
@@ -205,14 +203,14 @@ class CheckBoxOptionItem(OptionItemBase):
             if "value" in value:
                 value = value["value"]
             else:
-                logger.warning(f"尝试为 checkbox 设置字典值，将忽略: {value}")
+                logger.warning("尝试为 checkbox 设置字典值，将忽略")
                 return
 
         # 将值标准化为列表
         if isinstance(value, str):
             value = [value]
         elif not isinstance(value, list):
-            logger.warning(f"checkbox 值类型不正确: {type(value)}, 值: {value}")
+            logger.warning("checkbox 值类型不正确: %s", type(value).__name__)
             return
 
         value = clamp_checkbox_selection(value, self.config)
@@ -220,9 +218,8 @@ class CheckBoxOptionItem(OptionItemBase):
 
         for toggle_button in self._toggle_buttons:
             name = self._button_name_map[toggle_button]
-            toggle_button.blockSignals(True)
-            toggle_button.setChecked(name in value_set)
-            toggle_button.blockSignals(False)
+            with QSignalBlocker(toggle_button):
+                toggle_button.setChecked(name in value_set)
 
         self.current_value = [
             self._button_name_map[toggle_button]
@@ -230,48 +227,6 @@ class CheckBoxOptionItem(OptionItemBase):
             if toggle_button.isChecked()
         ]
         self._update_children_for_checkbox(skip_animation=skip_animation)
-
-    def get_option(self) -> Dict[str, Any]:
-        """获取当前选项的配置（递归获取子选项）"""
-        result: Dict[str, Any] = {"value": list(self.current_value)}
-
-        # 递归获取子选项的配置，按父分支分组保存，避免同名子选项互相覆盖
-        children_config: Dict[str, Dict[str, Any]] = {}
-        selected_set = set(self.current_value)
-
-        for child_key, child_widget in self.child_options.items():
-            if child_widget is None:
-                continue
-            child_option = child_widget.get_option()
-            child_name = child_widget.config.get("name", "")
-            config_key = child_name if child_name else child_key
-            option_value = self.get_option_value_for_child_key(child_key) or child_key
-            group = children_config.setdefault(str(option_value), {})
-
-            # hidden 应由当前是否选中决定，避免父容器尚未显示时误判
-            is_active = option_value in selected_set
-
-            if child_widget.config_type in ["input", "inputs"] and "children" not in child_option:
-                if not is_active:
-                    group[config_key] = {
-                        "value": child_option.get("value", ""),
-                        "hidden": True,
-                    }
-                else:
-                    group[config_key] = child_option.get("value", "")
-            else:
-                if not is_active:
-                    child_option["hidden"] = True
-                group[config_key] = child_option
-
-        if children_config:
-            result["branches"] = children_config
-
-        return result
-
-    def get_simple_option(self) -> Any:
-        """获取简单的选项值"""
-        return list(self.current_value)
 
 
 __all__ = ["CheckBoxOptionItem"]

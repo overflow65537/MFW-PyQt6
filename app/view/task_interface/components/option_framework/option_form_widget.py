@@ -299,29 +299,3 @@ class OptionFormWidget(QWidget):
 
         for key, item in self.option_items.items():
             bind(item, (key,))
-
-    def get_options(self) -> Dict[str, Any]:
-        """
-        获取当前所有选项的配置（递归获取子选项）
-        
-        :return: 选项配置字典
-        """
-        result = {}
-        
-        for key, option_item in self.option_items.items():
-            result[key] = option_item.get_option()
-        
-        return result
-    
-    def get_simple_options(self) -> Dict[str, Any]:
-        """
-        获取简单的选项值（不包含嵌套的 branches 结构）
-        
-        :return: 选项值字典
-        """
-        result = {}
-        
-        for key, option_item in self.option_items.items():
-            result[key] = option_item.get_simple_option()
-        
-        return result

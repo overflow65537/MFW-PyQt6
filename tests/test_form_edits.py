@@ -52,6 +52,19 @@ def entry(values, case="a"):
     return values["choice"]["branches"][case]["pair"]["value"]
 
 
+def test_switching_parent_saves_visibility_and_preserves_both_branches(form):
+    c, repo, binding = form
+    choice = FormField(("choice",), kind="combobox")
+    for case, hidden in (("b", "a"), ("a", "b")):
+        assert c.options.edit(binding, choice, case)
+        saved = next(t for t in repo.get("A").tasks if t.item_id == "T").task_option
+        branches = saved["choice"]["branches"]
+        assert branches[hidden]["pair"]["hidden"] is True
+        assert "hidden" not in branches[case]["pair"]
+        assert entry(saved)["memo"] == "old"
+        assert entry(saved, "b")["memo"] == "keep"
+
+
 def test_one_failed_input_is_not_written_by_its_sibling(form):
     c, repo, binding = form
     api = c.options
@@ -155,6 +168,34 @@ def test_option_delta_from_real_widgets_does_not_submit_other_dirty_fields(form)
     assert changes == [field("account"), field("memo")]
     assert entry(c.options.get_options()) == {"account": "0", "memo": "line 1\nline 2"}
     assert entry(c.options.form_values(binding))["account"] == "invalid"
+    widget.deleteLater()
+
+
+def test_nested_refill_never_unblocks_an_outer_editor_or_logs_invalid_values(form):
+    from PySide6.QtCore import QSignalBlocker
+
+    from app.presentation.options.form import FormViewModel
+    from app.view.task_interface.components.option_framework.items import combobox
+    from app.view.task_interface.components.option_framework.option_form_widget import (
+        OptionFormWidget,
+    )
+
+    c, _, _ = form
+    state = FormViewModel(c.options).snapshot()
+    widget = OptionFormWidget()
+    widget.build_from_structure(state.structure, state.values)
+    parent = widget.option_items["choice"]
+    child = parent.get_child_widgets_for_value("a")[0]
+    text = child.control_widget["memo"]
+    with QSignalBlocker(text), QSignalBlocker(parent.control_widget):
+        parent.set_value("a")
+        child.set_value({"memo": "refill"})
+        assert text.signalsBlocked() and parent.control_widget.signalsBlocked()
+    assert not text.signalsBlocked() and not parent.control_widget.signalsBlocked()
+    with patch.object(combobox.logger, "warning") as warning:
+        parent.set_value({"branches": {"password": "invalid field payload"}})
+        assert warning.called
+        assert "invalid field payload" not in repr(warning.call_args_list)
     widget.deleteLater()
 
 

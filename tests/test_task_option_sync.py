@@ -247,14 +247,22 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         form = OptionFormWidget()
         self.addCleanup(form.deleteLater)
         form.build_from_structure(structure, saved)
-        branches = form.get_options()["mode"]["branches"]
-        self.assertEqual({"value": "Y", "hidden": True}, branches["B"]["level"])
-        self.assertEqual({"value": "X"}, branches["A"]["level"])
-        self.assertNotIn("removed", branches)
-        form.option_items["mode"].set_value("B")
-        branches = form.get_options()["mode"]["branches"]
-        self.assertEqual({"value": "Y"}, branches["B"]["level"])
-        self.assertEqual({"value": "X", "hidden": True}, branches["A"]["level"])
+        mode = form.option_items["mode"]
+        (a,) = mode.get_child_widgets_for_value("A")
+        (b,) = mode.get_child_widgets_for_value("B")
+        self.assertFalse(mode.get_child_widgets_for_value("removed"))
+        self.assertEqual(a.control_widget.currentText(), "X")
+        self.assertEqual(b.control_widget.currentText(), "Y")
+        self.assertFalse(a.isHidden())
+        self.assertTrue(b.isHidden())
+        edits = []
+        form.bind_fields(lambda field, value: edits.append((field.path, value)) or True)
+        mode.control_widget.setCurrentIndex(1)
+        self.assertTrue(a.isHidden())
+        self.assertFalse(b.isHidden())
+        self.assertEqual(b.control_widget.currentText(), "Y")
+        b.control_widget.setCurrentIndex(0)
+        self.assertEqual(edits, [(("mode",), "B"), (("mode", "B", "level"), "X")])
 
     def test_startup_persists_once_and_read_state_is_per_instance(self):
         with patch.object(

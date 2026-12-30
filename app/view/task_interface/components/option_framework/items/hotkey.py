@@ -204,11 +204,5 @@ class HotkeyOptionItem(OptionItemBase):
         else:
             logger.warning("hotkey controls not initialized, cannot set value")
 
-    def get_option(self) -> Dict[str, Any]:
-        return {"value": self.current_value}
-
-    def get_simple_option(self) -> Any:
-        return self.current_value
-
 
 __all__ = ["HotkeyOptionItem"]

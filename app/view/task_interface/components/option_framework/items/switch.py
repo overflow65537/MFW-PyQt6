@@ -4,6 +4,7 @@ Switch 选项项
 """
 from typing import Any, Dict, Optional
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 from qfluentwidgets import SwitchButton
 
@@ -97,7 +98,7 @@ class SwitchOptionItem(OptionItemBase):
             if "value" in value:
                 value = value["value"]
             else:
-                logger.warning(f"尝试为 switch 设置字典值，将忽略: {value}")
+                logger.warning("尝试为 switch 设置字典值，将忽略")
                 return
 
         # 标准化值：处理各种可能的 Yes/No 变体
@@ -112,89 +113,19 @@ class SwitchOptionItem(OptionItemBase):
             target_checked = False
             target_value = "No"
         else:
-            logger.warning(f"switch 值类型不正确: {value}")
+            logger.warning("switch 值类型不正确: %s", type(value).__name__)
             return
 
         if isinstance(self.control_widget, SwitchButton):
             switch_button = self.control_widget
-            switch_button.blockSignals(True)
-            try:
+            with QSignalBlocker(switch_button):
                 switch_button.setChecked(target_checked)
                 self.current_value = target_value
                 self._update_children_visibility(
                     target_value, skip_animation=skip_animation
                 )
-            finally:
-                switch_button.blockSignals(False)
         else:
             logger.warning("switch 控件未准备好，无法设置值")
-
-    def get_option(self) -> Dict[str, Any]:
-        """获取当前选项的配置（递归获取子选项）"""
-        result: Dict[str, Any] = {"value": self.current_value}
-
-        # 递归获取子选项的配置，按父分支分组保存，避免同名子选项互相覆盖
-        children_config: Dict[str, Dict[str, Any]] = {}
-        active_child_keys = set()
-
-        # 记录当前选中值对应的子选项键
-        children_def = self.config.get("children", {})
-        selected_str = str(self.current_value) if self.current_value is not None else ""
-        matched_key = self._match_child_key(
-            children_def,
-            self.current_value,
-            selected_str,
-            selected_str.strip(),
-        )
-        if matched_key:
-            active_child_keys = set(self._child_value_map.get(matched_key, []))
-
-        # 获取所有已创建的子选项配置
-        for child_key, child_widget in self.child_options.items():
-            if child_widget:
-                child_option = child_widget.get_option()
-                option_value = self.get_option_value_for_child_key(child_key) or child_key
-
-                # 获取子选项的 name（用于简洁的配置保存格式）
-                child_name = child_widget.config.get("name", "")
-                config_key = child_name if child_name else child_key
-                group = children_config.setdefault(str(option_value), {})
-
-                # hidden 应由当前选中的 case 决定，避免父容器尚未显示时误判
-                is_active_child = child_key in active_child_keys
-                is_hidden = not is_active_child
-
-                # 对于 input 类型的子选项，如果只有 value，直接使用值
-                if child_widget.config_type in ["input", "inputs"] and "children" not in child_option:
-                    if is_hidden:
-                        group[config_key] = {
-                            "value": child_option.get("value", ""),
-                            "hidden": True,
-                        }
-                    else:
-                        group[config_key] = child_option.get("value", "")
-                else:
-                    if is_hidden:
-                        child_option["hidden"] = True
-                    group[config_key] = child_option
-
-        if children_config:
-            result["branches"] = children_config
-
-        return result
-
-    def get_simple_option(self) -> Any:
-        """获取简单的选项值"""
-        children = self.config.get("children", {})
-        if children and self.current_value in children:
-            child_widget = self.child_options.get(self.current_value)
-            if child_widget and child_widget.isVisible():
-                child_value = child_widget.get_simple_option()
-                return {
-                    "value": self.current_value,
-                    "branches": {self.current_value: child_value},
-                }
-        return self.current_value
 
 
 __all__ = ["SwitchOptionItem"]
