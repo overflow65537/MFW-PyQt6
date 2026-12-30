@@ -3046,6 +3046,10 @@ Supported controllers in the current resource: {controllers}</source>
     <context>
         <name>MultiResourceUpdate</name>
         <message>
+            <source>Resource bundle is in use. Stop tasks and previews before updating.</source>
+            <translation>資源包正在使用中，請先停止相關任務並關閉預覽再更新</translation>
+        </message>
+        <message>
             <location filename="../utils/update.py" line="2630" />
             <source>Checking for updates...</source>
             <translation>正在檢查更新...</translation>
@@ -5720,6 +5724,10 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>TaskFlowRunner</name>
         <message>
+            <source>Resource update in progress. Try again when it finishes.</source>
+            <translation>資源包正在更新，請在更新完成後重試</translation>
+        </message>
+        <message>
             <location filename="../core/runner/task_flow.py" line="571" />
             <source>Resource or controller not initialized</source>
             <translation>資源或控制器未初始化</translation>
@@ -6753,6 +6761,10 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     </context>
     <context>
         <name>Update</name>
+        <message>
+            <source>Resource bundle is in use. Stop tasks and previews before updating.</source>
+            <translation>資源包正在使用中，請先停止相關任務並關閉預覽再更新</translation>
+        </message>
         <message>
             <location filename="../utils/update.py" line="1415" />
             <location filename="../utils/update.py" line="1508" />

@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from app.core.config.locks import ConfigBusy
+from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.config.repository import JsonConfigRepository
 from app.core.item import ConfigItem, TaskItem
 from app.core.run_rule import STATE_KEY
@@ -38,6 +38,47 @@ def test_scope_and_reentry(repo, tmp_path):
                 pytest.fail("entered twice")
     with alias.execution("A"):
         pass
+
+
+@pytest.mark.parametrize("updating", [False, True])
+def test_bundle_lock_across_hosts_and_abrupt_exit(tmp_path, updating):
+    script = """
+import os, sys
+from pathlib import Path
+from app.core.config.locks import bundle_lock
+with bundle_lock(Path(sys.argv[1]), update=bool(int(sys.argv[2]))):
+    print("ready", flush=True)
+    sys.stdin.readline()
+    os._exit(77)
+"""
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    alias = bundle / "interface.json"
+    with subprocess.Popen(
+        [sys.executable, "-c", script, os.fspath(bundle), str(int(updating))],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as owner:
+        try:
+            assert owner.stdout.readline().strip() == "ready"
+            with bundle_lock(tmp_path / "another", update=True):
+                with pytest.raises(ConfigBusy), bundle_lock(alias, update=True):
+                    pytest.fail("concurrent writer")
+                if updating:
+                    with pytest.raises(ConfigBusy), bundle_lock(alias):
+                        pytest.fail("concurrent reader during update")
+                else:
+                    with bundle_lock(alias), bundle_lock(bundle):
+                        pass
+            owner.communicate("\n", timeout=10)
+            assert owner.returncode == 77
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+    with bundle_lock(bundle, update=True):
+        with pytest.raises(ConfigBusy), bundle_lock(bundle):
+            pytest.fail("in-process reader during update")
 
 
 HOLDER = """

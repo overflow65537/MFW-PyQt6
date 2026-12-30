@@ -391,6 +391,7 @@ class RuntimeContext(QObject):
             ),
             "RESOURCE_REJECTED": tr("Resource run cancelled"),
             "CONFIG_BUSY": tr("Configuration is already in use"),
+            "BUNDLE_BUSY": tr("Resource update in progress. Try again when it finishes."),
             "DEVICE_BUSY": tr("Device is in use by another task or preview"),
             "RESOURCE_HASH_MISMATCH": tr(
                 "Resource hash differs from the declared value"

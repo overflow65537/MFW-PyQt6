@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from app.common.constants import _CONTROLLER_
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.builtin_task_loader import BuiltinTaskLoader, build_effective_interface
 from app.core.config.interface import InterfaceDocument, interface_path
+from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.config.prepare import ConfigDefaults
 from app.core.config.repository import ConfigLoadError, JsonConfigRepository
 from app.core.config.settings import CoreSettings
@@ -64,7 +66,14 @@ class RunInputs:
         return tuple(sorted(filter(None, values), key=len, reverse=True))
 
 
-def _read(repo: JsonConfigRepository, root: Path, config_id: str, *, assign_ids=False):
+def _read(
+    repo: JsonConfigRepository,
+    root: Path,
+    config_id: str,
+    leases: ExitStack,
+    *,
+    assign_ids=False,
+):
     try:
         settings = CoreSettings.read(root)
         config = repo.get(config_id)
@@ -73,16 +82,22 @@ def _read(repo: JsonConfigRepository, root: Path, config_id: str, *, assign_ids=
     except (ConfigLoadError, TypeError, ValueError) as exc:
         raise CoreError("INVALID_CONFIG") from exc
     try:
-        path = interface_path(repo.bundle_dir(config, root))
+        bundle = repo.bundle_dir(config, root)
+        leases.enter_context(bundle_lock(bundle))
+        path = interface_path(bundle)
         doc = InterfaceDocument(path, settings.language)
         ConfigDefaults.prepare_config(config, doc.get_interface())
         return settings, config, path.parent, doc.get_interface()
+    except ConfigBusy as exc:
+        raise CoreError("BUNDLE_BUSY") from exc
     except (OSError, ConfigLoadError, ValueError, KeyError, TypeError) as exc:
         raise CoreError("INVALID_INTERFACE") from exc
 
 
-def read_device(repo: JsonConfigRepository, root: Path, config_id: str):
-    settings, config, bundle, interface = _read(repo, root, config_id)
+def read_device(
+    repo: JsonConfigRepository, root: Path, config_id: str, leases: ExitStack
+):
+    settings, config, bundle, interface = _read(repo, root, config_id, leases)
     return settings, resolve_device(config, interface, bundle)
 
 
@@ -93,24 +108,26 @@ def read_inputs(
     mode: RunMode = RunMode(),
     *,
     assign_ids=False,
+    leases: ExitStack | None = None,
 ) -> RunInputs:
-    settings, config, bundle, interface = _read(
-        repo, root, config_id, assign_ids=assign_ids
-    )
-    if config._missing_task_ids:
-        raise CoreError(
-            "INVALID_TASK_ID",
-            "Open this configuration in the desktop app to assign task IDs",
+    with ExitStack() as local:
+        settings, config, bundle, interface = _read(
+            repo, root, config_id, leases or local, assign_ids=assign_ids
         )
-    language = settings.language
-    translations = I18nService(language)
-    translations.set_translations(
-        language, DEFAULT_BUILTIN_TRANSLATIONS.get(language, {})
-    )
-    translations.load_translations_from_interface(interface, bundle)
-    builtins = BuiltinTaskLoader(i18n_service=translations)
-    effective = build_effective_interface(interface, builtins)
-    return RunInputs(config, bundle, settings, effective, builtins)
+        if config._missing_task_ids:
+            raise CoreError(
+                "INVALID_TASK_ID",
+                "Open this configuration in the desktop app to assign task IDs",
+            )
+        language = settings.language
+        translations = I18nService(language)
+        translations.set_translations(
+            language, DEFAULT_BUILTIN_TRANSLATIONS.get(language, {})
+        )
+        translations.load_translations_from_interface(interface, bundle)
+        builtins = BuiltinTaskLoader(i18n_service=translations)
+        effective = build_effective_interface(interface, builtins)
+        return RunInputs(config, bundle, settings, effective, builtins)
 
 
 def save_device(

@@ -46,7 +46,12 @@ def _exit_code(result: RunResult) -> int:
         "CONFIRMATION_TIMEOUT",
     }:
         return 3
-    if result.code in {"CONFIG_BUSY", "DEVICE_BUSY", "AGENT_IDENTIFIER_BUSY"}:
+    if result.code in {
+        "CONFIG_BUSY",
+        "BUNDLE_BUSY",
+        "DEVICE_BUSY",
+        "AGENT_IDENTIFIER_BUSY",
+    }:
         return 4
     if result.outcome == Outcome.CANCELLED:
         return 130

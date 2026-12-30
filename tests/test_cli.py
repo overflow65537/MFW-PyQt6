@@ -158,6 +158,20 @@ def test_headless_needs_confirmation_and_invalid_configuration_are_distinct(
     assert len(result) == 1 and result[0]["code"] == "CONFIG_BUSY"
 
 
+def test_updating_bundle_rejects_cli_before_interface_read(tmp_path, env):
+    from app.core.config.locks import bundle_lock
+
+    write_case(tmp_path, tasks=[builtin()])
+    bundle = tmp_path / "bundle A"
+    with bundle_lock(bundle, update=True):
+        (bundle / "interface.json").unlink()
+        result = cli(tmp_path, env, "run", "--config", "A", code=4)
+        assert result[-1]["code"] == "BUNDLE_BUSY"
+        assert not result[-1]["started"]
+    write_case(tmp_path, tasks=[builtin()])
+    assert cli(tmp_path, env, "run", "--config", "A")[-1]["started"]
+
+
 def test_malformed_task_is_rejected_without_rewriting_the_file(tmp_path, env):
     repo = write_case(tmp_path)
     path = repo.config_path("A")

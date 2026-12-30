@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import ExitStack
 import logging
 from pathlib import Path
 
@@ -102,30 +103,37 @@ class Core:
         return await finish_before_cancel(self._operation, on_cancel=run.request_stop)
 
     async def _execute(self, run: Run, on_snapshot) -> RunResult:
+        leases = ExitStack()
         try:
-            lock = self._repo.execution(self.config_id)
             try:
-                await asyncio.to_thread(lock.__enter__)
+                await asyncio.to_thread(
+                    leases.enter_context, self._repo.execution(self.config_id)
+                )
             except ConfigBusy:
                 return run.result("CONFIG_BUSY")
             except OSError:
                 return run.result("CONFIG_LOCK_FAILED")
-            try:
-                run.accepted = True
-                return await self._accepted(run, on_snapshot)
-            finally:
-                await asyncio.to_thread(lock.__exit__, None, None, None)
+            run.accepted = True
+            return await self._accepted(run, on_snapshot, leases)
         finally:
-            self._current = None
-            self._operation = None
+            try:
+                await asyncio.to_thread(leases.close)
+            finally:
+                self._current = None
+                self._operation = None
 
-    async def _accepted(self, run: Run, on_snapshot) -> RunResult:
+    async def _accepted(self, run: Run, on_snapshot, leases: ExitStack) -> RunResult:
         code, detail = "", ""
         try:
             run.transition(Phase.STARTING)
             run.cancel.check()
             inputs = await asyncio.to_thread(
-                self._load_inputs, self._repo, self._root, self.config_id, run.mode
+                self._load_inputs,
+                self._repo,
+                self._root,
+                self.config_id,
+                run.mode,
+                leases=leases,
             )
             run.cancel.check()
             # Auto preview attaches to the running device without calling _device_spec.
@@ -177,11 +185,13 @@ class Core:
         run.request_stop()
         return await asyncio.shield(operation)
 
-    async def _device_spec(self):
+    async def _device_spec(self, leases: ExitStack):
         if self._closing or self._broken:
             raise CoreError("CLOSED")
-        settings, spec = await asyncio.to_thread(
-            read_device, self._repo, self._root, self.config_id
+        settings, spec = await finish_before_cancel(
+            asyncio.to_thread(
+                read_device, self._repo, self._root, self.config_id, leases
+            )
         )
         await asyncio.to_thread(
             self._device.native.configure_process,
@@ -198,14 +208,16 @@ class Core:
             raise CoreError("CLOSED")
         if connection_id is not None:
             return await self._device.subscribe(None, connection_id=connection_id)
-        return await self._device.subscribe(await self._device_spec())
+        with ExitStack() as leases:
+            return await self._device.subscribe(await self._device_spec(leases))
 
     def set_preview_fps(self, fps: int):
         self._device.fps = max(1, min(120, int(fps)))
 
     async def capture(self) -> Frame:
-        spec = None if self.connection_id else await self._device_spec()
-        return await self._device.capture(spec)
+        with ExitStack() as leases:
+            spec = None if self.connection_id else await self._device_spec(leases)
+            return await self._device.capture(spec)
 
     async def click(self, connection_id: str, x: int, y: int) -> bool:
         if self._closing or self._current:

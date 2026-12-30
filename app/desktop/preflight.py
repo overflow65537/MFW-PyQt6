@@ -58,10 +58,10 @@ class DesktopInputs:
         self.changed = False
         self.hint = {}
 
-    def __call__(self, repo, root, config_id, mode):
+    def __call__(self, repo, root, config_id, mode, *, leases):
         self.changed = False
         self.hint = {}
-        inputs = read_inputs(repo, root, config_id, mode, assign_ids=True)
+        inputs = read_inputs(repo, root, config_id, mode, assign_ids=True, leases=leases)
         config, interface = inputs.config, inputs.interface
         base = {t.item_id: t.task_option for t in config.tasks if t.is_base_task()}
         self.hint = controller_hint(

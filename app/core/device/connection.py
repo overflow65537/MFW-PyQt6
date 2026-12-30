@@ -20,7 +20,7 @@ from maa.define import (
     MaaWin32ScreencapMethodEnum,
 )
 
-from app.core.config.locks import ConfigBusy
+from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.device.targets import (
     library_path,
     linux_options,
@@ -149,6 +149,12 @@ class Connector:
                 fields.get("display_short_side"),
                 fields.get("display_long_side"),
                 fields.get("display_raw"),
+            )
+            self._check()
+            # The input reader holds the bundle until connect returns. A preview
+            # can outlive both that reader and the run that opened this device.
+            await asyncio.to_thread(
+                self._leases.enter_context, bundle_lock(self.spec.bundle)
             )
             self._check()
         except CoreError as exc:
