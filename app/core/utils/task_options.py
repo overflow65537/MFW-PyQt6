@@ -150,6 +150,13 @@ def _fill_options(
                     child["hidden"] = True
 
 
+def with_option_defaults(names: list[str], saved: dict, definitions: dict) -> dict:
+    """Fill an isolated option tree without recording unread editor state."""
+    values = deepcopy(saved)
+    _fill_options(values, build_option_defaults(names, definitions), definitions, [])
+    return values
+
+
 def option_paths(
     tree: dict, definitions: dict, prefix: tuple[str, ...] = (),
 ) -> Iterator[tuple[str, ...]]:

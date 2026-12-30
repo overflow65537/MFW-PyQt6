@@ -3,6 +3,8 @@
 import asyncio
 from copy import deepcopy
 import json
+import os
+from pathlib import Path
 import sys
 import threading
 from unittest.mock import patch
@@ -198,6 +200,106 @@ class TaskFlowRuntimeSnapshotTests(CoreCase):
         self.assertTrue(result.ok, result)
         self.assertEqual({"mode": "correct"}, json.loads(marker.read_text()))
         self.assertEqual([{"index": 1}], self.data("pretask"))
+
+    async def test_pretask_path_and_flattened_active_option_values(self):
+        options = {
+            "toggle": {
+                "value": "Yes",
+                "branches": {
+                    "Yes": {"login": {"value": {"token": "my-password"}}},
+                    "No": {"other": {"value": "inactive"}},
+                },
+            },
+            "flags": {"value": ["A"]},
+        }
+        self.write(
+            [
+                TaskItem(
+                    "PreTask",
+                    "PreTask",
+                    True,
+                    {"pretask_entries": [{"options": options}]},
+                ),
+                TaskItem("Daily", "T", True, {}),
+            ],
+            interface={
+                "option": {
+                    "toggle": {
+                        "type": "switch",
+                        "cases": [
+                            {"name": "Y", "option": "login"},
+                            {"name": "N", "option": "other"},
+                        ],
+                    },
+                    "login": {
+                        "type": "input",
+                        "inputs": [
+                            {"name": "token", "password": True},
+                            {"name": "count", "default": "2", "pipeline_type": "int"},
+                        ],
+                    },
+                    "flags": {"type": "checkbox", "cases": [{"name": "A"}]},
+                    "other": {"cases": [{"name": "inactive"}]},
+                    "mode": {"cases": [{"name": "default"}]},
+                    "hidden": {"controller": ["Android"], "cases": [{"name": "hide"}]},
+                },
+                "pretask": [
+                    {
+                        "exec": Path(sys.executable).stem,
+                        "option": ["toggle", "flags", "mode", "hidden"],
+                        "args": [
+                            "-c",
+                            "import sys;from pathlib import Path;Path('out').write_text(sys.argv[1]);print(sys.argv[1])",
+                        ],
+                    }
+                ],
+            },
+        )
+        path = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
+        with patch.dict(os.environ, PATH=path):
+            result = await self.core.run()
+        self.assertTrue(result.ok, result)
+        self.assertEqual(
+            {
+                "toggle": "Y",
+                "login": {"token": "my-password", "count": "2"},
+                "flags": ["A"],
+                "mode": "default",
+            },
+            json.loads((self.root / "bundle A/out").read_text()),
+        )
+        self.assertNotIn("my-password", str(self.data("log")))
+
+    async def test_pretask_stop_does_not_wait_for_inherited_output_handles(self):
+        import psutil
+
+        marker = self.root / "bundle A/child"
+        script = (
+            "import subprocess,sys,time;from pathlib import Path;"
+            "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(8)'],"
+            "stdout=sys.stdout,stderr=sys.stderr);"
+            "Path('child').write_text(str(p.pid));time.sleep(8)"
+        )
+        self.write(
+            interface={"pretask": [{"exec": sys.executable, "args": ["-c", script]}]}
+        )
+        task = asyncio.create_task(self.core.run())
+        async with asyncio.timeout(5):
+            while not (marker.exists() and marker.stat().st_size):
+                self.assertFalse(task.done())
+                await asyncio.sleep(0.02)
+        child = psutil.Process(int(marker.read_text()))
+        try:
+            result = await asyncio.wait_for(self.core.stop(), 3)
+            self.assertEqual(Outcome.CANCELLED, result.outcome)
+            self.assertIs(await task, result)
+            with self.repo.execution("A"):
+                pass
+            self.native.load_resource.assert_not_called()
+            await asyncio.to_thread(child.wait, 2)
+        finally:
+            if child.is_running():
+                child.kill()
 
     async def test_callback_and_snapshot_mask_password_even_for_echoing_programs(self):
         secret = "hidden-demo-password"

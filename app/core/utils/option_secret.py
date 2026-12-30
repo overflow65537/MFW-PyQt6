@@ -113,9 +113,10 @@ def _transform_option_entry(
             result = _transform_input_payload(result, field_names, transform)
         branches = result.get("branches")
         if isinstance(branches, dict):
-            result["branches"] = transform_option_tree(
-                branches, interface_options, transform
-            )
+            result["branches"] = {
+                case: transform_option_tree(children, interface_options, transform)
+                for case, children in branches.items()
+            }
         return result
 
     if field_names and option_type == "input":

@@ -25,7 +25,7 @@ from app.core.utils.pipeline_helper import (
     get_controller_option_pipeline_override,
     get_pipeline_override_from_task_option,
 )
-from app.core.utils.task_options import sync_task_options
+from app.core.utils.task_options import sync_task_options, with_option_defaults
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +42,7 @@ class PreTask:
     index: int
     executable: str
     args: tuple[str, ...] = field(repr=False)
-    options: dict = field(repr=False)
+    options: dict | None = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,8 +188,16 @@ def _pretasks(resolver: OptionResolver, saved: dict):
         if not exe:
             continue
         entry = values[index] if index < len(values) else {}
-        options = resolver.resolve(item.get("option"), entry.get("options", {}))
-        _check(options, resolver.interface)
+        names = item.get("option")
+        options = None
+        if names:
+            if isinstance(names, str):
+                names = [names]
+            saved_options = with_option_defaults(
+                names, entry.get("options", {}), resolver.interface.get("option", {})
+            )
+            options = resolver.resolve(names, saved_options)
+            _check(options, resolver.interface)
         args = item.get("args")
         yield PreTask(
             index, exe, tuple(map(str, args)) if isinstance(args, list) else (), options

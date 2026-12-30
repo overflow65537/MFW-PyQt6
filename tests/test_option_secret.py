@@ -89,6 +89,16 @@ class TestOptionSecret(unittest.TestCase):
         self.assertEqual({"username": "alice"}, stripped)
 
     @unittest.skipUnless(crypto_manager is not None, "cryptography is not installed")
+    def test_password_fields_in_nested_case_groups_are_transformed(self):
+        definitions = _login_option()
+        login = {"账号登录": {"value": {"password": "nested-secret"}}}
+        tree = {"模式": {"value": "启用", "branches": {"启用": login}}}
+        sealed = encrypt_option_tree(tree, definitions)
+        self.assertNotIn("nested-secret", str(sealed))
+        self.assertEqual(tree, decrypt_option_tree(sealed, definitions))
+        self.assertNotIn("nested-secret", str(mask_option_tree(tree, definitions)))
+
+    @unittest.skipUnless(crypto_manager is not None, "cryptography is not installed")
     def test_pretask_entries_are_transformed(self):
         interface_options = _login_option()
         tree = {
