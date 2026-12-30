@@ -11,7 +11,6 @@ class HeightAnimator(QObject):
         self._target = target
         self._animation = QPropertyAnimation(target, b"maximumHeight", self)
         self._animation.setDuration(duration)
-        self._animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._animation.finished.connect(self._finish)
         self._expanded = False
         self._on_hidden = None
@@ -36,6 +35,11 @@ class HeightAnimator(QObject):
         if current == end:
             self._finish()
             return
+        # The first few pixels are layout margins. A slow start can hide the
+        # first painted child for several frames on compact branches.
+        self._animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic if visible else QEasingCurve.Type.InOutCubic
+        )
         self._animation.setStartValue(current)
         self._animation.setEndValue(end)
         self._animation.start()

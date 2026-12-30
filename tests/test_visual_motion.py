@@ -275,6 +275,9 @@ def test_reversing_children_drops_old_hide_and_static_fill_settles(surface):
         )
 
     change(True)
+    if not preferences().reduced:
+        animator._animation.setCurrentTime(20)
+        assert target.maximumHeight() >= target.sizeHint().height() * 0.20
     animator._animation.setCurrentTime(110)
     QApplication.processEvents()
     assert target.height() > 0

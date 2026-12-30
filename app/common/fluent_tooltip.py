@@ -10,6 +10,8 @@ from qfluentwidgets import ToolTip, ToolTipFilter, ToolTipPosition
 from qfluentwidgets.common.auto_wrap import TextWrap
 from qfluentwidgets.common.style_sheet import setCustomStyleSheet
 
+from app.widget.motion import preferences
+
 # 过长 tooltip 在此宽度内自动换行，避免单行横跨整屏
 _MAX_TOOLTIP_WIDTH_PX = 300
 # TextWrap 字符宽度上限（中文等按 2 计），与上面像素宽度大致对应
@@ -68,6 +70,14 @@ class _BorderlessToolTip(ToolTip):
 
     def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(text, parent)
+        # Keep an editor's input-method composition active while hints appear.
+        self.setWindowFlags(
+            (self.windowFlags() & ~Qt.WindowType.WindowType_Mask)
+            | Qt.WindowType.ToolTip
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        self._fade_ms = self.opacityAni.duration()
+        preferences().changed.connect(self._settle_motion)
 
         # Remove the outer transparent padding reserved for shadow drawing.
         if (layout := self.layout()):
@@ -101,6 +111,19 @@ class _BorderlessToolTip(ToolTip):
         )
         self._relayout_content(text)
         self._adjust_size()
+
+    def _settle_motion(self):
+        if preferences().reduced:
+            self.opacityAni.stop()
+            self.setWindowOpacity(1)
+
+    def showEvent(self, event):
+        self.opacityAni.setDuration(0 if preferences().reduced else self._fade_ms)
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.opacityAni.stop()
+        super().hideEvent(event)
 
     def setText(self, text: str) -> None:
         self._ToolTip__text = text or ""

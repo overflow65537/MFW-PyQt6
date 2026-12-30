@@ -340,3 +340,56 @@ def test_remove_task_drops_only_its_drafts_and_rejects_late_text(form):
     assert not c.options.has_drafts
     assert not c.options.edit(binding, field("account"), "late")
     assert not c.options.has_drafts
+
+
+def test_input_method_commit_survives_motion_change_without_saving_preedit(form):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QInputMethodEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from app.common.fluent_tooltip import _BorderlessToolTip
+    from app.presentation.options.form import FormViewModel
+    from app.view.task_interface.components.option_framework.option_form_widget import (
+        OptionFormWidget,
+    )
+    from app.widget.motion import preferences
+
+    c, _, _ = form
+    model = FormViewModel(c.options)
+    state = model.snapshot()
+    widget = OptionFormWidget()
+    changes = []
+    try:
+        widget.build_from_structure(state.structure, state.values)
+        widget.bind_fields(lambda key, value: changes.append((key, value)))
+        parent = widget.option_items["choice"]
+        memo = parent.get_child_widgets_for_value("a")[0].control_widget["memo"]
+        widget.show()
+        widget.activateWindow()
+        assert QTest.qWaitForWindowActive(widget, 1000)
+        memo.setFocus(Qt.FocusReason.TabFocusReason)
+        assert memo.hasFocus()
+        QTest.keyClick(memo, Qt.Key.Key_End)
+        QApplication.sendEvent(memo, QInputMethodEvent("zhong", []))
+        tip = _BorderlessToolTip("Field help", widget)
+        tip.show()
+        preferences().set_static(True)
+        QApplication.processEvents()
+        assert memo.hasFocus()
+        assert tip.isVisible() and tip.timer.isActive()
+        assert tip.opacityAni.state() == tip.opacityAni.State.Stopped
+        assert tip.windowOpacity() == 1
+        assert memo.toPlainText() == "old" and not changes
+        commit = QInputMethodEvent()
+        commit.setCommitString("中")
+        QApplication.sendEvent(memo, commit)
+        preferences().set_static(False)
+        QApplication.processEvents()
+        assert memo.hasFocus() and memo.toPlainText() == "old中"
+        assert changes == [(field("memo"), "old中")]
+    finally:
+        widget.close()
+        widget.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        preferences().set_static(False)
