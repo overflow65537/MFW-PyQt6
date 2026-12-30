@@ -390,14 +390,17 @@ class ServiceCoordinator:
         return await self._instances.stop_all(timeout=timeout, manual=manual)
 
     def begin_shutdown(self):
+        self._schedule_service.begin_shutdown()
         self.bundles.begin_shutdown()
         self._instances.begin_shutdown()
 
     async def close(self, timeout: float | None = None) -> list[str]:
         """Final GUI shutdown, including idle previews and shared pools."""
-        self.bundles.begin_shutdown()
+        self.begin_shutdown()
+        pending = await self._instances.close(timeout=timeout)
         await self.bundles.wait_idle()
-        return await self._instances.close(timeout=timeout)
+        await self._schedule_service.wait_idle()
+        return pending
 
     async def run_configuration(
         self, config_id: str, *, clear_logs: bool = False, activate_ui: bool = False,
@@ -437,7 +440,6 @@ class ServiceCoordinator:
         )
         self._schedule_service.schedules_changed.connect(
             self._core_ui_bridge.forward_schedules_changed,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._schedule_service.notification_requested.connect(
             signalBus.info_bar_requested,

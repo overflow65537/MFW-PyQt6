@@ -1,7 +1,7 @@
 """Desktop-only fixtures import Qt on demand so the headless suite stays independent."""
 
 import asyncio
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -12,6 +12,7 @@ def editor(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     from app.desktop.coordinator import ServiceCoordinator
+    from app.desktop.system_scheduler import NoopSystemSchedulerBackend
 
     monkeypatch.chdir(tmp_path)
     app = QApplication.instance() or QApplication([])
@@ -21,10 +22,12 @@ def editor(tmp_path, monkeypatch):
     index["curr_config_id"] = "A"
     repo.save_main_config(index)
     with (
+        patch(
+            "app.desktop.schedule_service.get_system_scheduler_backend",
+            NoopSystemSchedulerBackend,
+        ),
         patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
-        patch("app.desktop.coordinator.ScheduleService") as schedule,
     ):
-        schedule.return_value.schedules_changed = Mock()
         c = ServiceCoordinator(repo.main_config_path)
         assert c.options.select_task(c.tasks.target, "T")
         app.processEvents()

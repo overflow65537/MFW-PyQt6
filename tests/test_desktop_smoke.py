@@ -164,6 +164,11 @@ def _exercise_window():
             await wait_for(
                 lambda: rows.count() and not rows._loading_tasks, "task list"
             )
+            if not mode:
+                w.routes.open("schedule")
+                await wait_for(lambda: c.schedules.loaded, "load schedules")
+                w.routes.open("task")
+                await wait_for(lambda: w.routes.is_current("task"), "back to tasks")
             # The fallback cover stays dark even when the application goes light.
             dashboard = w.pages.home
             dashboard._apply_hero_palette(None)
@@ -388,6 +393,12 @@ def _exercise_window():
         return False
 
     with (
+        patch(
+            "app.desktop.schedule_service.get_system_scheduler_backend",
+            return_value=SimpleNamespace(
+                supports_disabled=True, is_supported=True, list_all_entries=lambda: []
+            ),
+        ),
         patch.object(Update, "check_update", offline_check),
         patch.object(Update, "check_ui_update", offline_check),
         patch.object(GlobalHotkeyManager, "setup"),

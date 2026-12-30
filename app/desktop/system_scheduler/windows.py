@@ -7,7 +7,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from xml.dom import minidom
 
 from app.desktop.schedule_service import (
@@ -25,9 +25,6 @@ from app.utils.install_paths import (
 )
 from app.utils.logger import logger
 from app.utils.subprocess_helper import hidden_subprocess_kwargs
-
-if TYPE_CHECKING:
-    from app.desktop.schedule_service import ScheduleEntry
 
 LEGACY_TASK_FOLDER = "MFW-ChainFlow Assistant"
 _TASK_NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
@@ -121,6 +118,7 @@ def build_task_xml(entry: "ScheduleEntry") -> str:
     _append_text(settings, f"{{{_TASK_NS}}}DisallowStartIfOnBatteries", "true")
     _append_text(settings, f"{{{_TASK_NS}}}StopIfGoingOnBatteries", "true")
     _append_text(settings, f"{{{_TASK_NS}}}MultipleInstancesPolicy", "IgnoreNew")
+    _append_text(settings, f"{{{_TASK_NS}}}Enabled", "true" if entry.enabled else "false")
     idle_settings = ET.SubElement(settings, f"{{{_TASK_NS}}}IdleSettings")
     _append_text(idle_settings, f"{{{_TASK_NS}}}Duration", "PT10M")
     _append_text(idle_settings, f"{{{_TASK_NS}}}WaitTimeout", "PT1H")
@@ -208,6 +206,8 @@ def _append_trigger(triggers: ET.Element, entry: "ScheduleEntry") -> None:
 class WindowsTaskSchedulerBackend(SystemSchedulerBackend):
     """通过 schtasks 将计划任务注册到 Windows 任务计划程序。"""
 
+    supports_disabled = True
+
     @property
     def is_supported(self) -> bool:
         return True
@@ -292,7 +292,7 @@ class WindowsTaskSchedulerBackend(SystemSchedulerBackend):
             if entry is None:
                 continue
             info = info_map.get(entry_id, {})
-            entry.enabled = info.get("enabled", True)
+            entry.enabled = info.get("enabled", entry.enabled)
             entry.next_run = info.get("next_run")
             entry.last_run = info.get("last_run")
             entries.append(entry)
@@ -453,29 +453,19 @@ class WindowsTaskSchedulerBackend(SystemSchedulerBackend):
                         if day_name in _WEEKDAY_NAMES:
                             params["weekday"] = _WEEKDAY_NAMES.index(day_name)
                             break
-                    month_elem = trigger.find(f".//{tag('Months')}")
-                    if month_elem is not None:
-                        for m_elem in month_elem:
-                            m_name = m_elem.tag.split("}")[-1]
-                            if m_name in _MONTH_NAMES:
-                                params["month"] = _MONTH_NAMES.index(m_name) + 1
-                                break
-                    if "month" not in params:
-                        params["month"] = 0
                 elif trigger.find(f".//{tag('ScheduleByMonth')}") is not None:
                     schedule_type = SCHEDULE_MONTHLY
                     day_elem = trigger.find(f".//{tag('Day')}")
                     if day_elem is not None:
                         params["month_day"] = int(text(day_elem, "1"))
-                    month_elem = trigger.find(f".//{tag('Months')}")
-                    if month_elem is not None:
-                        for m_elem in month_elem:
-                            m_name = m_elem.tag.split("}")[-1]
-                            if m_name in _MONTH_NAMES:
-                                params["month"] = _MONTH_NAMES.index(m_name) + 1
-                                break
-                    if "month" not in params:
-                        params["month"] = 0
+                if schedule_type == SCHEDULE_MONTHLY:
+                    months = [
+                        item.tag.split("}")[-1] for item in trigger.findall(f".//{tag('Months')}/*")
+                    ]
+                    params["month"] = (
+                        _MONTH_NAMES.index(months[0]) + 1
+                        if len(months) == 1 and months[0] in _MONTH_NAMES else 0
+                    )
 
         return ScheduleEntry(
             entry_id=entry_id,
@@ -486,7 +476,9 @@ class WindowsTaskSchedulerBackend(SystemSchedulerBackend):
             force_start=force_start,
             reuse_existing=reuse_existing,
             run_elevated=run_elevated,
-            enabled=True,
+            enabled=text(
+                root.find(f"{tag('Settings')}/{tag('Enabled')}"), "true"
+            ).lower() not in {"false", "0"},
             created_at=created_at,
         )
 
@@ -523,14 +515,13 @@ class WindowsTaskSchedulerBackend(SystemSchedulerBackend):
                 check=False,
                 **hidden_subprocess_kwargs(),
             )
-        except Exception as exc:
-            logger.warning("列举 Windows 计划任务失败: %s", exc)
-            return set()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise OSError("Could not list Windows schedules") from exc
 
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip()
             if detail:
-                logger.warning("列举 Windows 计划任务失败: %s", detail)
+                raise OSError(detail)
             return set()
 
         return {line.strip() for line in result.stdout.splitlines() if line.strip()}
@@ -549,7 +540,7 @@ class WindowsTaskSchedulerBackend(SystemSchedulerBackend):
             )
             if result.returncode != 0:
                 detail = (result.stderr or result.stdout or "").strip()
-                if "cannot find" in detail.lower() or "找不到" in detail:
+                if "/Delete" in args and ("cannot find" in detail.lower() or "找不到" in detail):
                     return True
                 logger.warning(
                     "%s Windows 计划任务失败 [%s]: %s",

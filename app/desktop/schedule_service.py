@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, time
 import calendar
 from typing import Any, List, Optional
@@ -92,7 +93,7 @@ class ScheduleEntry:
     def compute_next_run(
         self, reference: Optional[datetime] = None
     ) -> Optional[datetime]:
-        now = reference or datetime.now()
+        now = _to_naive_local(reference) or datetime.now()
         now = now.replace(second=0, microsecond=0)
 
         if self.schedule_type == SCHEDULE_SINGLE:
@@ -106,8 +107,9 @@ class ScheduleEntry:
             interval = max(1, int(self.params.get("interval_days", 1)))
             hour, minute = self._time_from_params(start_at)
             candidate = datetime.combine(start_at.date(), time(hour, minute))
-            while candidate <= now:
-                candidate += timedelta(days=interval)
+            if candidate <= now:
+                step = timedelta(days=interval)
+                candidate += (1 + (now - candidate) // step) * step
             return candidate
 
         if self.schedule_type == SCHEDULE_WEEKLY:
@@ -118,18 +120,17 @@ class ScheduleEntry:
                 weekdays = [start_at.weekday()]
             hour, minute = self._time_from_params(start_at)
             week_start = start_at.date() - timedelta(days=start_at.weekday())
-            max_weeks = 520
-            week_index = 0
-            while week_index < max_weeks:
-                if week_index % interval == 0:
-                    for weekday in weekdays:
-                        candidate_date = week_start + timedelta(
-                            weeks=week_index, days=weekday
-                        )
-                        candidate = datetime.combine(candidate_date, time(hour, minute))
-                        if candidate > now and candidate >= start_at:
-                            return candidate
-                week_index += 1
+            # A disabled trigger can be re-enabled many years after its start date.
+            elapsed = max(0, (now.date() - week_start).days // 7)
+            first = elapsed - elapsed % interval
+            for week_index in (first, first + interval):
+                for weekday in weekdays:
+                    candidate_date = week_start + timedelta(
+                        weeks=week_index, days=weekday
+                    )
+                    candidate = datetime.combine(candidate_date, time(hour, minute))
+                    if candidate > now and candidate >= start_at:
+                        return candidate
             return None
 
         if self.schedule_type == SCHEDULE_MONTHLY:
@@ -143,7 +144,7 @@ class ScheduleEntry:
             month_days = []
             if isinstance(month_day, int):
                 month_days = [month_day]
-            elif month_day is None:
+            elif ordinal is None or weekday is None:
                 month_days = [start_at.day]
             return self._find_next_monthly_candidate(
                 now,
@@ -186,7 +187,8 @@ class ScheduleEntry:
         month_index = base_date.month - 1
         year_base = base_date.year
         months_set = sorted(set(months))
-        for offset in range(0, 36):
+        # A February 29 trigger can have an eight-year gap across a century.
+        for offset in range(8 * 12 + 1):
             current_month = ((month_index + offset) % 12) + 1
             current_year = year_base + (month_index + offset) // 12
             if current_month not in months_set:
@@ -244,24 +246,73 @@ class ScheduleService(QObject):
     schedules_changed = Signal(list)
     notification_requested = Signal(str, str)
 
+    status_changed = Signal()
+
     def __init__(self):
         super().__init__()
         self._schedules: List[ScheduleEntry] = []
         self._system_scheduler = get_system_scheduler_backend()
-        self._load_schedules()
+        self.loaded = False
+        self._closing = False
+        self._pending: asyncio.Task[bool] | None = None
 
-    def _load_schedules(self) -> None:
-        if self._system_scheduler.is_supported:
-            self._schedules = self._system_scheduler.list_all_entries()
-        else:
-            self._schedules = []
-        for entry in self._schedules:
-            if entry.next_run is None:
+    @property
+    def supports_disabled(self):
+        return self._system_scheduler.supports_disabled
+
+    @property
+    def busy(self):
+        return self._closing or self._pending is not None
+
+    def begin_shutdown(self):
+        if not self._closing:
+            self._closing = True
+            self.status_changed.emit()
+
+    async def wait_idle(self):
+        if self._pending is not None:
+            await asyncio.shield(self._pending)
+
+    def ensure_loaded(self):
+        if not self.loaded and not self.busy:
+            return self._submit(self._load_schedules)
+        return None
+
+    async def _load_schedules(self) -> bool:
+        if not self._system_scheduler.is_supported:
+            self._log_warning(self.tr("System scheduling is unavailable."))
+            return False
+        entries = await asyncio.to_thread(self._system_scheduler.list_all_entries)
+        for entry in entries:
+            if entry.enabled and entry.next_run is None:
                 entry.next_run = entry.compute_next_run()
                 if entry.schedule_type == SCHEDULE_SINGLE and entry.next_run is None:
                     entry.enabled = False
+        self._schedules = entries
         self._sort_schedules()
+        self.loaded = True
         self._notify_schedules_changed()
+        return True
+
+    def _submit(self, operation, *args):
+        # Own one operation across page lifetimes. Only the OS calls run off the Qt thread.
+        if self.busy:
+            return None
+        loop = asyncio.get_running_loop()
+        self._pending = loop.create_task(self._execute(operation, args))
+        self.status_changed.emit()
+        return self._pending
+
+    async def _execute(self, operation, args):
+        try:
+            return await operation(*args)
+        except Exception:  # noqa: BLE001 - backend failures must restore the last published state
+            logger.exception("System scheduler command failed")
+            self._log_warning(self.tr("The system scheduler did not complete the operation."))
+            return False
+        finally:
+            self._pending = None
+            self.status_changed.emit()
 
     def _notify_schedules_changed(self) -> None:
         self.schedules_changed.emit(self.get_schedules())
@@ -385,22 +436,22 @@ class ScheduleService(QObject):
             self.tr("Fourth"),
         )[ordinal]
 
-    def add_schedule(self, entry: ScheduleEntry) -> bool:
+    def add_schedule(self, entry: ScheduleEntry):
+        if self.loaded and not self.find_schedule(entry.entry_id):
+            return self._submit(self._add, entry)
+        return None
+
+    async def _add(self, entry: ScheduleEntry) -> bool:
+        if not entry.enabled and not self.supports_disabled:
+            self._log_warning(self.tr("System scheduling is unavailable."))
+            return False
         entry.next_run = entry.compute_next_run()
-        if entry.next_run is None and entry.schedule_type != SCHEDULE_SINGLE:
-            logger.warning(
-                "无法为计划任务生成下一次执行时间: %s",
-                self.format_entry_pattern(entry),
-            )
+        if entry.next_run is None:
+            self._log_warning(self.tr("No future dates match this schedule."))
             return False
-        if not self._system_scheduler.is_supported:
-            logger.warning("当前平台不支持系统计划任务")
-            return False
-        if entry.enabled:
-            ok = self._system_scheduler.install(entry)
-        else:
-            ok = self._system_scheduler.remove(entry.entry_id)
-        if not ok:
+        if not entry.enabled:
+            entry.next_run = None
+        if not await asyncio.to_thread(self._system_scheduler.install, entry):
             self._log_warning(
                 self.tr("Schedule: {name} failed to register in system scheduler").format(
                     name=entry.name
@@ -417,14 +468,17 @@ class ScheduleService(QObject):
         )
         return True
 
-    def remove_schedule(self, entry_id: str) -> bool:
+    def remove_schedule(self, entry_id: str):
         entry = self.find_schedule(entry_id)
-        if not entry:
+        if entry:
+            return self._submit(self._remove, entry)
+        return None
+
+    async def _remove(self, entry: ScheduleEntry) -> bool:
+        if not await asyncio.to_thread(self._system_scheduler.remove, entry.entry_id):
+            self._log_warning(self.tr("Could not delete schedule {name}.").format(name=entry.name))
             return False
-        if self._system_scheduler.is_supported:
-            self._system_scheduler.remove(entry_id)
         self._schedules.remove(entry)
-        self._sort_schedules()
         self._notify_schedules_changed()
         self._log_info(
             self.tr("Schedule: {name} ({describe}) removed").format(
@@ -433,19 +487,26 @@ class ScheduleService(QObject):
         )
         return True
 
-    def set_schedule_enabled(self, entry_id: str, enabled: bool) -> bool:
+    def set_schedule_enabled(self, entry_id: str, enabled: bool):
         entry = self.find_schedule(entry_id)
-        if not entry:
+        if entry and self.supports_disabled and entry.enabled != enabled:
+            return self._submit(self._set_enabled, entry, enabled)
+        return None
+
+    async def _set_enabled(self, entry: ScheduleEntry, enabled: bool) -> bool:
+        next_run = entry.compute_next_run() if enabled else None
+        if enabled and next_run is None:
+            self._log_warning(self.tr("No future dates match this schedule."))
             return False
-        entry.enabled = enabled
-        if enabled and not entry.next_run:
-            entry.next_run = entry.compute_next_run()
+        if not await asyncio.to_thread(
+            self._system_scheduler.set_enabled, entry.entry_id, enabled
+        ):
+            self._log_warning(self.tr("Could not change schedule {name}.").format(name=entry.name))
+            return False
+        self._schedules[self._schedules.index(entry)] = replace(
+            entry, enabled=enabled, next_run=next_run
+        )
         self._sort_schedules()
-        if self._system_scheduler.is_supported:
-            if enabled:
-                self._system_scheduler.install(entry)
-            else:
-                self._system_scheduler.set_enabled(entry_id, False)
         self._notify_schedules_changed()
         status = self.tr("enabled") if enabled else self.tr("disabled")
         self._log_info(

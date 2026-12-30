@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
@@ -57,30 +58,22 @@ def entry_marker(entry_id: str) -> str:
 
 
 def read_user_crontab() -> str:
-    try:
-        result = subprocess.run(
-            ["crontab", "-l"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            check=False,
-            **hidden_subprocess_kwargs(),
-        )
-    except FileNotFoundError:
-        logger.warning("未找到 crontab 命令，无法管理系统计划任务")
-        return ""
-    except Exception as exc:
-        logger.warning("读取 crontab 失败: %s", exc)
-        return ""
-
+    """Only a confirmed empty crontab can be used as an empty write baseline."""
+    result = subprocess.run(
+        ["crontab", "-l"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "LC_ALL": "C"},
+        timeout=30,
+        check=False,
+        **hidden_subprocess_kwargs(),
+    )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip().lower()
-        if "no crontab" in detail or "cannot open" in detail:
+        if result.returncode == 1 and "no crontab for" in detail:
             return ""
-        logger.warning("读取 crontab 失败: %s", (result.stderr or result.stdout or "").strip())
-        return ""
+        raise OSError(detail or "Could not read crontab")
     return result.stdout
 
 
