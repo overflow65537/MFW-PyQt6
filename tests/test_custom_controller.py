@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QVBoxLayout
+from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
@@ -179,7 +179,7 @@ class CustomControllerSettingUiTests(unittest.TestCase):
             task_option={"controller_type": ANDROID},
         )
         coordinator = controller_coordinator(task, interface)
-        widget = ControllerSettingWidget(coordinator, QVBoxLayout())
+        widget = ControllerSettingWidget(coordinator)
         widget.create_settings()
         self.app.processEvents()
         return widget, task

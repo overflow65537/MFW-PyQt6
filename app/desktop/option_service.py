@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 import jsonc
 
 from app.desktop.task_service import TaskService
+from app.desktop.controller_fields import ALIASES, profile_for
 from app.core.utils.active_options import is_applicable, merge_option_edits, selection_name, switch_key
 from app.core.item import TaskItem
 from app.desktop.signals import EditorSignals
@@ -301,27 +302,8 @@ class OptionService:
             except (jsonc.JSONDecodeError, ValueError):
                 pass
 
-        aliases = {
-            "gamepad_hwnd": "hwnd",
-            "gamepad_program_path": "program_path",
-            "gamepad_program_params": "program_params",
-            "playcover_address": "address",
-            "wlroots_socket_path": "wlr_socket_path",
-            "linux_wlr_socket_path": "wlr_socket_path",
-            "linux_weston_socket_path": "weston_socket_path",
-            "macos_window_id": "window_id",
-            "macos_program_path": "program_path",
-            "macos_program_params": "program_params",
-        }
-        wait_fields = {
-            "adb_wait_time",
-            "win32_wait_time",
-            "gamepad_wait_time",
-            "macos_wait_time",
-        }
-        target_field = aliases.get(field_name, field_name)
-        if field_name in wait_fields:
-            target_field = "wait_time"
+        target_field = ALIASES.get(field_name, field_name)
+        if target_field == "wait_time":
             try:
                 normalized_value = max(0, int(str(normalized_value).strip() or "0"))
             except (TypeError, ValueError):
@@ -379,16 +361,9 @@ class OptionService:
             if controller_info.get(key) is not None:
                 controller_options[key] = deepcopy(controller_info[key])
 
-        controller_type = str(controller_info.get("type", "") or "").lower()
-        if controller_type == "playcover":
-            playcover = controller_info.get("playcover", {})
-            default_uuid = (
-                playcover.get("uuid", "maa.playcover")
-                if isinstance(playcover, dict)
-                else "maa.playcover"
-            )
-            controller_options.setdefault("uuid", default_uuid)
-            controller_options.setdefault("address", "")
+        profile = profile_for({**controller_info, "name": controller_name})
+        controller_options = {**profile.defaults, **controller_options}
+        if profile.kind == "playcover":
             controller_options.pop("playcover_uuid", None)
 
         controller_options_payload, accepted_changes = (
@@ -442,6 +417,7 @@ class OptionService:
         if not success:
             return False
 
+        self.selection += 1
         self.task_service.refresh_hidden_flags()
         self._refresh_current_task_form_structure()
         event_payload = dict(accepted_changes)
@@ -688,6 +664,7 @@ class OptionService:
         if not self.task_service.update_task(resource_task):
             return False
 
+        self.selection += 1
         self.task_service.refresh_hidden_flags()
         self._refresh_current_task_form_structure()
         self.signal_bus.option_updated.emit({"resource": resource_name})

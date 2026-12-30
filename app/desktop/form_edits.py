@@ -7,6 +7,7 @@ from PySide6.QtCore import QCoreApplication
 
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
 from app.desktop.contracts import EditorTarget, FormField, FormTarget
+from app.desktop.controller_fields import BOOLEAN_FIELDS, METHODS, profile_for
 from app.desktop.option_fields import InvalidField, InvalidInput, patch_value
 from app.desktop.option_service import OptionService
 from app.utils.logger import logger
@@ -97,7 +98,7 @@ class FormEdits:
         for key, text in self._drafts.items():
             if key.field.area != area or key != _Address.for_form(target, key.field):
                 continue
-            if area in ("action", "rule"):
+            if area in ("action", "rule", "device", "agent"):
                 values[key.field.path[0]] = text
                 continue
             try:
@@ -109,8 +110,67 @@ class FormEdits:
                 continue
         return values
 
+    def _controller(self, key, value):
+        service = self.service
+        (name,) = key.field.path
+        if key.field.area == "agent":
+            if name == "agent_timeout":
+                if not str(value).strip() or not -1 <= int(value) <= 2147483647:
+                    raise InvalidInput
+                value = int(value)
+            elif name == "gpu":
+                if type(value) is not int or value < -2:
+                    raise InvalidField
+            elif name == "custom":
+                if not isinstance(value, str):
+                    raise InvalidField
+            elif name != "agent_embedded" or not isinstance(value, bool):
+                raise InvalidField
+            return service.update_controller_options({name: value})
+
+        if (
+            not key.controller
+            or key.controller != service.get_current_controller_name()
+        ):
+            raise InvalidField
+        info = next(
+            (
+                v
+                for v in service.task_service.interface.get("controller", ())
+                if v["name"] == key.controller
+            ),
+            None,
+        )
+        if not info:
+            raise InvalidField
+        profile = profile_for(info)
+        if name not in profile.fields + profile.advanced:
+            raise InvalidField
+        if name in BOOLEAN_FIELDS:
+            if not isinstance(value, bool):
+                raise InvalidField
+        elif name in METHODS:
+            if type(value) is not int or value not in METHODS[name].values():
+                raise InvalidField
+        elif not isinstance(value, str):
+            raise InvalidField
+        elif name.endswith("_wait_time") and (
+            not value.isdecimal() or int(value) > 2147483647
+        ):
+            raise InvalidInput
+        elif name == "config" and value:
+            import jsonc
+
+            if not isinstance(jsonc.loads(value), dict):
+                raise InvalidInput
+        return service.update_controller_field(
+            key.controller, profile.kind, name, value
+        )
+
     def _write(self, key, value):
         service = self.service
+        if key.task_id == _CONTROLLER_ and key.field.area in ("agent", "device"):
+            return self._controller(key, value)
         if (
             key.field.area == "action"
             and key.task_id == POST_ACTION

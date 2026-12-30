@@ -1,8 +1,14 @@
 from typing import Any
 
-from app.common.constants import _RESOURCE_
+from app.common.constants import _CONTROLLER_, _RESOURCE_
 from app.core.item import TaskItem
 from app.desktop.contracts import FormField, FormTarget
+from app.desktop.controller_fields import (
+    BOOLEAN_FIELDS,
+    METHODS,
+    controller_profiles,
+    project_controller,
+)
 from app.desktop.facade._snapshot import snapshot
 from app.desktop.form_edits import FormEdits
 from app.desktop.option_service import OptionService
@@ -94,43 +100,73 @@ class OptionFacade:
             )
         )
 
-    def update_controller_options(self, options: dict[str, Any]) -> bool:
-        return self._service.update_controller_options(snapshot(options))
+    def controllers(self):
+        return controller_profiles(self._service.task_service.interface)
 
-    def update_controller_field(
-        self,
-        controller_name: str,
-        controller_type: str,
-        field_name: str,
-        value: Any,
-    ) -> bool:
-        return self._service.update_controller_field(
-            controller_name,
-            controller_type,
-            field_name,
-            snapshot(value),
-        )
+    def controller_methods(self):
+        return snapshot(METHODS)
 
-    def update_controller_device(
-        self,
-        controller_name: str,
-        device_name: str,
-        device_info: dict[str, Any],
-    ) -> bool:
-        return self._service.update_controller_device(
-            controller_name,
+    def controller_values(self, target: FormTarget, profile):
+        raw = self.get_options()
+        values = project_controller(profile, raw.get(profile.name, {}))
+        values["device_name"] = raw.get(profile.name, {}).get("device_name")
+        return self.form_values(target, "device", values)
+
+    def agent_values(self, target: FormTarget):
+        interface = self._service.task_service.interface
+        agent = interface.get("agent", {})
+        agent = agent if isinstance(agent, dict) else {}
+        saved = self.get_options()
+        values = {
+            "gpu": saved.get("gpu", -1),
+            "agent_timeout": saved.get("agent_timeout", agent.get("timeout", 30)),
+            "agent_embedded": saved.get("agent_embedded", agent.get("embedded", False)),
+            "custom": saved.get("custom", interface.get("custom", "")),
+        }
+        if not isinstance(values["custom"], str):
+            values["custom"] = ""
+        return self.form_values(target, "agent", values)
+
+    def update_controller_options(self, target, key, value):
+        if target.task_id != _CONTROLLER_:
+            return False
+        kind = "input" if key in ("agent_timeout", "custom") else "choice"
+        return self.edit(target, FormField((key,), kind=kind, area="agent"), value)
+
+    def update_controller_field(self, target: FormTarget, key: str, value: Any) -> bool:
+        if target.task_id != _CONTROLLER_:
+            return False
+        kind = "choice" if key in METHODS or key in BOOLEAN_FIELDS else "input"
+        return self.edit(target, FormField((key,), kind=kind, area="device"), value)
+
+    def update_controller_device(self, target, device_name, info):
+        if target.task_id != _CONTROLLER_ or not target.controller:
+            return False
+        payload = snapshot(info)
+        saved = self.get_options().get(target.controller, {})
+        if not saved.get("auto_fill_emulator_launch"):
+            payload.pop("emulator_path", None)
+            payload.pop("emulator_params", None)
+        return self._edits.command(
+            target,
+            "Device",
+            self._service.update_controller_device,
+            target.controller,
             device_name,
-            snapshot(device_info),
+            payload,
         )
 
-    def update_controller_selection(
-        self,
-        controller_name: str,
-        controller_info: dict[str, Any],
-    ) -> bool:
-        return self._service.update_controller_selection(
-            controller_name,
-            snapshot(controller_info),
+    def update_controller_selection(self, target: FormTarget, name: str) -> bool:
+        if target.task_id != _CONTROLLER_:
+            return False
+        interface = self._service.task_service.interface
+        info = next(
+            (v for v in interface.get("controller", []) if v.get("name") == name), None
+        )
+        if not info:
+            return False
+        return self._edits.command(
+            target, "Controller", self._service.update_controller_selection, name, info
         )
 
     def normalize_post_action(

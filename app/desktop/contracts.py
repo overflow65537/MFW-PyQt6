@@ -66,3 +66,19 @@ class FormField:
     @property
     def label(self) -> str:
         return " / ".join(filter(None, (*self.path, self.part)))
+
+
+@dataclass(frozen=True, slots=True)
+class ControllerProfile:
+    name: str
+    label: str
+    kind: str
+    description: str
+    icon: str
+    requires_admin: bool
+    defaults: dict
+    fields: tuple[str, ...]
+    advanced: tuple[str, ...]
+    class_regex: str = ""
+    window_regex: str = ""
+    title_regex: str = ""
