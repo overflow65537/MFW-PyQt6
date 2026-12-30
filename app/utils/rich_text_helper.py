@@ -8,13 +8,18 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, Qt, QUrl, QPoint
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QTextDocument
+from qfluentwidgets import isDarkTheme, qconfig
+
 from app.utils.logger import logger
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QLabel
 
+_DARK_LINKS = "<style>a { color: #72d8ea; }</style>"
+_LIGHT_LINKS = "<style>a { color: #006575; }</style>"
+_LINK = re.compile(r"<a\s", re.IGNORECASE)
 _FONT_OPEN_PATTERN = re.compile(
     r"<font\s+color=(['\"])([^'\"]+)\1\s*>",
     re.IGNORECASE,
@@ -26,9 +31,7 @@ _CORRUPTED_HREF_IN_ATTR = re.compile(
     re.IGNORECASE,
 )
 # anchorAt 返回带前导 [ 的损坏 URL
-_CORRUPTED_LEADING_BRACKET_URL = re.compile(
-    r"^\[(https?://[^\]]+)(?:\]\([^)]*\))?$"
-)
+_CORRUPTED_LEADING_BRACKET_URL = re.compile(r"^\[(https?://[^\]]+)(?:\]\([^)]*\))?$")
 
 
 def normalize_html_for_qt(html: str) -> str:
@@ -81,12 +84,14 @@ def open_external_link(url: str) -> bool:
     return False
 
 
-def _anchor_at_label(label: "QLabel", pos: QPoint) -> str:
+def _anchor_at_label(label: QLabel, pos: QPoint) -> str:
     """用 QTextDocument 检测点击位置处的超链接（QLabel.linkActivated 在部分样式下不触发）。"""
     text = label.text()
-    if not text:
+    if not text or not _LINK.search(text):
         return ""
     doc = QTextDocument()
+    doc.setDefaultFont(label.font())
+    doc.setDocumentMargin(0)
     doc.setHtml(text)
     width = label.width() if label.width() > 0 else 400
     doc.setTextWidth(width)
@@ -100,25 +105,34 @@ def _anchor_at_label(label: "QLabel", pos: QPoint) -> str:
 class _RichTextLinkFilter(QObject):
     """拦截鼠标事件，手动打开富文本中的超链接。"""
 
-    def __init__(
-        self,
-        label: "QLabel",
-        *,
-        on_image_link: Callable[[str], None] | None = None,
-    ) -> None:
+    def __init__(self, label: QLabel) -> None:
         super().__init__(label)
         self._label = label
-        self._on_image_link = on_image_link
+        self.on_image_link: Callable[[str], None] | None = None
+        label.linkActivated.connect(self._handle_link)
+        qconfig.themeChangedFinished.connect(self.style_links)
 
-    def _handle_link(self, url: str) -> bool:
+    def style_links(self) -> None:
+        # QLabel rich text defaults to dark blue even on a dark background.
+        # Read the actual text so clearing or replacing a label cannot resurrect
+        # links from a previous configuration during a later theme change.
+        current = self._label.text()
+        if not _LINK.search(current):
+            return
+        html = current.removeprefix(_DARK_LINKS).removeprefix(_LIGHT_LINKS)
+        styled = (_DARK_LINKS if isDarkTheme() else _LIGHT_LINKS) + html
+        if styled != current:
+            self._label.setText(styled)
+
+    def _handle_link(self, url: str) -> None:
         if not url:
-            return False
+            return
         if url.startswith("image:"):
-            if self._on_image_link is not None:
+            if self.on_image_link is not None:
                 logger.debug("点击图片链接: %s", url)
-                self._on_image_link(url)
-            return True
-        return open_external_link(url)
+                self.on_image_link(url)
+            return
+        open_external_link(url)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is not self._label:
@@ -133,7 +147,8 @@ class _RichTextLinkFilter(QObject):
                     else mouse.pos()
                 )
                 url = _anchor_at_label(self._label, pos)
-                if url and self._handle_link(url):
+                if url:
+                    self._handle_link(url)
                     return True
 
         if event.type() == QEvent.Type.MouseMove:
@@ -154,7 +169,7 @@ class _RichTextLinkFilter(QObject):
 
 
 def configure_rich_text_label(
-    label: "QLabel",
+    label: QLabel,
     *,
     on_image_link: Callable[[str], None] | None = None,
 ) -> None:
@@ -163,22 +178,21 @@ def configure_rich_text_label(
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
     label.setOpenExternalLinks(False)
 
-    existing = getattr(label, "_rich_text_link_filter", None)
-    if isinstance(existing, _RichTextLinkFilter):
-        label.removeEventFilter(existing)
-        existing.deleteLater()
-
-    link_filter = _RichTextLinkFilter(label, on_image_link=on_image_link)
-    label._rich_text_link_filter = link_filter  # type: ignore[attr-defined]
-    label.installEventFilter(link_filter)
+    link_filter = getattr(label, "_rich_text_link_filter", None)
+    if not isinstance(link_filter, _RichTextLinkFilter):
+        link_filter = _RichTextLinkFilter(label)
+        label._rich_text_link_filter = link_filter
+        label.installEventFilter(link_filter)
+    link_filter.on_image_link = on_image_link
+    link_filter.style_links()
 
 
 def apply_rich_text_html(
-    label: "QLabel",
+    label: QLabel,
     html: str,
     *,
     on_image_link: Callable[[str], None] | None = None,
 ) -> None:
     """配置标签并设置经 Qt 兼容处理后的 HTML。"""
-    configure_rich_text_label(label, on_image_link=on_image_link)
     label.setText(normalize_html_for_qt(html))
+    configure_rich_text_label(label, on_image_link=on_image_link)
