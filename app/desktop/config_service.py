@@ -24,7 +24,7 @@ def initialize_index(repo: JsonConfigRepository) -> None:
         raise FileNotFoundError(
             QCoreApplication.translate(
                 "",
-                "No valid resource configuration file found: {path_jsonc} or {path_json}\\nYou downloaded the single UI, please download the resource file from the corresponding tool.",
+                "No valid resource configuration file found: {path_jsonc} or {path_json}\nYou downloaded the single UI, please download the resource file from the corresponding tool.",
             ).format(path_jsonc=root / "interface.jsonc", path_json=root / "interface.json")
         )
     name = repo.interface.get("name", "Default Bundle")

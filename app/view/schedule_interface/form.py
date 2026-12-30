@@ -141,20 +141,25 @@ class ScheduleForm(SimpleCardWidget):
 
     def _schedule_info_text(self) -> str:
         if sys.platform == "win32":
-            return QCoreApplication.translate(
-                "ScheduleInterface", "schedule_interface_info_windows"
+            service = QCoreApplication.translate(
+                "ScheduleInterface",
+                "Windows Task Scheduler can start MFW when it is closed.",
             )
-        if sys.platform == "darwin":
-            return QCoreApplication.translate(
-                "ScheduleInterface", "schedule_interface_info_macos"
+        elif sys.platform == "darwin" or sys.platform.startswith("linux"):
+            service = QCoreApplication.translate(
+                "ScheduleInterface", "Your crontab can start MFW when it is closed."
             )
-        if sys.platform.startswith("linux"):
+        else:
             return QCoreApplication.translate(
-                "ScheduleInterface", "schedule_interface_info_linux"
+                "ScheduleInterface", "System scheduling is unavailable."
             )
-        return QCoreApplication.translate(
-            "ScheduleInterface", "schedule_interface_info"
+        policy = QCoreApplication.translate(
+            "ScheduleInterface",
+            "If MFW is open, scheduled runs are skipped by default. "
+            "Reuse existing process sends the request to the open instance. "
+            "Force start can stop running tasks.",
         )
+        return f"{service}\n{policy}"
 
     def _build(self):
         card_layout = QVBoxLayout(self)

@@ -40,7 +40,7 @@ class DesktopPages(QObject):
             self.test = TestInterface(
                 services, controls=self.tasks.run_controls, replay=window.tutorial.replay
             )
-            routes.add("test", self.test, FIF.MEGAPHONE, self.tr("test_interface"))
+            routes.add("test", self.test, FIF.MEGAPHONE, self.tr("Developer tools"))
         self.bundles = None
         self.settings = SettingInterface(services, hotkeys=hotkeys)
         if cfg.get(cfg.multi_resource_adaptation):

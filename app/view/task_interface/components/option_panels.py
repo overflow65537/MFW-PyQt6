@@ -42,7 +42,7 @@ class ResourcePanel(QWidget):
         self.model = ResourceViewModel(options, state.binding)
         self.describe = describe
         self.column = _column(self)
-        self.column.addWidget(BodyLabel(self.tr("资源设置")))
+        self.column.addWidget(BodyLabel(self.tr("Resource settings")))
         self.combo = ComboBox()
         for entry in self.model.resources:
             self.combo.addItem(

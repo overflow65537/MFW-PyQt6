@@ -2,7 +2,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt, QTimer, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Slot
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
@@ -300,15 +300,22 @@ class ServiceCoordinator:
         try:
             self._migrate_resources(initial=True)
         except ConfigBusy:
-            signalBus.info_bar_requested.emit("warning", self._core_ui_bridge.tr(
-                "Stop all tasks, previews and updates before migrating resources."
-            ))
+            signalBus.info_bar_requested.emit(
+                "warning",
+                QCoreApplication.translate(
+                    "ConfigService",
+                    "Stop all tasks, previews and updates before migrating resources.",
+                ),
+            )
             return False
         except Exception as exc:
             logger.exception("多资源迁移失败")
-            signalBus.info_bar_requested.emit("error", self._core_ui_bridge.tr(
-                "Resource migration failed: {}"
-            ).format(str(exc)))
+            signalBus.info_bar_requested.emit(
+                "error",
+                QCoreApplication.translate(
+                    "ConfigService", "Resource migration failed: {}"
+                ).format(str(exc)),
+            )
             return False
         self._view_signals.resources_enabled.emit()
         return True
@@ -544,7 +551,11 @@ class ServiceCoordinator:
         if new_id:
             if not self._config_service.select(new_id):
                 if not self._config_service.delete_config(new_id):
-                    self._show_editor_error(self._core_ui_bridge.tr("Could not activate the new configuration."))
+                    self._show_editor_error(
+                        QCoreApplication.translate(
+                            "ConfigService", "Could not activate the new configuration."
+                        )
+                    )
                 return ""
             self._view_signals.config_added.emit(self._config_service.get_config(new_id))
         return new_id

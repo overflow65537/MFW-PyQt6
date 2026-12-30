@@ -34,7 +34,6 @@ from pathlib import Path
 
 from app.utils.install_paths import (
     is_packed,
-    resolve_app_i18n_dir,
     resolve_install_anchor,
     resolve_install_root,
 )
@@ -59,16 +58,12 @@ def _show_fatal_startup_error(exc_type, exc_value, exc_traceback) -> None:
 def _run() -> int:
     from qasync import QEventLoop, asyncio
 
-    # 应用 qasync / qframelesswindow Windows 平台补丁
-    #import app.utils.qasync_patch
-    #import app.utils.qframeless_patch
-    #app.utils.qframeless_patch.install_qframeless_window_patch()
-    from qfluentwidgets import FluentTranslator
-    from PySide6.QtCore import Qt, QTranslator
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
     from app.common.__version__ import __version__
-    from app.common.config import Language, cfg, init_language_on_first_run
+    from app.common.config import cfg, init_language_on_first_run
+    from app.common.translations import install_translations
     from app.common.theme_manager import apply_theme_from_config
     from app.utils.crypto import crypto_manager
     from app.utils.logger import logger
@@ -103,14 +98,16 @@ def _run() -> int:
         os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "0"
         os.environ["QT_SCALE_FACTOR"] = str(cfg.get(cfg.dpiScale))
 
-    def _ensure_early_startup_app(qt_argv: list[str]) -> QApplication:
+    def _create_gui() -> QApplication:
         app = QApplication.instance()
         if app is None or not isinstance(app, QApplication):
             app = QApplication(qt_argv)
             app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
             apply_theme_from_config()
+        install_translations(app, cfg.get(cfg.language))
         return app
 
+    early_app = None
     single_instance = SingleInstanceGuard(instance_key)
     if not single_instance.acquire():
         existing_action = decide_existing_instance_action(
@@ -166,7 +163,7 @@ def _run() -> int:
                 logger.exception("未知错误")
                 return 3
 
-        _ensure_early_startup_app(qt_argv)
+        early_app = _create_gui()
         _show_deprecated_cli_if_needed()
         if existing_action == ExistingInstanceAction.RESTART:
             from app.utils.startup_dialog import run_force_restart_shutdown_flow
@@ -214,68 +211,11 @@ def _run() -> int:
 
     sys.excepthook = global_except_hook
 
-    # 创建Qt应用实例（--force-restart 等待阶段可能已创建）
-    app = QApplication.instance()
-    if app is None or not isinstance(app, QApplication):
-        app = QApplication(qt_argv)
-        app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
-        apply_theme_from_config()
-
+    # Only the owner may persist first-run settings. Duplicate dialogs have
+    # already installed the configured translations without writing anything.
     init_language_on_first_run()
-
+    app = early_app or _create_gui()
     _show_deprecated_cli_if_needed()
-
-    # 国际化配置（须在 --force-restart 等待弹窗之后安装，以便弹窗也能翻译）
-    locale = cfg.get(cfg.language)
-    translator = FluentTranslator(locale.value)
-    galleryTranslator = QTranslator()
-
-    try:
-        from app.resources import app_rc as _app_rc  # noqa: F401
-    except ImportError:
-        logger.debug("未编译 Qt 资源（app_rc），将尝试从 app/i18n 加载翻译")
-
-    i18n_dir = str(resolve_app_i18n_dir())
-
-    def _try_load_qm(translator: QTranslator, filenames: tuple[str, ...]) -> bool:
-        for name in filenames:
-            resource_path = f":/i18n/{name}"
-            if translator.load(resource_path):
-                logger.debug("已加载 UI 翻译: %s", resource_path)
-                return True
-            path = os.path.join(i18n_dir, name)
-            if os.path.isfile(path) and translator.load(path):
-                logger.debug("已加载 UI 翻译（文件）: %s", path)
-                return True
-        logger.warning(
-            "未找到 UI 翻译（Qt 资源 :/i18n 或 %s，候选 %s）",
-            i18n_dir,
-            ", ".join(filenames),
-        )
-        return False
-
-    language_code = "zh_cn"
-    if locale == Language.CHINESE_SIMPLIFIED:
-        if _try_load_qm(galleryTranslator, ("i18n.zh_CN.qm",)):
-            language_code = "zh_cn"
-            logger.info("加载简体中文翻译")
-        else:
-            language_code = "zh_cn"
-    elif locale == Language.CHINESE_TRADITIONAL:
-        if _try_load_qm(galleryTranslator, ("i18n.zh_TW.qm",)):
-            logger.info("加载繁体中文翻译")
-        else:
-            logger.warning("未找到繁体 .qm：i18n.zh_TW.qm")
-        language_code = "zh_tw"
-    elif locale == Language.JAPANESE:
-        _try_load_qm(galleryTranslator, ("i18n.ja_JP.qm",))
-        language_code = "ja_jp"
-        logger.info("加载日语翻译")
-    elif locale == Language.ENGLISH:
-        language_code = "en_us"
-        logger.info("加载英文翻译")
-    app.installTranslator(translator)
-    app.installTranslator(galleryTranslator)
 
     try:
         import maa
