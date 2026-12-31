@@ -19,7 +19,8 @@ from app.desktop.facade.option_facade import OptionFacade
 from app.desktop.facade.task_facade import TaskFacade
 from app.core.item import ConfigItem, TaskItem
 from app.desktop.signals import EditorSignals, ViewSignalBus, RuntimeSignals
-from app.desktop.config_service import ConfigService, JsonConfigRepository
+from app.core.config.repository import JsonConfigRepository
+from app.desktop.coordinator import open_editor_services
 from app.desktop.option_service import OptionService
 from app.desktop.task_service import TaskService
 from app.core.utils.pipeline_helper import get_pipeline_override_from_task_option
@@ -212,7 +213,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         repo = JsonConfigRepository(
             path / "main.json", path / "configs", self.interface
         )
-        self.configs = ConfigService(repo, self.bus)
+        self.configs, _ = open_editor_services(repo, self.bus)
         self.config_id = self.configs.current_config_id
         config = self.configs.get_current_config()
         config.tasks[3:3] = [

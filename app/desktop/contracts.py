@@ -89,6 +89,7 @@ class ConfigTemplate:
     path: Path
     version: str
     presets: tuple[tuple[str, str], ...]
+    controller: str = ""
 
 
 @dataclass(frozen=True, slots=True)

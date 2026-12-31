@@ -1,4 +1,6 @@
 from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -6,12 +8,24 @@ from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Slot
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
+from app.core.config.interface import InterfaceDocument
 from app.core.config.locks import ConfigBusy
 from app.core.config.repository import ConfigLoadError, JsonConfigRepository
 from app.core.item import ConfigItem
 from app.core.service.telemetry_service import TelemetryService
 from app.desktop.bundles import BundleCatalog, repair_paths
-from app.desktop.config_service import ConfigService
+from app.desktop.config_creation import (
+    available_presets,
+    build_config,
+    config_template,
+    controller_for,
+    initial_configs,
+)
+from app.desktop.config_service import (
+    ConfigService,
+    EditorRestoreError,
+    startup_config_id,
+)
 from app.desktop.contracts import ConfigTemplate, EditorTarget, StartResult
 from app.desktop.facade import (
     ConfigFacade,
@@ -24,13 +38,32 @@ from app.desktop.facade import (
 from app.desktop.instances import InstanceManager
 from app.desktop.interface_manager import InterfaceManager, get_interface_manager
 from app.desktop.option_service import OptionService
-from app.desktop.resource_migration import RecoveryRequired, ResourceMigration, find_interface
+from app.desktop.resource_migration import (
+    RecoveryRequired,
+    ResourceMigration,
+    find_interface,
+)
 from app.desktop.runtime_context import RuntimeContext, RuntimeState
 from app.desktop.schedule_service import ScheduleService
 from app.desktop.signals import EditorSignals, ViewSignalBus
 from app.desktop.task_service import TaskService
 from app.desktop.updates import UpdateService
 from app.utils.logger import logger
+
+
+def open_editor_services(
+    repo: JsonConfigRepository, signals: EditorSignals,
+) -> tuple[ConfigService, TaskService]:
+    """Load the selected configuration or build one complete initial batch."""
+    configs = ConfigService(repo, signals)
+    configs.restore_selection()
+    tasks = TaskService(configs, signals, repo.interface)
+    if not configs.current_config_id:
+        bundle = next(iter(configs.list_bundles()), "Default Bundle")
+        items = initial_configs(tasks, bundle)
+        if not configs.create_configs(items, activate=partial(tasks.publish_config, items[0])):
+            raise OSError("Could not initialize configurations")
+    return configs, tasks
 
 
 class _CoreUiSignalBridge(QObject):
@@ -74,6 +107,14 @@ class _CoreUiSignalBridge(QObject):
         self._view_signals.schedules_changed.emit(deepcopy(entries))
 
 
+@dataclass(frozen=True, slots=True)
+class _Editor:
+    document: InterfaceDocument
+    path: Path | None
+    tasks: TaskService
+    options: OptionService
+
+
 class ServiceCoordinator:
     """服务协调器，整合配置、任务和选项服务"""
 
@@ -108,34 +149,13 @@ class ServiceCoordinator:
             main_config_path, configs_dir, interface=self._interface
         )
 
-        # 尝试初始化 ConfigService 和 TaskService，如果配置加载失败则重置配置
+        open_editor = partial(open_editor_services, self._config_repo, self._core_signals)
         try:
-            self._config_service = ConfigService(self._config_repo, self._core_signals)
-            self._task_service = TaskService(
-                self._config_service,
-                self._core_signals,
-                self._interface,
-            )
-        except ConfigLoadError as e:
-            # 仅持久化配置文件确实无法读取时才重置；业务或编程错误必须直接暴露。
-            logger.error("配置加载失败: %s", e)
-            if self._handle_config_load_error(e):
-                # 重置成功后重新初始化
-                try:
-                    self._config_service = ConfigService(
-                        self._config_repo, self._core_signals
-                    )
-                    self._task_service = TaskService(
-                        self._config_service,
-                        self._core_signals,
-                        self._interface,
-                    )
-                except Exception:
-                    logger.exception("重置配置后重新初始化失败")
-                    raise
-            else:
-                # 重置失败，抛出原始错误
+            self._config_service, self._task_service = open_editor()
+        except ConfigLoadError as error:
+            if not self._handle_config_load_error(error):
                 raise
+            self._config_service, self._task_service = open_editor()
 
         self._option_service = OptionService(self._task_service, self._core_signals)
         self._instances = InstanceManager(
@@ -177,7 +197,6 @@ class ServiceCoordinator:
             self._config_service, self.interface_api, self._instances,
             self.updates, self.migration, self._retire_config,
         )
-        self._finalize_bootstrap_interfaces()
 
         logger.info(f"资源版本: {self._interface.get('version', 'unknown')}")
 
@@ -189,7 +208,7 @@ class ServiceCoordinator:
             return find_interface(root)
         index = repo.load_main_config()
         bundles = index.get("bundle") or {}
-        current = index.get("curr_config_id")
+        current = startup_config_id(repo, index)
         key = None
         if current:
             try:
@@ -277,9 +296,11 @@ class ServiceCoordinator:
             logger.info("已备份损坏的配置到 %s，并恢复默认值", backup)
             self._pending_error_message = (
                 "error",
-                "Config load failed, automatically reset to default. "
-                "Backup of corrupted config file completed. "
-                f"Error details: {error}",
+                (
+                    "Config load failed, automatically reset to default. "
+                    "Backup of corrupted config file completed. "
+                    f"Error details: {error}"
+                ),
             )
         return True
 
@@ -306,7 +327,7 @@ class ServiceCoordinator:
                 ),
             )
             return False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - report failures at the UI command boundary
             logger.exception("多资源迁移失败")
             signalBus.info_bar_requested.emit(
                 "error",
@@ -368,7 +389,7 @@ class ServiceCoordinator:
         if self._active_runtime_context.inputs.changed:
             try:
                 self._refresh_current_editor()
-            except Exception:
+            except OSError:
                 logger.exception("重新加载执行后配置失败: %s", config_id)
         else:
             self._task_service.on_config_changed(config_id)
@@ -464,56 +485,49 @@ class ServiceCoordinator:
         signalBus.info_bar_requested.emit("error", message)
 
     def _prepare_editor(self, config_id: str):
-        """Do every fallible read and migration before changing the index."""
         config = self._config_service.get_config(config_id)
         if not config:
             raise ValueError("Missing configuration")
         path = self._resolve_interface_path_from_bundle(config.bundle)
         if not path:
             raise FileNotFoundError("Missing Interface")
+        return partial(self._activate_editor, config_id, self._stage_editor(path, config_id))
+
+    def _stage_editor(self, path: Path, config_id: str = "") -> _Editor:
+        """An empty ID builds a new editor without loading the outgoing configuration."""
         document = InterfaceManager.create_isolated(path)
-        data = document.get_interface()
         staging = EditorSignals()
         tasks = TaskService(
-            self._config_service, staging, data, config_id=config_id, document=document
+            self._config_service, staging, document.get_interface(),
+            config_id=config_id, document=document,
         )
-        options = OptionService(tasks, staging)
+        return _Editor(document, path, tasks, OptionService(tasks, staging))
 
-        def bind(doc, interface_path, task_service, option_service):
-            self._interface_manager.install(doc)
-            self._interface_path = interface_path
-            self._config_repo.interface = self._interface = doc.get_interface()
-            task_service.signal_bus = option_service.signal_bus = self._core_signals
-            self._task_service, self._option_service = task_service, option_service
-            self._tasks._bind(task_service)
-            self._options._bind(option_service)
+    def _bind_editor(self, editor: _Editor) -> None:
+        self._interface_manager.install(editor.document)
+        self._interface_path = editor.path
+        self._config_repo.interface = self._interface = editor.document.get_interface()
+        editor.tasks.signal_bus = editor.options.signal_bus = self._core_signals
+        self._task_service, self._option_service = editor.tasks, editor.options
+        self._tasks._bind(editor.tasks)
+        self._options._bind(editor.options)
 
-        def activate():
-            previous = (
-                self._interface_manager.current_document(), self._interface_path,
-                self._task_service, self._option_service,
-            )
+    def _activate_editor(self, config_id: str, editor: _Editor) -> None:
+        previous = _Editor(
+            self._interface_manager.current_document(), self._interface_path,
+            self._task_service, self._option_service,
+        )
+        runtime = self._active_runtime_context
+        try:
+            self._bind_editor(editor)
+            self._activate_runtime_context(config_id)
+        except Exception:
+            self._active_runtime_context = runtime
             try:
-                bind(document, path, tasks, options)
-                self._activate_runtime_context(config_id)
-            except Exception:
-                bind(*previous)
-                raise
-
-        return activate
-
-    # region configuration methods
-    def get_presets(self) -> list[dict[str, Any]]:
-        """获取 interface 中定义的所有预设配置列表。
-
-        Returns:
-            预设列表，每个元素是一个预设字典（含 name, label, description, icon, task 等字段）。
-            如果没有预设则返回空列表。
-        """
-        presets = self._interface.get("preset", [])
-        if not isinstance(presets, list):
-            return []
-        return presets
+                self._bind_editor(previous)
+            except Exception as error:
+                raise EditorRestoreError("Unable to restore editor bindings") from error
+            raise
 
     def create_config(
         self,
@@ -529,13 +543,12 @@ class ServiceCoordinator:
             not name or name.lower() == "default"
             or not self._config_service.accepts(target)
             or not self._config_service.can_manage_configs()
-            or self.configs.template(template.bundle) != template
         ):
             return ""
         item = ConfigItem(name, ConfigItem.generate_id(), [], [], template.bundle)
         try:
-            return self.add_config(item, preset_name=preset_name, shared_tasks=shared_tasks)
-        except (OSError, KeyError, TypeError, ValueError, ConfigLoadError):
+            return self.add_config(item, preset_name, shared_tasks, template=template)
+        except (OSError, AttributeError, KeyError, TypeError, ValueError, ConfigLoadError):
             logger.exception("配置创建失败，保留对话框中的输入")
             return ""
 
@@ -544,160 +557,48 @@ class ServiceCoordinator:
         config_item: ConfigItem,
         preset_name: str | None = None,
         shared_tasks: list | None = None,
+        *,
+        template: ConfigTemplate | None = None,
     ) -> str:
-        """添加配置，传入 ConfigItem 对象，返回新配置ID
-
-        Args:
-            config_item: 配置项对象
-            preset_name: 可选的预设名称。仅物化指定预设中的任务，预设失效时拒绝创建。
-            shared_tasks: 可选的分享任务列表。若指定则优先于 preset 用于初始化任务。
-        """
+        """Build against the requested bundle and publish only a usable editor."""
         if not self._config_service.can_manage_configs():
             return ""
-        interface = self._task_service.interface
         path = self._resolve_interface_path_from_bundle(config_item.bundle)
         if not path:
             logger.error("未找到配置资源包: %s", config_item.bundle)
             return ""
-        if path != self._interface_path:
-            target = InterfaceManager.create_isolated(interface_path=path).get_interface()
-            interface = TaskService.build_effective_interface(
-                target, self._task_service.builtin_task_loader
-            )
-        preset = next((
-            p for p in interface.get("preset", [])
-            if preset_name and isinstance(p, dict) and p.get("name") == preset_name
-        ), None)
-        if preset_name and not preset:
-            return ""
-        self._task_service.build_initial_tasks(config_item, interface, preset, shared_tasks)
-        new_id = self._config_service.create_config(config_item)
-        if new_id:
-            if not self._config_service.select(new_id):
-                if not self._config_service.delete_config(new_id):
-                    self._show_editor_error(
-                        QCoreApplication.translate(
-                            "ConfigService", "Could not activate the new configuration."
-                        )
-                    )
+        # Only callers without an editor binding may supply an in-memory interface.
+        editor = None
+        tasks = self._task_service
+        if self._config_service.prepare_activation or template or path != self._interface_path:
+            editor = self._stage_editor(path)
+            tasks = editor.tasks
+        current = self._config_service.get_current_config()
+        if template is not None:
+            if config_template(config_item.bundle, path, tasks.resource_interface, current) != template:
                 return ""
-            self._view_signals.config_added.emit(self._config_service.get_config(new_id))
+            controller = template.controller
+        else:
+            controller = controller_for(tasks.interface, config_item.bundle, current)
+        preset = None
+        if preset_name and shared_tasks is None:
+            preset = next((
+                item for key, _, item in available_presets(tasks.interface, controller)
+                if key == preset_name
+            ), None)
+            if preset is None:
+                return ""
+        build_config(tasks, config_item, controller, preset, shared_tasks)
+
+        def activate():
+            tasks.publish_config(config_item)
+            if editor and self._config_service.prepare_activation:
+                self._activate_editor(config_item.item_id, editor)
+
+        new_id = self._config_service.create_config(config_item, activate=activate)
+        if new_id:
+            self._view_signals.config_added.emit(deepcopy(config_item))
         return new_id
-
-    def _find_preset(self, preset_name: str) -> dict[str, Any] | None:
-        """根据预设名称查找预设配置。
-
-        Args:
-            preset_name: 预设的 name 字段值
-
-        Returns:
-            匹配的预设字典，未找到返回 None
-        """
-        presets = self.get_presets()
-        for preset in presets:
-            if isinstance(preset, dict) and preset.get("name") == preset_name:
-                return preset
-        return None
-
-    def _collect_config_display_names(self) -> set[str]:
-        names: set[str] = set()
-        try:
-            for entry in self._config_service.list_configs():
-                n = entry.get("name")
-                if isinstance(n, str) and n.strip():
-                    names.add(n.strip())
-        except ConfigLoadError:
-            logger.exception("读取配置名称失败，将使用已收集的名称")
-        return names
-
-    @staticmethod
-    def _unique_config_display_name(base: str, used: set[str]) -> str:
-        b = base.strip() or "Config"
-        if b not in used:
-            return b
-        i = 2
-        while f"{b} ({i})" in used:
-            i += 1
-        return f"{b} ({i})"
-
-    def _finalize_bootstrap_interfaces(self) -> None:
-        """首次无主配置：有可用 preset 时物化 N 条子配置；否则走「单默认 + 可选追加 preset」逻辑。"""
-        pairs = self._config_service.consume_bootstrap_preset_pairs()
-        if pairs:
-            for cid, preset_key in pairs:
-                if not self.select_config(cid):
-                    logger.warning("bootstrap: select_config failed for %s", cid)
-                    continue
-                preset = self._find_preset(preset_key)
-                if preset:
-                    self._task_service.init_config_from_preset(preset)
-                else:
-                    self._task_service.init_new_config()
-                try:
-                    self._view_signals.config_added.emit(
-                        self._config_service.get_config(cid)
-                    )
-                except Exception:
-                    pass
-            self.select_config(pairs[0][0])
-            return
-        self._maybe_bootstrap_configs_from_presets()
-
-    def _maybe_bootstrap_configs_from_presets(self) -> None:
-        """首次无主配置仅创建 Default Config 后：若 interface 含 preset，为除 default 外的每项再建子配置并应用预设。"""
-        if not self._config_service.consume_bootstrap_without_curr_config():
-            return
-        presets = self.get_presets()
-        if not presets:
-            return
-        original_id = self._config_service.current_config_id
-        if not original_id:
-            return
-        try:
-            seed = self._config_service.get_config(original_id)
-        except Exception:
-            logger.exception("从预设物化子配置：无法读取种子配置")
-            return
-        if not seed:
-            return
-        bundle_name = seed.bundle or ""
-        used_names = self._collect_config_display_names()
-        for preset in presets:
-            if not isinstance(preset, dict):
-                continue
-            raw_name = preset.get("name")
-            if not isinstance(raw_name, str) or not raw_name.strip():
-                continue
-            preset_key = raw_name.strip()
-            if preset_key.lower() == "default":
-                continue
-            if not self._find_preset(preset_key):
-                continue
-            base_label = str(
-                preset.get("label") or preset.get("name") or preset_key
-            ).strip()
-            if not base_label:
-                base_label = preset_key
-            display_name = self._unique_config_display_name(base_label, used_names)
-            used_names.add(display_name)
-            new_item = ConfigItem(
-                name=display_name,
-                item_id=ConfigItem.generate_id(),
-                tasks=[],
-                know_task=[],
-                bundle=bundle_name,
-                interface_task_list_materialized=False,
-            )
-            try:
-                self.add_config(new_item, preset_name=preset_key)
-            except Exception:
-                logger.exception(
-                    "从预设物化子配置失败: preset name=%s", preset_key
-                )
-        try:
-            self.select_config(original_id)
-        except Exception:
-            logger.exception("从预设物化子配置后恢复当前配置失败")
 
     def delete_config(self, config_id: str) -> bool:
         if not self._config_service.can_manage_configs() or self._instances.in_use(config_id):
@@ -742,11 +643,8 @@ class ServiceCoordinator:
 
     # endregion
     def _refresh_current_editor(self):
-        config_id = self._config_service.current_config_id
-        activate = self._prepare_editor(config_id)
-        activate()
-        self._config_service.revision += 1
-        self._core_signals.config_changed.emit(config_id)
+        if not self._config_service.refresh():
+            raise OSError("Could not refresh the current editor")
 
     def _refresh_updated_bundle(self, target):
         """Refresh a shared directory once, regardless of the submitting config."""
