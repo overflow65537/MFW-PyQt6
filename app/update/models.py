@@ -140,6 +140,15 @@ class UpdateRequest:
     token: str = field(default="", repr=False)
     proxy: str = field(default="", repr=False)
     verify_ssl: bool = True
+    renamed_executable: bool = False
+
+    @property
+    def needs_full_tree(self) -> bool:
+        return (
+            self.target.source == UpdateSource.RESET
+            or self.target.kind == UpdateKind.BUNDLE
+            or self.renamed_executable
+        )
 
     @property
     def cache_key(self):

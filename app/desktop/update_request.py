@@ -16,6 +16,7 @@ from app.update.models import (
 )
 from app.update.policy import allow_mirror, repository_name
 from app.utils.crypto import crypto_manager
+from app.utils.install_paths import is_packed, resolve_install_anchor
 
 
 def _text(value) -> str:
@@ -75,6 +76,15 @@ def _proxy() -> str:
     return address if "://" in address else f"{scheme}://{address}"
 
 
+def _renamed_executable(os_name: str) -> bool:
+    # MFW-Updater v1.0.2 restarts the old entry if a delta writes MFW.exe
+    # beside a custom filename. A full package lets it restore the custom name.
+    if not is_packed():
+        return False
+    name = resolve_install_anchor().name
+    return name.casefold() != "mfw.exe" if os_name == "win" else name != "MFW"
+
+
 def prepare_request(
     target: UpdateTarget,
     interface: dict,
@@ -116,4 +126,8 @@ def prepare_request(
         token=token,
         proxy=_proxy() if query.repository else "",
         verify_ssl=not Path("NO_SSL").exists(),
+        renamed_executable=bool(cdk)
+        and target.source in (UpdateSource.MANUAL, UpdateSource.STARTUP)
+        and target.kind != UpdateKind.BUNDLE
+        and _renamed_executable(query.os),
     )

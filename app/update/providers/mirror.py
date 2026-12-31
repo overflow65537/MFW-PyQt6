@@ -15,7 +15,6 @@ from app.update.models import (
     Stage,
     UpdateFailure,
     UpdateKind,
-    UpdateSource,
 )
 from app.update.transport import (
     HttpClient,
@@ -50,11 +49,10 @@ class Mirror:
         return release
 
     def for_update(self) -> tuple[ReleaseInfo, dict]:
-        target = self.client.request.target
+        request = self.client.request
         # The in-place bundle installer replaces entire pipelines. A delta could
         # omit unchanged files in those directories, so request a full tree.
-        full = target.source == UpdateSource.RESET or target.kind == UpdateKind.BUNDLE
-        return self._latest("" if full else target.version)
+        return self._latest("" if request.needs_full_tree else request.target.version)
 
     def plan(self, release: ReleaseInfo, data: dict) -> DownloadPlan:
         target = self.client.request.target
@@ -64,7 +62,7 @@ class Mirror:
         if (
             not url
             or kind not in ("full", "incremental")
-            or (kind != "full" and (in_place or target.source == UpdateSource.RESET))
+            or (kind != "full" and self.client.request.needs_full_tree)
         ):
             raise UpdateError(
                 UpdateFailure(

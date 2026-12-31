@@ -50,7 +50,7 @@ def test_old_pair_survives_fault_at_each_handoff_step(existing, monkeypatch, fai
     if failure == "copy":
         monkeypatch.setattr(shutil, "copy2", fault)
     elif failure == "validate":
-        monkeypatch.setattr(local_update, "validate_archive", fault)
+        monkeypatch.setattr(local_update, "validate_staged_archive", fault)
     elif failure == "metadata":
         monkeypatch.setattr(local_update, "write_local_update_metadata", fault)
     elif failure == "inconsistent":

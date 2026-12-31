@@ -2,6 +2,8 @@
 
 import gzip
 import json
+import lzma
+import struct
 import tarfile
 import zipfile
 import zlib
@@ -9,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from app.utils.archive_seven import import_py7zr
+from app.utils.archive_seven import seven_payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +36,15 @@ def relative_name(name: str) -> PurePosixPath:
     ):
         raise ValueError("Invalid archive member")
     return path
+
+
+def _file_name(name: str, directory: bool) -> PurePosixPath | None:
+    # A tar created from "." often has an explicit root entry. Other directory
+    # names must pass the same checks as the files the installer will extract.
+    if directory and name in (".", "./"):
+        return None
+    path = relative_name(name)
+    return None if directory else path
 
 
 def _manifest(
@@ -82,9 +93,9 @@ def _check_zip(path: Path, incremental: bool | None, checkpoint: Callable) -> No
     with zipfile.ZipFile(path) as archive:
         entries = {}
         for info in archive.infolist():
-            if info.is_dir():
+            name = _file_name(info.filename, info.is_dir())
+            if name is None:
                 continue
-            name = relative_name(info.filename)
             if name in entries:
                 raise ValueError("Duplicate file")
             entries[name] = info
@@ -108,9 +119,9 @@ def _check_tar(path: Path, incremental: bool | None, checkpoint: Callable) -> No
         with tarfile.open(fileobj=stream, mode="r|") as archive:
             for info in archive:
                 checkpoint()
-                if info.isdir():
+                name = _file_name(info.name, info.isdir())
+                if name is None:
                     continue
-                name = relative_name(info.name)
                 if name in files:
                     raise ValueError("Duplicate file")
                 files.add(name)
@@ -127,40 +138,41 @@ def _check_tar(path: Path, incremental: bool | None, checkpoint: Callable) -> No
         _check_manifest(manifests[marker], marker, files)
 
 
-def _check_seven(path: Path, incremental: bool | None) -> None:
-    py7zr = import_py7zr()
-    if not py7zr:
-        raise ValueError("7-Zip not available")
+def _check_seven(path: Path, incremental: bool | None, checkpoint: Callable) -> None:
+    import py7zr
+
     try:
         with py7zr.SevenZipFile(path, mode="r") as archive:
-            files = {
-                relative_name(item.filename)
-                for item in archive.list()
-                if not item.is_directory
-            }
-            marker = _manifest(files, incremental)
+            files = set()
+            for item in archive.list():
+                name = _file_name(item.filename, item.is_directory)
+                if name is None:
+                    continue
+                if name in files:
+                    raise ValueError("Duplicate file")
+                files.add(name)
+            _manifest(files, incremental)
+            checkpoint()
             if archive.testzip() is not None:
                 raise ValueError("Invalid 7-Zip contents")
-            if marker:
-                from py7zr.io import BytesIOFactory
-
-                archive.reset()
-                factory = BytesIOFactory(limit=16 * 1024 * 1024)
-                archive.extract(targets=[str(marker)], factory=factory)
-                manifest = factory.get(str(marker))
-                manifest.seek(0)
-                _check_manifest(manifest.read(), marker, files)
-    except (py7zr.exceptions.ArchiveError, KeyError, IndexError) as exc:
+    except (
+        py7zr.exceptions.ArchiveError,
+        py7zr.exceptions.PasswordRequired,
+        py7zr.exceptions.AbsolutePathError,
+        struct.error,
+        KeyError,
+        IndexError,
+    ) as exc:
         raise ValueError("Invalid 7-Zip contents") from exc
 
 
-def validate_archive(
+def validate_staged_archive(
     path: Path,
     *,
     incremental: bool | None = None,
     checkpoint: Callable[[], None] = lambda: None,
 ) -> VerifiedArchive:
-    """Detect actual format, including ZIP/7z SFX. Propagate local I/O errors."""
+    """Verify a private copy, normalizing a 7-Zip SFX to an ordinary 7z file."""
     checkpoint()
     try:
         with path.open("rb") as handle:
@@ -172,13 +184,21 @@ def validate_archive(
             _check_tar(path, incremental, checkpoint)
             extension = ".tar.gz"
         else:
-            _check_seven(path, incremental)
+            if incremental:
+                # The released updater can read manifests from ZIP or tar.gz only.
+                raise ValueError("Unsupported incremental archive format")
+            with seven_payload(path, checkpoint) as payload:
+                _check_seven(payload, incremental, checkpoint)
+                if payload != path:
+                    checkpoint()
+                    payload.replace(path)
             extension = ".7z"
     except (
         TypeError,
         tarfile.TarError,
         zipfile.BadZipFile,
         gzip.BadGzipFile,
+        lzma.LZMAError,
         zlib.error,
         EOFError,
         RuntimeError,

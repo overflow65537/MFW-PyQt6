@@ -12,7 +12,7 @@ from update_http import OfflineHttp, github, mirror, package, response
 
 from app.core.config.locks import bundle_lock
 from app.update import hotfix
-from app.update.archives import validate_archive
+from app.update.archives import validate_staged_archive
 from app.update.engine import update
 from app.update.models import (
     Origin,
@@ -243,23 +243,109 @@ def test_manifest_errors_keep_previous_pending_pair(operation, kind, files):
     assert pending_update() == before
 
 
-@pytest.mark.parametrize("extension", ["zip", "tgz", "7z"])
+@pytest.mark.parametrize("extension", ["zip", "tgz"])
 def test_incremental_manifest_in_wrapped_package(tmp_path, extension):
     path = tmp_path / "incoming"
     files = {"root/changes.json": b'{"modified":["MFW.exe"]}', "root/MFW.exe": b"app"}
     if extension == "zip":
         path.write_bytes(package(**files))
-    elif extension == "tgz":
-        path.write_bytes(tar_package(files))
     else:
-        import py7zr
-
-        with py7zr.SevenZipFile(path, "w") as archive:
-            for name, data in files.items():
-                archive.writestr(data, name)
-    assert validate_archive(path, incremental=True).path == path
+        path.write_bytes(tar_package(files))
+    assert validate_staged_archive(path, incremental=True).path == path
     with pytest.raises(ValueError):
-        validate_archive(path, incremental=False)
+        validate_staged_archive(path, incremental=False)
+
+
+@pytest.mark.parametrize("directory", ["./", "content/", "../other/", "/outside/"])
+@pytest.mark.parametrize("extension", ["zip", "tgz"])
+def test_directory_entries_are_checked_before_handoff(tmp_path, extension, directory):
+    path = tmp_path / "incoming"
+    if extension == "zip":
+        path.write_bytes(package(**{directory: b"", "MFW.exe": b"app"}))
+    else:
+        with tarfile.open(path, "w:gz") as archive:
+            entry = tarfile.TarInfo(directory)
+            entry.type = tarfile.DIRTYPE
+            archive.addfile(entry)
+            archive.addfile(tarfile.TarInfo("MFW.exe"))
+    if directory in ("./", "content/"):
+        assert validate_staged_archive(path).path == path
+    else:
+        with pytest.raises(ValueError, match="Invalid archive member"):
+            validate_staged_archive(path)
+
+
+def seven_zip(**options):
+    import py7zr
+
+    stream = io.BytesIO()
+    with py7zr.SevenZipFile(stream, "w", **options) as archive:
+        archive.writestr(b"new contents", "MFW.exe")
+    return stream.getvalue()
+
+
+def test_incremental_seven_zip_is_not_supported_by_released_updater(operation):
+    import py7zr
+
+    request, http = operation
+    request = replace(request, target=replace(request.target, kind=UpdateKind.PROJECT))
+    stream = io.BytesIO()
+    with py7zr.SevenZipFile(stream, "w") as archive:
+        archive.writestr(b'{"modified":["MFW.exe"]}', "changes.json")
+        archive.writestr(b"new binary", "MFW.exe")
+    payload = stream.getvalue()
+    http.replies.extend(
+        [mirror(content=payload, update_type="incremental"), payload, response({}, 404)]
+    )
+    before = pending_update()
+    assert update(request).outcome == UpdateOutcome.FAILED
+    assert http.paths[-1].endswith("/releases/tags/v2")
+    assert pending_update() == before
+
+
+@pytest.mark.parametrize("sfx", [False, True])
+def test_seven_zip_handoff_preserves_input_and_stages_only_the_archive(operation, sfx):
+    request, http = operation
+    source = Path("payload.exe" if sfx else "payload.7z")
+    stub = b"MZstub7z\xbc\xaf'\x1c" + bytes(32) if sfx else b""
+    archive = seven_zip()
+    payload = stub + archive
+    source.write_bytes(payload)
+    result = update(
+        replace(
+            request,
+            target=replace(request.target, source=UpdateSource.DROP),
+            local_package=source,
+        )
+    )
+    assert result.outcome == UpdateOutcome.RESTART
+    assert pending_update().package.name == "update.7z"
+    assert pending_update().package.read_bytes() == archive
+    assert source.read_bytes() == payload
+    assert not http.calls and not list(Path("update/staging").iterdir())
+
+
+@pytest.mark.parametrize("fault", ["truncated", "encrypted", "corrupt", "gzip_footer"])
+def test_damaged_payloads_fallback_before_handoff(operation, fault):
+    request, http = operation
+    request = replace(request, target=replace(request.target, kind=UpdateKind.PROJECT))
+    if fault == "gzip_footer":
+        payload = tar_package({"MFW.exe": b"hello"})[:-3]
+    elif fault == "encrypted":
+        payload = seven_zip(password="fixture")
+    elif fault == "truncated":
+        payload = seven_zip()[:-3]
+    else:
+        raw = bytearray(seven_zip())
+        raw[33] ^= 0xFF
+        payload = bytes(raw)
+    before = pending_update()
+    http.replies.extend([mirror(content=payload), payload, response({}, 404)])
+    result = update(request)
+    assert result.outcome == UpdateOutcome.FAILED
+    assert result.failures[0].problem == Problem.BAD_ARCHIVE
+    assert http.paths[-1] == "/repos/test/demo/releases/tags/v2"
+    assert pending_update() == before
 
 
 @pytest.mark.parametrize("local", [True, False])

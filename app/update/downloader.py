@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from app.update.archives import VerifiedArchive, validate_archive
+from app.update.archives import VerifiedArchive, validate_staged_archive
 from app.utils.network_errors import MIRROR_CODE_TO_CATEGORY, NetworkErrorCategory
 
 from .models import DownloadPlan, Origin, Problem, Stage, UpdateFailure
@@ -87,7 +87,7 @@ def verify_package(
     plan: DownloadPlan, path: Path, checkpoint: Callable
 ) -> VerifiedArchive:
     try:
-        archive = validate_archive(
+        archive = validate_staged_archive(
             path, incremental=plan.incremental, checkpoint=checkpoint
         )
         if plan.in_place and archive.extension not in (".zip", ".tar.gz"):

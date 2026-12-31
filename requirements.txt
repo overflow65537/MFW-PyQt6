@@ -8,4 +8,4 @@ keyboard
 wmi
 markdown
 pyperclip
-py7zr
+py7zr>=1.1.4

@@ -15,7 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.core.config.locks import write_lock
-from app.update.archives import VerifiedArchive, validate_archive
+from app.update.archives import VerifiedArchive, validate_staged_archive
 from app.utils.archive_seven import path_readable_by_py7zr
 
 logger = logging.getLogger(__name__)
@@ -181,12 +181,15 @@ def handoff(
     cancelled: Callable[[], bool] | None = None,
 ) -> Path | None:
     """Publish a verified package and its metadata with a directory swap."""
+    path = package.path if isinstance(package, VerifiedArchive) else package
+    if path.is_symlink() or path.parent.resolve() != staging.directory.resolve():
+        raise ValueError("Only a staged package can be published")
     archive = (
-        package if isinstance(package, VerifiedArchive) else validate_archive(package)
+        package
+        if isinstance(package, VerifiedArchive)
+        else validate_staged_archive(path)
     )
     package = archive.path
-    if package.parent.resolve() != staging.directory.resolve():
-        raise ValueError("Only a staged package can be published")
     ready = staging.directory / "ready"
     ready.mkdir()
     name = "update" + archive.extension

@@ -139,11 +139,43 @@ def test_only_second_url_can_be_used_after_check(setup, after):
         ]
     )
     assert update(replace(request, cdk=after)).outcome == UpdateOutcome.RESTART
-    assert (
-        http.paths == ["/api/resources/demo/latest", "/api/resources/demo/latest", "/B"]
-        if after
-        else http.hosts == ["mirrorchyan.com", "api.github.com", "github.com"]
-    )
+    if after:
+        assert http.paths == [
+            "/api/resources/demo/latest",
+            "/api/resources/demo/latest",
+            "/B",
+        ]
+    else:
+        assert http.hosts == ["mirrorchyan.com", "api.github.com", "github.com"]
+
+
+def test_check_and_install_requests_cannot_be_interchanged(setup):
+    request, http = setup
+    with pytest.raises(ValueError):
+        engine.check(request)
+    with pytest.raises(ValueError):
+        update(
+            replace(request, target=replace(request.target, source=UpdateSource.CHECK))
+        )
+    assert not http.calls and not Path("update").exists()
+
+
+@pytest.mark.parametrize("kind", ["full", "incremental"])
+def test_renamed_executable_must_not_restart_a_stale_binary(setup, kind):
+    request, http = setup
+    request = replace(request, renamed_executable=True)
+    data = package()
+    http.replies.append(mirror(content=data, update_type=kind))
+    if kind == "incremental":
+        http.replies.append(github("v2", "demo.zip"))
+    http.replies.append(data)
+    result = update(request)
+    assert result.outcome == UpdateOutcome.RESTART
+    assert http.calls[0][2]["current_version"] == [""]
+    if kind == "incremental":
+        assert http.paths[1] == "/repos/test/demo/releases/tags/v2"
+        assert "cdn.invalid" not in http.hosts
+    check_pair("mirror" if kind == "full" else "github", "full", data)
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,15 @@ def repository_name(address: str) -> str:
         url.scheme not in {"https", "http"} or url.netloc.lower() != "github.com"
     ):
         return ""
-    path = url.path.strip("/").removesuffix(".git")
+    path = url.path.strip("/")
+    if url.netloc:
+        # Some interfaces link to a release or a branch inside the repository.
+        parts = path.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            return ""
+        if len(parts) > 2 and parts[2] in {"releases", "tree"}:
+            path = "/".join(parts[:2])
+    path = path.removesuffix(".git")
     if not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", path):
         return ""
     if path.split("/")[1] in {".", ".."}:

@@ -105,6 +105,7 @@ class _Operation:
                 return self.finish(outcome, release)
             except UpdateError as error:
                 self.failures.append(error.failure)
+                self.client.checkpoint()
                 if not can_fallback(error.failure):
                     return self.finish(UpdateOutcome.FAILED)
         return self.missing_repository()
@@ -250,6 +251,8 @@ def check(
     cancelled: Callable[[], bool] = lambda: False,
 ) -> UpdateResult:
     """Query metadata only, even when a server offers an authenticated download."""
+    if request.target.source != UpdateSource.CHECK:
+        raise ValueError("Expected a check request")
     operation = _Operation(request, get, cancelled)
     try:
         return operation.check()
@@ -265,6 +268,8 @@ def update(
     progress: Callable[[UpdateProgress], None] = lambda event: None,
 ) -> UpdateResult:
     """Start from this request alone. Transfer and install at most one verified package."""
+    if request.target.source == UpdateSource.CHECK:
+        raise ValueError("Check requests cannot install an update")
     operation = _Operation(request, get, cancelled)
     try:
         return operation.update(progress)

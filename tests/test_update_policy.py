@@ -58,11 +58,38 @@ def test_origin_matrix(target, rid, force, cdk, repo):
         ("https://github.com/test", ""),
         ("https://user:secret@github.com/test/demo", ""),
         ("test/..", ""),
-        ("https://github.com/test/demo/releases", ""),
+        ("https://github.com/test/demo/releases", "test/demo"),
+        ("https://github.com/test/demo/releases/latest", "test/demo"),
+        ("https://github.com/test/demo/releases/tag/v1", "test/demo"),
+        ("https://github.com/test/demo/tree/main", "test/demo"),
+        ("https://github.com/test/demo/../other", ""),
+        ("https://github.com/test/demo/tree/../other", ""),
+        ("test/demo/extra", ""),
     ],
 )
 def test_repository(address, expected):
     assert repository_name(address) == expected
+
+
+@pytest.mark.parametrize("kind", [UpdateKind.PROJECT, UpdateKind.APPLICATION])
+@pytest.mark.parametrize(
+    "name, packed, full",
+    [("MFW.exe", True, False), ("Demo.exe", True, True), ("main.py", False, False)],
+)
+def test_packaged_renamed_executable_requests_a_full_tree(
+    target, monkeypatch, kind, name, packed, full
+):
+    monkeypatch.setattr("app.desktop.update_request.is_packed", lambda: packed)
+    monkeypatch.setattr(
+        "app.desktop.update_request.resolve_install_anchor",
+        lambda: target.directory / name,
+    )
+    monkeypatch.setattr("app.desktop.update_request.sys.platform", "win32")
+    monkeypatch.setattr(cfg, "get", lambda key: "dummy" if key is cfg.Mcdk else "")
+    monkeypatch.setattr(crypto_manager, "decrypt_payload", lambda _: b"fixture")
+    request = prepare_request(replace(target, kind=kind), {"mirrorchyan_rid": "demo"})
+    assert request.needs_full_tree is full
+    assert download_origins(request)[0] == Origin.MIRROR
 
 
 @pytest.mark.parametrize("source", tuple(UpdateSource))
