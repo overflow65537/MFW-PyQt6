@@ -4,8 +4,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.core.config.locks import ConfigBusy
-from app.utils.local_update import Staging, handoff, stage_local_update_package
+from app.utils.local_update import Staging, handoff, stage_local
 
+from . import hotfix
 from .downloader import download, verify_package
 from .models import (
     CdkState,
@@ -108,9 +109,7 @@ class _Operation:
                     return self.finish(UpdateOutcome.FAILED)
         return self.missing_repository()
 
-    def update(
-        self, progress: Callable[[UpdateProgress], None], hotfix: Callable
-    ) -> UpdateResult:
+    def update(self, progress: Callable[[UpdateProgress], None]) -> UpdateResult:
         target = self.request.target
         self.client.checkpoint()
         if target.source == UpdateSource.DROP:
@@ -160,7 +159,7 @@ class _Operation:
                     return self.finish(UpdateOutcome.CURRENT, release)
                 report(Stage.PACKAGE)
                 plan = provider.plan(release, data)
-                return self.transfer(plan, report, hotfix)
+                return self.transfer(plan, report)
             except UpdateError as error:
                 failure = error.failure
                 if (
@@ -178,9 +177,7 @@ class _Operation:
                     return self.finish(UpdateOutcome.FAILED)
         return self.missing_repository()
 
-    def transfer(
-        self, plan: DownloadPlan, report: Callable, hotfix: Callable
-    ) -> UpdateResult:
+    def transfer(self, plan: DownloadPlan, report: Callable) -> UpdateResult:
         self.client.checkpoint()
         with Staging(self.request.target.operation_id) as staging:
             try:
@@ -193,15 +190,35 @@ class _Operation:
                 )
                 report(Stage.VERIFY)
                 self.client.checkpoint()
-                extension = verify_package(plan, path)
+                archive = verify_package(plan, path, self.client.checkpoint)
+                if plan.in_place:
+                    try:
+                        hotfix.prepare(
+                            archive,
+                            staging.directory / "staged",
+                            self.client.checkpoint,
+                        )
+                    except ValueError:
+                        raise UpdateError(
+                            UpdateFailure(
+                                plan.release.origin,
+                                Stage.VERIFY,
+                                Problem.BAD_ARCHIVE,
+                            )
+                        ) from None
                 self.client.checkpoint()
                 report(Stage.INSTALL)
                 if plan.in_place:
-                    hotfix(staging, path, extension, plan.release)
+                    hotfix.install(
+                        self.request,
+                        staging,
+                        plan.release.version,
+                        self.client.checkpoint,
+                    )
                     return self.finish(UpdateOutcome.APPLIED, plan.release)
                 if not handoff(
                     staging,
-                    path,
+                    archive,
                     source=plan.release.origin.value,
                     mode="hotfix" if plan.incremental else "full",
                     version=plan.release.version,
@@ -217,13 +234,13 @@ class _Operation:
         package = self.request.local_package
         if not package:
             raise FileNotFoundError
-        if not stage_local_update_package(
-            package,
-            operation_id=self.request.target.operation_id,
-            cancelled=self.cancelled,
-        ):
-            raise Cancelled
-        return self.finish(UpdateOutcome.RESTART)
+        with Staging(self.request.target.operation_id) as staging:
+            try:
+                if not stage_local(staging, package, cancelled=self.cancelled):
+                    raise Cancelled
+                return self.finish(UpdateOutcome.RESTART)
+            finally:
+                self.recovery = staging.recovery
 
 
 def check(
@@ -243,7 +260,6 @@ def check(
 def update(
     request: UpdateRequest,
     *,
-    hotfix: Callable,
     get: Callable | None = None,
     cancelled: Callable[[], bool] = lambda: False,
     progress: Callable[[UpdateProgress], None] = lambda event: None,
@@ -251,7 +267,7 @@ def update(
     """Start from this request alone. Transfer and install at most one verified package."""
     operation = _Operation(request, get, cancelled)
     try:
-        return operation.update(progress, hotfix)
+        return operation.update(progress)
     except Cancelled:
         return operation.finish(UpdateOutcome.CANCELLED)
     except (OSError, ValueError, RuntimeError) as exc:

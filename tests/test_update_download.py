@@ -11,6 +11,7 @@ import requests
 from update_http import OfflineHttp, github, mirror, package, response
 
 from app.update import engine
+from app.update.engine import update
 from app.update.models import (
     CdkState,
     Origin,
@@ -42,12 +43,6 @@ def setup(tmp_path, monkeypatch):
     return UpdateRequest(
         target, query, cdk="dummy-cdk", token="dummy-token"
     ), OfflineHttp(monkeypatch)
-
-
-def update(request, **kwargs):
-    return engine.update(
-        request, hotfix=lambda *_: pytest.fail("unexpected hotfix"), **kwargs
-    )
 
 
 def broken_stream():

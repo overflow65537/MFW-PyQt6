@@ -16,7 +16,8 @@ from update_http import OfflineHttp, github
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
-from app.utils.local_update import pending_update, stage_local_update_package
+from app.update import hotfix as hotfix_transaction
+from app.utils.local_update import Staging, pending_update, stage_local_update_package
 from app.utils.update import MultiResourceUpdate, Update
 
 
@@ -178,7 +179,7 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
         raise OSError("injected sync failure")
 
     with patch(
-        "app.utils.update.sync_interface_after_hotfix", side_effect=fail
+        "app.update.hotfix.sync_interface_after_hotfix", side_effect=fail
     ) as sync:
         updater.run()
     sync.assert_called_once()
@@ -191,7 +192,8 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
 def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch):
     create, bundle = hotfix
     updater = create()
-    work = tmp_path / "work"
+    staging = Staging(updater.target.operation_id)
+    work = staging.directory
     staged, backup = work / "staged", work / "backup"
     staged.mkdir(parents=True)
     original = (bundle / "interface.json").read_bytes()
@@ -205,12 +207,12 @@ def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch)
 
     monkeypatch.setattr(shutil, "copy2", locked)
     with (
-        patch("app.utils.update.sync_interface_after_hotfix", return_value=False),
+        patch("app.update.hotfix.sync_interface_after_hotfix", return_value=False),
         pytest.raises(RuntimeError, match="sync hotfix"),
     ):
-        updater._install_hotfix(bundle, staged, backup)
-    assert updater.recovery == backup
-    assert (updater.recovery / "interface.json").read_bytes() == original
+        hotfix_transaction.install(updater.request, staging, "v2", lambda: None)
+    assert staging.recovery == backup
+    assert (staging.recovery / "interface.json").read_bytes() == original
     assert (bundle / "res/pipeline/old.json").read_text() == "old"
 
 
@@ -232,7 +234,7 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
             lambda done, total: updater.stop() if done and done == total else None
         )
     with patch(
-        "app.utils.update.sync_interface_after_hotfix",
+        "app.update.hotfix.sync_interface_after_hotfix",
         return_value=outcome != UpdateOutcome.FAILED,
     ):
         updater.run()
@@ -256,7 +258,7 @@ def test_incomplete_rollback_returns_real_recovery_path(hotfix, monkeypatch):
         return copy(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(shutil, "copy2", fail_restore)
-    with patch("app.utils.update.sync_interface_after_hotfix", return_value=False):
+    with patch("app.update.hotfix.sync_interface_after_hotfix", return_value=False):
         updater.run()
     result = updater.result
     assert result.outcome == UpdateOutcome.FAILED

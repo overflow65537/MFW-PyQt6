@@ -15,7 +15,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.core.config.locks import write_lock
-from app.utils.archive_seven import import_py7zr, path_readable_by_py7zr
+from app.update.archives import VerifiedArchive, validate_archive
+from app.utils.archive_seven import path_readable_by_py7zr
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +56,6 @@ class Staging:
             logger.exception("无法清理本次更新目录 %s", self.directory)
 
 
-def path_is_zip_backed_archive(path: Path | str) -> bool:
-    path = Path(path)
-    return path.suffix.lower() in {".zip", ".exe"} and zipfile.is_zipfile(path)
-
-
 def path_is_update_archive_readable(path: Path | str) -> bool:
     """Lightweight drag-over check. Staged contents are checked again before use."""
     path = Path(path)
@@ -70,30 +66,6 @@ def path_is_update_archive_readable(path: Path | str) -> bool:
     if path.name.lower().endswith((".tgz", ".tar.gz")):
         return tarfile.is_tarfile(path)
     return path.suffix.lower() in {".7z", ".exe"} and path_readable_by_py7zr(path)
-
-
-def validate_archive(path: Path) -> str:
-    """Return the actual format even when a mirror serves an opaque filename."""
-    try:
-        if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as archive:
-                if not archive.namelist() or archive.testzip() is not None:
-                    raise ValueError("Invalid ZIP contents")
-            return ".zip"
-        if tarfile.is_tarfile(path):
-            with tarfile.open(path, "r:gz") as archive:
-                if not archive.getmembers():
-                    raise ValueError("Empty archive")
-            return ".tar.gz"
-        py7zr = import_py7zr()
-        if py7zr and path_readable_by_py7zr(path):
-            with py7zr.SevenZipFile(path, mode="r") as archive:
-                if not archive.getnames() or archive.testzip() is not None:
-                    raise ValueError("Invalid 7-Zip contents")
-            return ".7z"
-    except (tarfile.TarError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
-        raise ValueError("Invalid archive") from exc
-    raise ValueError(f"Unsupported update archive: {path.name}")
 
 
 def local_update_package_dir() -> Path:
@@ -181,7 +153,7 @@ class AttemptsExceeded(Exception):
 
 def handoff(
     staging: Staging,
-    package: Path,
+    package: Path | VerifiedArchive,
     *,
     source: str,
     mode: str,
@@ -190,12 +162,15 @@ def handoff(
     cancelled: Callable[[], bool] | None = None,
 ) -> Path | None:
     """Publish a verified package and its metadata with a directory swap."""
+    archive = (
+        package if isinstance(package, VerifiedArchive) else validate_archive(package)
+    )
+    package = archive.path
     if package.parent.resolve() != staging.directory.resolve():
         raise ValueError("Only a staged package can be published")
-    extension = validate_archive(package)
     ready = staging.directory / "ready"
     ready.mkdir()
-    name = "update" + extension
+    name = "update" + archive.extension
     package.rename(ready / name)
     write_local_update_metadata(
         ready,
@@ -248,19 +223,32 @@ def stage_local_update_package(
     operation_id: str | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> Path | None:
-    source = Path(source_path)
+    with Staging(operation_id or uuid4().hex) as staging:
+        return stage_local(
+            staging, Path(source_path), version=version, cancelled=cancelled
+        )
+
+
+def stage_local(
+    staging: Staging,
+    source: Path,
+    *,
+    version: str | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> Path | None:
     if not source.is_file():
         raise FileNotFoundError(f"update package not found: {source}")
     if not path_is_update_archive_readable(source):
         raise ValueError(f"unsupported update archive: {source.name}")
-    with Staging(operation_id or uuid4().hex) as staging:
-        package = staging.directory / "incoming"
-        shutil.copy2(source, package)
-        return handoff(
-            staging,
-            package,
-            source="local",
-            mode="full",
-            version=version,
-            cancelled=cancelled,
-        )
+    package = staging.directory / "incoming"
+    shutil.copy2(source, package)
+    if cancelled and cancelled():
+        return None
+    return handoff(
+        staging,
+        package,
+        source="local",
+        mode="full",
+        version=version,
+        cancelled=cancelled,
+    )

@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from app.utils.local_update import validate_archive
+from app.update.archives import VerifiedArchive, validate_archive
 from app.utils.network_errors import MIRROR_CODE_TO_CATEGORY, NetworkErrorCategory
 
 from .models import DownloadPlan, Origin, Problem, Stage, UpdateFailure
@@ -83,12 +83,16 @@ def download(
     return path
 
 
-def verify_package(plan: DownloadPlan, path: Path) -> str:
+def verify_package(
+    plan: DownloadPlan, path: Path, checkpoint: Callable
+) -> VerifiedArchive:
     try:
-        extension = validate_archive(path)
-        if plan.in_place and extension not in (".zip", ".tar.gz"):
+        archive = validate_archive(
+            path, incremental=plan.incremental, checkpoint=checkpoint
+        )
+        if plan.in_place and archive.extension not in (".zip", ".tar.gz"):
             raise ValueError("Incompatible hotfix format")
-        return extension
+        return archive
     except ValueError:
         raise UpdateError(
             UpdateFailure(
