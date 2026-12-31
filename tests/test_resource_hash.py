@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import jsonc
 import pytest
 
 from app.core.utils.resource_hash import (
+    ResourceLoadError,
     apply_resource_hashes_to_interface,
     compute_resource_hash_for_paths,
     resolve_resource_path,
@@ -30,8 +32,8 @@ class _FakeWaitResult:
 
 
 class _FakeResource:
-    instances: list["_FakeResource"] = []
-    post_calls: list[Path] = []
+    instances: ClassVar[list["_FakeResource"]] = []
+    post_calls: ClassVar[list[Path]] = []
 
     def __init__(self):
         self.instances.append(self)
@@ -178,3 +180,86 @@ def test_sync_interface_after_hotfix_writes_hash(tmp_path: Path):
     assert saved["version"] == "2.0.0"
     assert saved["agent"]["embedded"] is True
     assert saved["resource"][0]["hash"] == "computed-hash"
+
+
+@pytest.mark.parametrize("failure", ["missing", "empty", "rejected", "exception"])
+def test_hotfix_requires_each_declared_resource(tmp_path, failure):
+    class RejectSecondLayer(_FakeResource):
+        def post_bundle(self, path):
+            if path.name == "overlay":
+                if failure == "exception":
+                    raise LookupError("native loader")
+                return MagicMock(wait=lambda: _FakeWaitResult(False))
+            return super().post_bundle(path)
+
+    (tmp_path / "base").mkdir()
+    if failure != "missing":
+        (tmp_path / "overlay").mkdir()
+    path = tmp_path / "interface.jsonc"
+    interface = {
+        "version": "v1",
+        "resource": [
+            {"name": "default", "path": "base"},
+            {
+                "name": "other",
+                "path": [] if failure == "empty" else ["base", "overlay"],
+            },
+        ],
+    }
+    path.write_text(json.dumps(interface))
+    before = path.read_bytes()
+    with (
+        patch("maa.resource.Resource", RejectSecondLayer),
+        pytest.raises(ResourceLoadError),
+    ):
+        sync_interface_after_hotfix([path], "v2", tmp_path)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("failure", ["empty", "exception"])
+def test_hotfix_hash_is_optional_after_successful_load(tmp_path, failure):
+    class MissingHash(_FakeResource):
+        @property
+        def hash(self):
+            if failure == "exception":
+                raise RuntimeError("hash unavailable")
+            return ""
+
+    (tmp_path / "res").mkdir()
+    path = tmp_path / "interface.json"
+    entry = {"name": "main", "path": "res", "hash": "provided"}
+    path.write_text(json.dumps({"resource": [entry]}))
+    with patch("maa.resource.Resource", MissingHash):
+        assert sync_interface_after_hotfix([path], "v2", tmp_path)
+    assert _FakeResource.post_calls == [tmp_path / "res"]
+    assert json.loads(path.read_text()) == {"version": "v2", "resource": [entry]}
+
+
+def test_controller_overlays_are_isolated_and_excluded_from_primary_hash(tmp_path):
+    class Layered(_FakeResource):
+        def post_bundle(self, path):
+            self._hash += "/" + path.name
+            return super().post_bundle(path)
+
+    for name in ("base", "lang", "a", "b", "excluded"):
+        (tmp_path / name).mkdir()
+    entry = {"name": "en", "path": ["base", "lang"], "controller": ["1", "2", "3"]}
+    interface = {
+        "resource": [entry],
+        "controller": [
+            {"name": "1", "attach_resource_path": ["missing", "a"]},
+            {"name": "2", "attach_resource_path": "a"},
+            {"name": "3", "attach_resource_path": "b"},
+            {"name": "4", "attach_resource_path": "excluded"},
+        ],
+    }
+    with patch("maa.resource.Resource", Layered):
+        assert (
+            apply_resource_hashes_to_interface(interface, tmp_path, require_load=True)
+            == 1
+        )
+    assert entry["hash"] == "computed-hash/base/lang"
+    assert [resource.hash for resource in Layered.instances] == [
+        entry["hash"] + "/a",
+        entry["hash"] + "/b",
+    ]

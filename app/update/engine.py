@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.core.config.locks import ConfigBusy
+from app.core.utils.resource_hash import ResourceLoadError
 from app.utils.local_update import Staging, handoff, stage_local
 
 from . import hotfix
@@ -194,7 +195,7 @@ class _Operation:
                 archive = verify_package(plan, path, self.client.checkpoint)
                 if plan.in_place:
                     try:
-                        hotfix.prepare(
+                        incoming_paths = hotfix.prepare(
                             archive,
                             staging.directory / "staged",
                             self.client.checkpoint,
@@ -215,6 +216,7 @@ class _Operation:
                         staging,
                         plan.release.version,
                         self.client.checkpoint,
+                        incoming_paths=incoming_paths,
                     )
                     return self.finish(UpdateOutcome.APPLIED, plan.release)
                 if not handoff(
@@ -279,6 +281,8 @@ def update(
         problem = Problem.INSTALL
         if isinstance(exc, ConfigBusy):
             problem = Problem.BUSY
+        elif isinstance(exc, ResourceLoadError):
+            problem = Problem.RESOURCE_LOAD
         elif isinstance(exc, OSError):
             problem = Problem.DISK
         operation.failures.append(

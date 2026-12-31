@@ -50,6 +50,10 @@ def _failure_message(error: UpdateFailure) -> str:
             "Update",
             "Resource bundle is in use. Stop tasks and previews before updating.",
         )
+    if error.problem == Problem.RESOURCE_LOAD:
+        return QCoreApplication.translate(
+            "CallbackLogProcessor", "Resource Loading Failed"
+        )
     if error.problem == Problem.DISK:
         return QCoreApplication.translate(
             "Update", "Could not read or write update files. {error}"
