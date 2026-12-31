@@ -249,7 +249,13 @@ class TaskFlowRuntimeSnapshotTests(CoreCase):
                         "option": ["toggle", "flags", "mode", "hidden"],
                         "args": [
                             "-c",
-                            "import sys;from pathlib import Path;Path('out').write_text(sys.argv[1]);print(sys.argv[1])",
+                            (
+                                "import sys,json;from pathlib import Path;"
+                                "Path('out').write_text(sys.argv[1]);print(sys.argv[1]);"
+                                "login=json.loads(sys.argv[1])['login'];"
+                                "print('ok',login['token']);"
+                                "print(json.dumps(login),file=sys.stderr)"
+                            ),
                         ],
                     }
                 ],
@@ -269,6 +275,8 @@ class TaskFlowRuntimeSnapshotTests(CoreCase):
             json.loads((self.root / "bundle A/out").read_text()),
         )
         self.assertNotIn("my-password", str(self.data("log")))
+        self.assertIn("ok ******", str(self.data("log")))
+        self.assertIn('"count": "2"', str(self.data("log")))
 
     async def test_pretask_stop_does_not_wait_for_inherited_output_handles(self):
         import psutil

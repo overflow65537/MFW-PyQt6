@@ -2,10 +2,12 @@
 
 from typing import Any, Callable, Mapping
 
+from PySide6.QtCore import QCoreApplication
 from qfluentwidgets import LineEdit, PasswordLineEdit, TextEdit
 
+from app.widget.path_line_edit import PathLineEdit
 
-InputWidget = LineEdit | TextEdit
+InputWidget = LineEdit | TextEdit | PathLineEdit
 
 
 def create_option_line_edit(
@@ -15,6 +17,11 @@ def create_option_line_edit(
 
     if isinstance(input_item, Mapping) and input_item.get("password"):
         return PasswordLineEdit()
+    if isinstance(input_item, Mapping) and input_item.get("input_type") in ("file", "directory"):
+        return PathLineEdit(
+            file_filter=QCoreApplication.translate("PIOptionInput", "All Files (*)"),
+            directory=input_item["input_type"] == "directory",
+        )
     if isinstance(input_item, Mapping) and input_item.get("multiline"):
         editor = TextEdit()
         try:

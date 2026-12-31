@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
-
-import re
 
 _PRETASK_WIDGET_KEY = re.compile(r"^entry_\d+_(.+)$")
 
@@ -44,7 +43,7 @@ def get_checkbox_limits(option_def: Mapping[str, Any] | None) -> tuple[int, int 
     """返回 (min_count, max_count)。max_count 为 None 表示不限制。"""
     if not isinstance(option_def, Mapping):
         return 0, None
-    cases = option_def.get("cases", [])
+    cases = option_def.get("cases", option_def.get("options", []))
     case_count = len(cases) if isinstance(cases, list) else 0
     min_count = _as_non_negative_int(option_def.get("min_count"), 0)
     raw_max = option_def.get("max_count", None)
@@ -84,7 +83,7 @@ def clamp_checkbox_selection(
     ordered: list[str] = []
     cases = []
     if isinstance(option_def, Mapping):
-        raw_cases = option_def.get("cases", [])
+        raw_cases = option_def.get("cases", option_def.get("options", []))
         if isinstance(raw_cases, list):
             cases = raw_cases
     case_names = [
@@ -96,10 +95,6 @@ def clamp_checkbox_selection(
         selected_set = set(names)
         for name in case_names:
             if name in selected_set and name not in seen:
-                seen.add(name)
-                ordered.append(name)
-        for name in names:
-            if name not in seen:
                 seen.add(name)
                 ordered.append(name)
     else:
@@ -118,7 +113,9 @@ def checkbox_selection_violation(
     selected: Iterable[str], option_def: Mapping[str, Any] | None, option_name: str = ""
 ) -> CheckboxCountViolation | None:
     """若选中数量不满足上下限则返回违规信息。"""
-    names = list(selected)
+    names = set(selected)
+    if option_def and "cases" in option_def:
+        names.intersection_update(case["name"] for case in option_def["cases"])
     min_count, max_count = get_checkbox_limits(option_def)
     count = len(names)
     label = ""
@@ -181,9 +178,7 @@ def _collect_from_map(
                         entry.get("options"), interface_options, violations
                     )
             continue
-        if str(key).startswith("_"):
-            continue
-        option_name = resolve_option_name(str(key))
+        option_name = key if key in interface_options else resolve_option_name(str(key))
         option_def = interface_options.get(option_name, {})
         if not isinstance(option_def, Mapping):
             option_def = {}

@@ -2,7 +2,7 @@
 
 import sys
 
-from PySide6.QtCore import Signal, Slot
+from PySide6.QtCore import QCoreApplication, Signal, Slot
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import LineEdit, ToolButton
@@ -21,8 +21,9 @@ class PathLineEdit(QWidget):
 
     textChanged = Signal(str)
 
-    def __init__(self, parent=None, file_filter: str | None = None):
+    def __init__(self, parent=None, file_filter: str | None = None, *, directory=False):
         super().__init__(parent)
+        self.directory = directory
         self.file_filter = (
             file_filter if file_filter is not None else _default_file_filter()
         )
@@ -44,15 +45,23 @@ class PathLineEdit(QWidget):
         if self._picker is not None:
             self._picker.raise_()
             return
-        dialog = QFileDialog(
-            self, self.tr("Select File"), self.text(), self.file_filter
+        title = (
+            QCoreApplication.translate("PIOptionInput", "Select Folder")
+            if self.directory else self.tr("Select File")
         )
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
-        dialog.fileSelected.connect(self._picked)
-        dialog.finished.connect(self._finished)
-        dialog.finished.connect(dialog.deleteLater)
-        self._picker = dialog
-        dialog.open()
+        try:
+            dialog = QFileDialog(self, title, self.text(), self.file_filter)
+            mode = QFileDialog.FileMode.Directory if self.directory else QFileDialog.FileMode.ExistingFile
+            dialog.setFileMode(mode)
+            dialog.fileSelected.connect(self._picked)
+            dialog.finished.connect(self._finished)
+            dialog.finished.connect(dialog.deleteLater)
+            self._picker = dialog
+            dialog.open()
+        except (RuntimeError, OSError):
+            # Text editing remains available when the platform has no picker.
+            self._picker = None
+            self.browse_button.hide()
 
     @Slot(str)
     def _picked(self, path):

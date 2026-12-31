@@ -1,18 +1,17 @@
-"""PI 选项的取值和分支匹配规则。"""
+"""按当前控制器、资源和父项选择生效的选项。"""
 
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-
-def switch_key(value: Any) -> str:
-    """表单统一使用 Yes/No，兼容 PI 短名称与历史取值。"""
-    key = str(value).strip().lower()
-    if key in {"yes", "y", "true", "1", "on", "是"}:
-        return "Yes"
-    if key in {"no", "n", "false", "0", "off", "否"}:
-        return "No"
-    return str(value)
+from app.core.utils.option_values import (
+    branch_key,
+    input_payload,
+    option_names,
+    saved_branch,
+    selected_cases,
+)
+from app.core.utils.task_options import with_option_defaults
 
 
 def selection_name(value: Any) -> str:
@@ -22,21 +21,15 @@ def selection_name(value: Any) -> str:
     return str(value or "").strip()
 
 
-def _names(value: Any) -> list[str]:
-    if isinstance(value, str):
-        return [value] if value else []
-    if isinstance(value, list):
-        return [name for name in value if isinstance(name, str) and name]
-    return []
-
-
 def is_applicable(definition: dict, controller: str, resource: str) -> bool:
     """上下文尚未选定时不过滤。"""
     for field, current in (("controller", controller), ("resource", resource)):
-        allowed = _names(definition.get(field))
-        if current and allowed and current.casefold() not in {
-            name.strip().casefold() for name in allowed
-        }:
+        allowed = option_names(definition.get(field))
+        if (
+            current
+            and allowed
+            and current.casefold() not in {name.strip().casefold() for name in allowed}
+        ):
             return False
     return True
 
@@ -49,63 +42,84 @@ class OptionResolver:
     controller: str
     resource: str
 
-    def resolve(self, names: Any, saved: dict) -> dict:
+    def resolve(self, names: Any, saved: dict, path: tuple[str, ...] = ()) -> dict:
         if not isinstance(saved, dict):
             return {}
         definitions = self.interface.get("option", {})
         result = {}
-        for name in _names(names):
+        for name in option_names(names):
             definition = definitions.get(name)
-            if name not in saved or not isinstance(definition, dict):
+            if name in path or name not in saved or not isinstance(definition, dict):
                 continue
             if not is_applicable(definition, self.controller, self.resource):
                 continue
             entry = saved[name]
+            kind = str(definition.get("type", "select")).lower()
+            if kind in ("input", "hotkey"):
+                result[name] = {"value": input_payload(entry, definition)}
+                continue
+            if kind == "checkbox":
+                raw = entry.get("value") if isinstance(entry, dict) else entry
+                # Filter removed and repeated names, but never hide an over-limit violation.
+                choices = [case["name"] for case in selected_cases(definition, raw)]
+                entry = (
+                    {**entry, "value": choices} if isinstance(entry, dict) else choices
+                )
             if not isinstance(entry, dict):
-                result[name] = entry
+                result[name] = deepcopy(entry)
                 continue
             # hidden 是旧表单的快照，重新按当前资源、父项和 case 声明推导。
-            active = dict(entry)
-            active.pop("hidden", None)
-            branches = active.pop("branches", None)
+            active = {
+                k: deepcopy(v)
+                for k, v in entry.items()
+                if k not in ("hidden", "branches")
+            }
+            branches = entry.get("branches")
             if isinstance(branches, dict):
-                children = self._active_branches(definition, active.get("value"), branches)
+                children = self._active_branches(
+                    definition, active.get("value"), branches, (*path, name)
+                )
                 if children:
                     active["branches"] = children
             result[name] = active
         return result
 
-    def _active_branches(self, definition: dict, value: Any, branches: dict) -> dict:
-        normalize = switch_key if str(definition.get("type")).lower() == "switch" else str
-        selected = {normalize(v) for v in value} if isinstance(value, list) else {normalize(value)}
+    def _active_branches(
+        self, definition: dict, value: Any, branches: dict, path: tuple
+    ) -> dict:
         active = {}
-        for case in definition.get("cases", []):
-            name = case.get("name")
-            if not name or normalize(name) not in selected:
-                continue
-            # 历史数据可用声明名或表单规范名作为分支键。
-            key = normalize(name)
-            group = branches.get(key, branches.get(name, {}))
-            children = self.resolve(case.get("option"), group)
+        for case in selected_cases(definition, value):
+            name = case["name"]
+            key = saved_branch(branches, definition, name)
+            children = self.resolve(case.get("option"), branches.get(key, {}), path)
             if children:
-                active[key] = children
+                active[branch_key(definition, name)] = children
         return active
 
+    def effective(self, names: Any, saved: dict) -> dict:
+        """Fill missing values on a copy, including scopes never opened in the UI."""
+        names = option_names(names)
+        current = {k: saved[k] for k in names if isinstance(saved, dict) and k in saved}
+        values = with_option_defaults(names, current, self.interface.get("option", {}))
+        return self.resolve(names, values)
+
     def for_task(self, name: str, saved: dict) -> dict:
-        task = next((t for t in self.interface.get("task", []) if t.get("name") == name), {})
-        return self.resolve(task.get("option"), saved)
+        task = next(
+            (t for t in self.interface.get("task", []) if t.get("name") == name), {}
+        )
+        return self.effective(task.get("option"), saved)
 
     def settings(self, saved: dict) -> dict:
-        names = _names(self.interface.get("global_option"))
+        names = option_names(self.interface.get("global_option"))
         for section in self.interface.get("setting", []):
-            names.extend(_names(section.get("option")))
-        return self.resolve(names, saved)
+            names.extend(option_names(section.get("option")))
+        return self.effective(names, saved)
 
     def for_scope(self, scope: str, saved: dict) -> dict:
         current = self.resource if scope == "resource" else self.controller
         for item in self.interface.get(scope, []):
             if str(item.get("name", "")).casefold() == current.casefold():
-                return self.resolve(item.get("option"), saved)
+                return self.effective(item.get("option"), saved)
         return {}
 
 

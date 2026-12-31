@@ -93,18 +93,23 @@ class ConfigFacade:
         return None
 
     def share(self, config_id: str) -> str:
-        from app.utils.config_share import (
-            encode_config_tasks,
-            resolve_bundle_resource_version,
+        from app.core.builtin_task_loader import (
+            BuiltinTaskLoader,
+            build_effective_interface,
         )
+        from app.core.config.interface import InterfaceDocument
+        from app.utils.config_share import encode_config_tasks
 
         config = self._service.get_config(config_id)
-        if not config or not config.bundle:
+        path = self._interface_path(config.bundle) if config and config.bundle else None
+        if not path:
             raise ValueError("Missing configuration or resource")
-        version = resolve_bundle_resource_version(self._service, config.bundle)
-        return encode_config_tasks(
-            config, bundle=config.bundle, resource_version=version
+        # Sharing may target an inactive bundle. A missing import could hide a password flag.
+        document = InterfaceDocument(path, strict_imports=True)
+        interface = build_effective_interface(
+            document.get_original_interface(), BuiltinTaskLoader()
         )
+        return encode_config_tasks(config, interface=interface)
 
     def list_bundles(self) -> list[str]:
         return list(self._service.list_bundles())

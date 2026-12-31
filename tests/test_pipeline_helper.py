@@ -5,7 +5,10 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from app.common.constants import _RESOURCE_
+from app.core.model import CoreError
 from app.core.utils.hotkey_keycode import hotkey_key_to_code
 from app.core.utils.pipeline_helper import (
     _extract_option_value_and_children,
@@ -331,7 +334,7 @@ class TestGetPipelineOverrideFromTaskOption(unittest.TestCase):
             self.interface,
             {
                 "操作快捷键": {
-                    "value": {"技能": "E", "组合": "Ctrl+A"}
+                    "value": {"技能": "E", "组合": "Ctrl+Shift+A"}
                 }
             },
             controller_type="Win32",
@@ -340,17 +343,17 @@ class TestGetPipelineOverrideFromTaskOption(unittest.TestCase):
         self.assertEqual(0x45, override["Skill"]["primary"])
         self.assertEqual(0x41, override["Combo"]["primary"])
         self.assertEqual(0x11, override["Combo"]["modifier1"])
-        self.assertEqual(0, override["Combo"]["modifier2"])
+        self.assertEqual(0x10, override["Combo"]["modifier2"])
 
     def test_hotkey_uses_controller_specific_key_map(self):
         adb_override = get_pipeline_override_from_task_option(
             self.interface,
-            {"操作快捷键": {"技能": "E", "组合": "Ctrl+A"}},
+            {"操作快捷键": {"技能": "E", "组合": "Ctrl+Shift+A"}},
             controller_type="Adb",
         )
         macos_override = get_pipeline_override_from_task_option(
             self.interface,
-            {"操作快捷键": {"技能": "E", "组合": "Ctrl+A"}},
+            {"操作快捷键": {"技能": "E", "组合": "Ctrl+Shift+A"}},
             controller_type="MacOS",
         )
         self.assertEqual(33, adb_override["Skill"]["key"])
@@ -467,6 +470,56 @@ class TestHotkeyKeycode(unittest.TestCase):
     def test_macos_does_not_fall_back_to_win32(self):
         with patch("app.core.utils.hotkey_keycode.logger.warning"):
             self.assertIsNone(hotkey_key_to_code("Insert", "MacOS"))
+
+
+def test_token_conversion_does_not_modify_constants_or_reparse_user_input():
+    typed = {
+        "type": "input",
+        "inputs": [
+            {"name": "s"}, {"name": "i", "pipeline_type": "int"},
+            {"name": "b", "pipeline_type": "bool"}, {"name": "literal"},
+        ],
+        "pipeline_override": {
+            "N": {"values": ["1", "{s}", "{i}", "{b}", "v={i}", "{literal}", "{unknown}"]}
+        },
+    }
+    result = get_pipeline_override_from_task_option(
+        {"option": {"typed": typed}},
+        {"typed": {"literal": "{i}", "s": "1", "b": "1", "i": "1"}},
+    )["N"]["values"]
+    assert result == ["1", "1", 1, True, "v=1", "{i}", "{unknown}"]
+    assert type(result[2]) is int and result[3] is True
+
+
+@pytest.mark.parametrize("template", ["{action.modifier2}", "{action}.modifier2"])
+def test_only_referenced_modifier_is_required(template):
+    key = {
+        "type": "hotkey", "hotkeys": [{"name": "action"}],
+        "pipeline_override": {"Key": {"key": template}},
+    }
+    with pytest.raises(CoreError, match="modifier2"):
+        get_pipeline_override_from_task_option(
+            {"option": {"key": key}}, {"key": {"action": "Ctrl+A"}}
+        )
+    key["pipeline_override"]["Key"]["key"] = "{action}.primary"
+    assert get_pipeline_override_from_task_option(
+        {"option": {"key": key}}, {"key": {"action": "A"}}, controller_type="MacOS"
+    ) == {"Key": {"key": 0}}
+
+
+@pytest.mark.parametrize("controller, expected", [
+    ("Browser", 65), ("Win32ChildSession", 65), ("HarmonyOS", 29),
+    ("IOS", 29), ("PlayCover", None), ("Linux", 30),
+])
+def test_keymaps(controller, expected):
+    assert hotkey_key_to_code("A", controller) == expected
+
+
+def test_harmonyos_unsupported_modifier_is_reported():
+    with pytest.raises(CoreError, match="modifier1"):
+        get_pipeline_override_from_task_option(
+            _base_interface(), {"操作快捷键": {"组合": "Ctrl+A"}}, controller_type="HarmonyOS"
+        )
 
 
 if __name__ == "__main__":

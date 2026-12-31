@@ -171,7 +171,7 @@ def test_share_is_validated_against_key_and_warns_only_after_success(
     dialog = config_dialog()
     dialog.import_switch.setChecked(True)
     payload = encode_config_tasks(
-        c.configs.get_current_config(), bundle="B", resource_version="v0.9"
+        c.configs.get_config("B"), interface={**c.tasks.interface, "version": "v0.9"}
     )
     with patch.object(dialog, "accept", wraps=dialog.accept) as accept:
         for value in ("", "malformed", payload):

@@ -22,6 +22,7 @@ from app.presentation.options.controller_help import describe_method
 from app.utils.gpu_cache import gpu_cache
 from app.widget.path_line_edit import PathLineEdit
 
+from ..option_framework import OptionFormWidget
 from .device_finder_widget import DeviceFinderWidget
 
 
@@ -48,6 +49,9 @@ class ControllerSettingWidget(QWidget):
         self._syncing = True
         try:
             self._create_controller_combobox()
+            self.option_form = OptionFormWidget()
+            self.parent_layout.addWidget(self.option_form)
+            self._form_binding = None
             self._create_search_option()
             self._create_gpu_option()
             self._create_agent_timeout_option()
@@ -106,6 +110,18 @@ class ControllerSettingWidget(QWidget):
         self._syncing = True
         try:
             self._visibility()
+            binding = self.model.binding
+            if binding != self._form_binding:
+                options = self.model.options
+                schema = options.scoped_form("controller")
+                saved = options.get_options().get("controller_options", {})
+                values = options.form_values(binding, "controller", saved)
+                self.option_form.build_from_structure(schema, values)
+                self.option_form.bind_fields(
+                    lambda key, value: options.edit(binding, key, value), area="controller"
+                )
+                self.option_form.setVisible(bool(schema))
+                self._form_binding = binding
             combo = fields["ctrl_combo"]
             combo.setCurrentIndex(combo.findData(self.model.binding.controller))
             fields["ctrl_admin_hint"].setVisible(

@@ -48,6 +48,9 @@ def test_failure_does_not_publish_or_pollute_the_next_write(
     c, repo, _ = editor
     service = c._option_service
     service.task_service.interface["resource"][0]["option"] = ["level"]
+    if task_id == _PRETASK_:
+        service.task_service.interface["pretask"] = [{"exec": "unused", "option": ["option"]}]
+        service.task_service.interface["option"]["option"] = {"cases": [{"name": "failed"}]}
     assert service.select_task(task_id)
     saved = deepcopy(service.get_options())
     before = repo.load_config("A")

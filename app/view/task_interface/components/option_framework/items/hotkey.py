@@ -5,6 +5,7 @@ from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import PrimaryPushButton
 
+from app.core.utils.option_values import is_wrapped_input
 from app.utils.logger import logger
 
 from .base import OptionItemBase
@@ -204,13 +205,8 @@ class HotkeyOptionItem(OptionItemBase):
                 name: btn.key() for name, btn in self.control_widget.items()
             }
 
-    def _unwrap_value(self, value: Any) -> Any:
-        if isinstance(value, dict) and "value" in value:
-            return value["value"]
-        return value
-
     def set_value(self, value: Any, skip_animation: bool = True):
-        hotkey_value = self._unwrap_value(value)
+        hotkey_value = value["value"] if is_wrapped_input(value, self.config) else value
 
         if isinstance(self.control_widget, dict):
             if isinstance(hotkey_value, dict):

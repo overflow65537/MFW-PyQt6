@@ -3261,6 +3261,17 @@ Supported controllers in the current resource: {controllers}</source>
         </message>
     </context>
     <context>
+        <name>PIOptionInput</name>
+        <message>
+            <source>Select Folder</source>
+            <translation>選擇資料夾</translation>
+        </message>
+        <message>
+            <source>All Files (*)</source>
+            <translation>所有檔案 (*)</translation>
+        </message>
+    </context>
+    <context>
         <name>PathLineEdit</name>
         <message>
             <location filename="../widget/path_line_edit.py" line="60" />

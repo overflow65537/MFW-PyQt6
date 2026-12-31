@@ -97,7 +97,7 @@ def test_sharing_preserves_rules_but_not_success_history(services):
     options = config.tasks[3].task_option
     options["_run_rule_state"] = {"successes": ["2026-01-01T12:00:00"]}
     options["_speedrun_state"] = {"run_count": 1}
-    payload = decode_share_payload(encode_config_tasks(config, bundle="Test", resource_version="1"))
+    payload = decode_share_payload(encode_config_tasks(config, interface=tasks.interface))
     exported = payload.tasks[0]["task_option"]
     assert exported["_speedrun_config"] == options["_speedrun_config"]
     assert "_run_rule_state" not in exported and "_speedrun_state" not in exported

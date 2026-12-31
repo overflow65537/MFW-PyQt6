@@ -8,7 +8,9 @@ from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 from qfluentwidgets import SwitchButton
 
+from app.core.utils.option_values import switch_key
 from app.utils.logger import logger
+
 from .base import OptionItemBase
 
 
@@ -75,10 +77,7 @@ class SwitchOptionItem(OptionItemBase):
     def init_config(self):
         """初始化配置值"""
         if isinstance(self.control_widget, SwitchButton):
-            is_checked = self.control_widget.isChecked()
-            self.current_value = "Yes" if is_checked else "No"
-            # 触发初始子选项显示（跳过动画）
-            self._update_children_visibility(self.current_value, skip_animation=True)
+            self.set_value(self.config.get("default_case", "No"))
 
     def _on_switch_changed(self, checked: bool):
         """开关按钮值改变处理"""
@@ -101,20 +100,11 @@ class SwitchOptionItem(OptionItemBase):
                 logger.warning("尝试为 switch 设置字典值，将忽略")
                 return
 
-        # 标准化值：处理各种可能的 Yes/No 变体
-        value_str = str(value).strip()
-        value_upper = value_str.upper()
-
-        # 判断应该设置为 checked 还是 unchecked
-        if value_upper in ["YES", "Y", "TRUE", "1", "ON", "是"]:
-            target_checked = True
-            target_value = "Yes"
-        elif value_upper in ["NO", "N", "FALSE", "0", "OFF", "否"]:
-            target_checked = False
-            target_value = "No"
-        else:
+        target_value = switch_key(value)
+        if target_value not in ("Yes", "No"):
             logger.warning("switch 值类型不正确: %s", type(value).__name__)
             return
+        target_checked = target_value == "Yes"
 
         if isinstance(self.control_widget, SwitchButton):
             switch_button = self.control_widget
