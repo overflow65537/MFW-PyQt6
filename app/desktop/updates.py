@@ -2,7 +2,6 @@
 
 import asyncio
 from collections import deque
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
@@ -20,11 +19,11 @@ from app.desktop.contracts import (
     UpdateTarget,
 )
 from app.desktop.update_request import prepare_request
+from app.desktop.update_state import UpdateState
+from app.desktop.update_worker import UpdateWorker
 from app.update.models import UpdateRequest
-from app.utils.local_update import AttemptsExceeded, pending_update
+from app.utils.local_update import AttemptsExceeded, pending_update, take_updater_error
 from app.utils.logger import logger
-from app.utils.release_notes import ensure_release_note, save_release_note
-from app.utils.update import MultiResourceUpdate, Update
 from app.utils.version_policy import version_disallows_auto_update
 
 
@@ -45,7 +44,7 @@ class _Operation(QObject):
         self._drain.setSingleShot(True)
         self._drain.timeout.connect(self.finish)
         worker.progress.connect(self.progress)
-        worker.notice.connect(self.notice)
+        self.state = UpdateProgress(self.target, active=True)
         worker.reported.connect(self.report)
         worker.released.connect(self.release)
         worker.finished.connect(self.finish)
@@ -66,15 +65,20 @@ class _Operation(QObject):
         self.worker.stop()
         return True
 
-    @Slot(object, object)
-    def progress(self, done, total):
-        if not self.completed and not self.cancel_requested:
-            self.owner.progress.emit(self.target, done, total)
-
-    @Slot(str, str)
-    def notice(self, level, message):
-        if not self.completed and not self.owner.closing:
-            self.owner.notice.emit(level, message)
+    @Slot(object)
+    def progress(self, event: UpdateProgress):
+        if (
+            self.completed
+            or self.cancel_requested
+            or self.result
+            or event.target != self.target
+            or event.attempt < self.state.attempt
+            or self.owner._current is not self
+        ):
+            return
+        self.state = event
+        self.owner.progress.emit(self.target, event.received, event.total)
+        self.owner.changed.emit()
 
     @Slot(object)
     def report(self, result):
@@ -112,7 +116,6 @@ class _Operation(QObject):
                 UpdateOutcome.FAILED,
                 self.tr("Update ended without a result"),
             )
-            self.notice("error", result.message)
         self.completed = True
         self.owner._finish(result)
         self.worker.deleteLater()
@@ -121,10 +124,13 @@ class _Operation(QObject):
 
 @dataclass(slots=True)
 class _Request:
-    target: UpdateTarget
-    interface: dict
     snapshot: UpdateRequest
+    generation: int
     cancelled: bool = False
+
+    @property
+    def target(self):
+        return self.snapshot.target
 
 
 @dataclass(slots=True)
@@ -146,6 +152,7 @@ class UpdateService(QObject):
     completed = Signal(object)
     batch_finished = Signal(object)
     install_requested = Signal()
+    pending_changed = Signal()
     notice = Signal(str, str)
 
     def __init__(self, configs, tasks, *, refresh=None):
@@ -156,17 +163,28 @@ class UpdateService(QObject):
         self._batches: deque[_Batch] = deque()
         self._current: _Operation | None = None
         self._transferring = False
-        self._received = self._total = 0
         self._restart = None
         self.closing = False
         self.migrating = False
         self.unavailable: dict[Path, Path] = {}
-        self._versions: dict[tuple[UpdateKind, Path, str], UpdateResult] = {}
-        self.progress.connect(self._record_progress)
+        self.state = UpdateState(self)
+        self._pending = None
 
     def pending(self):
+        """Read the last installer snapshot without scanning or changing disk."""
+        return self._pending
+
+    def refresh_pending(self, *, startup=False):
+        if startup:
+            try:
+                message = take_updater_error()
+                if message:
+                    self.notice.emit("error", message)
+            except OSError as exc:
+                self.notice.emit("error", str(exc))
+        pending = None
         try:
-            return pending_update()
+            pending = pending_update()
         except AttemptsExceeded:
             self.notice.emit(
                 "warning",
@@ -176,15 +194,21 @@ class UpdateService(QObject):
             )
         except OSError as exc:
             self.notice.emit("error", str(exc))
-        return None
+        if pending != self._pending:
+            self._pending = pending
+            self.pending_changed.emit()
+        return pending
 
     @property
     def busy(self):
         return bool(self._restart or self._batches or self.closing)
 
     def occupies(self, *directories):
-        return self.closing or self.migrating or bool(self._restart) or any(
-            item.directory in directories for item in self.active
+        return (
+            self.closing
+            or self.migrating
+            or bool(self._restart)
+            or any(item.directory in directories for item in self.active)
         )
 
     @property
@@ -196,29 +220,12 @@ class UpdateService(QObject):
     @property
     def progress_snapshot(self):
         return tuple(
-            UpdateProgress(
-                request.target,
-                active=self._current is not None
-                and request.target == self._current.target,
-                cancelling=request.cancelled,
-                received=self._received
-                if self._current and request.target == self._current.target
-                else 0,
-                total=self._total
-                if self._current and request.target == self._current.target
-                else 0,
-            )
+            replace(self._current.state, cancelling=request.cancelled)
+            if self._current and self._current.target == request.target
+            else UpdateProgress(request.target, cancelling=request.cancelled)
             for batch in self._batches
             for request in batch.requests
         )
-
-    def _record_progress(self, target, received, total):
-        if self._current and self._current.target == target:
-            self._received, self._total = received, total
-            self.changed.emit()
-
-    def version(self, directory, version, *, kind=UpdateKind.BUNDLE):
-        return self._versions.get((kind, Path(directory).resolve(), str(version)))
 
     def _request(self, batch_id, source, kind, name, directory, interface, local=None):
         target = UpdateTarget(
@@ -232,7 +239,13 @@ class UpdateService(QObject):
             str(interface.get("version", "")),
             batch_id,
         )
-        return _Request(target, deepcopy(interface), prepare_request(target, interface, local=local))
+        request = prepare_request(
+            target,
+            interface,
+            local=local,
+            revision=self.state.revision,
+        )
+        return _Request(request, self.state.generation)
 
     def drop(self, package):
         if self._restart or any(
@@ -283,14 +296,15 @@ class UpdateService(QObject):
             return None
         target = request.target
         if target.source == UpdateSource.CHECK:
-            for previous in self.active:
-                if (
-                    previous.kind == target.kind
-                    and previous.directory == target.directory
-                    and previous.source == UpdateSource.CHECK
-                    and previous.version == target.version
-                ):
-                    return previous
+            for batch in self._batches:
+                for previous in batch.requests:
+                    if (
+                        not previous.cancelled
+                        and previous.target.source == UpdateSource.CHECK
+                        and previous.generation == request.generation
+                        and previous.snapshot.cache_key == request.snapshot.cache_key
+                    ):
+                        return previous.target
         self._batches.append(
             _Batch(target.batch_id, target.kind, target.source, deque([request]))
         )
@@ -307,7 +321,6 @@ class UpdateService(QObject):
         for name, directory, interface in entries:
             directory = Path(directory).resolve()
             version = str(interface.get("version", ""))
-            previous = self.version(directory, version)
             if (
                 not interface
                 or directory in seen
@@ -315,7 +328,6 @@ class UpdateService(QObject):
                     source == UpdateSource.STARTUP
                     and version_disallows_auto_update(version)
                 )
-                or (previous and previous.outcome == UpdateOutcome.CURRENT)
             ):
                 skipped.append(name)
                 continue
@@ -356,19 +368,13 @@ class UpdateService(QObject):
                 if self.closing or request.cancelled:
                     self._record(UpdateResult(target, UpdateOutcome.CANCELLED))
                     continue
-                factory = (
-                    MultiResourceUpdate if target.kind == UpdateKind.BUNDLE else Update
-                )
                 try:
-                    worker = factory(
-                        target, request.interface, quiet=batch.multiple, request=request.snapshot
-                    )
+                    worker = UpdateWorker(request.snapshot)
                     self._current = _Operation(self, worker)
                 except Exception as exc:  # noqa: BLE001 - settle the item on construction failure
                     logger.exception("无法创建更新器")
                     self._record(UpdateResult(target, UpdateOutcome.FAILED, str(exc)))
                     continue
-                self._received = self._total = 0
                 self._current.start()
         finally:
             self._transferring = False
@@ -393,12 +399,6 @@ class UpdateService(QObject):
             return
         self._transferring = True
         try:
-            expiry = result.cdk_status.expires if result.cdk_status else getattr(self._current.worker, "cdk_expiry", None)
-            if isinstance(expiry, int):
-                try:
-                    cfg.set(cfg.cdk_expired_time, expiry)
-                except (OSError, RuntimeError, ValueError):
-                    logger.exception("无法保存更新服务过期时间")
             self._current = None
             self._record(result)
         finally:
@@ -407,7 +407,12 @@ class UpdateService(QObject):
 
     def _record(self, result):
         batch = self._batches[0]
-        target = batch.requests.popleft().target
+        request = batch.requests.popleft()
+        target = request.target
+        if request.generation != self.state.generation:
+            result = replace(result, stale=True)
+        if result.outcome == UpdateOutcome.APPLIED:
+            self.state.forget(target.directory)
         if (
             result.outcome == UpdateOutcome.APPLIED
             and self.refresh
@@ -428,24 +433,27 @@ class UpdateService(QObject):
                     ),
                 )
                 self.unavailable[target.directory] = target.directory
-                if not batch.multiple:
-                    self.notice.emit("error", result.message)
         if result.recovery:
             self.unavailable[target.directory] = result.recovery
-        if result.outcome in {UpdateOutcome.CURRENT, UpdateOutcome.AVAILABLE}:
-            self._versions[(target.kind, target.directory, target.version)] = result
-            if result.outcome == UpdateOutcome.AVAILABLE and result.release_note and result.version:
-                save_release_note(target.project, result.version, result.release_note)
-            elif result.outcome == UpdateOutcome.CURRENT and result.release_note and result.version == target.version:
-                ensure_release_note(target.project, target.version, result.release_note)
-        elif result.outcome == UpdateOutcome.APPLIED:
-            self._versions.pop((target.kind, target.directory, target.version), None)
+        self.state.record(request.snapshot, result)
+        if (
+            not batch.multiple
+            and not self.closing
+            and target.source != UpdateSource.CHECK
+        ):
+            if result.outcome == UpdateOutcome.FAILED:
+                self.notice.emit("error", result.message)
+            elif result.outcome == UpdateOutcome.CURRENT:
+                self.notice.emit("info", self.tr("Already up to date."))
+            elif result.outcome == UpdateOutcome.RESTART:
+                self.notice.emit("success", self.tr("Download complete"))
         if (
             result.outcome == UpdateOutcome.RESTART
             and target.kind != UpdateKind.BUNDLE
             and not self.closing
         ):
             self.hold_restart(target.operation_id)
+            self.refresh_pending()
         batch.results.append(result)
         self.completed.emit(result)
         if not batch.requests:

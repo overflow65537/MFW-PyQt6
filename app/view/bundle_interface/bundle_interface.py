@@ -15,6 +15,7 @@ from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
 from app.presentation.bundles import BundleViewModel
+from app.presentation.updates import cdk_message
 from app.utils.version_policy import version_disallows_auto_update
 from app.view.bundle_interface.add_bundle import AddBundleDialog
 from app.view.bundle_interface.details import BundleDetailWidget, BundleDialogs
@@ -284,6 +285,7 @@ class BundleInterface(QWidget):
             entry = self.model.entries[key]
             row.render_update(self.model.row(entry), valid=bool(entry.interface))
             row.update_latest_version(self.model.latest(entry))
+            row.version_label.setToolTip(cdk_message(self.model.cdk_status(entry)))
 
     def _select(self, item):
         if item:

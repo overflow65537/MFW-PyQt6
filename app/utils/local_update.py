@@ -151,6 +151,25 @@ class AttemptsExceeded(Exception):
     """The external installer left the same package behind twice."""
 
 
+def take_updater_error() -> str:
+    """Consume one external-updater failure on startup, independently of any view."""
+    path = Path.cwd() / "update" / "update_error.json"
+    if not path.parent.is_dir():
+        return ""
+    with write_lock(path):
+        if not path.is_file() or path.is_symlink():
+            return ""
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+                return payload["error"]
+        except ValueError:
+            logger.warning("更新器错误文件不是有效的 JSON")
+        finally:
+            path.unlink(missing_ok=True)
+        return ""
+
+
 def handoff(
     staging: Staging,
     package: Path | VerifiedArchive,

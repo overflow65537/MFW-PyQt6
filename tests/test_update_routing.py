@@ -7,8 +7,9 @@ from update_http import OfflineHttp, github, mirror, package, response
 
 from app.common.config import cfg
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
+from app.desktop.update_request import prepare_request
+from app.desktop.update_worker import UpdateWorker
 from app.utils.crypto import crypto_manager
-from app.utils.update import Update
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def scenario(tmp_path, monkeypatch):
 
         monkeypatch.setattr(cfg, "get", read)
         monkeypatch.setattr(crypto_manager, "decrypt_payload", decrypt)
-        worker = Update(target, interface)
+        worker = UpdateWorker(prepare_request(target, interface))
         worker.run()
         assert worker.files_released
         return worker.result

@@ -16,9 +16,10 @@ from update_http import OfflineHttp, github
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
+from app.desktop.update_request import prepare_request
+from app.desktop.update_worker import UpdateWorker
 from app.update import hotfix as hotfix_transaction
 from app.utils.local_update import Staging, pending_update, stage_local_update_package
-from app.utils.update import MultiResourceUpdate, Update
 
 
 class BundleOwnershipTests(CoreCase):
@@ -79,7 +80,7 @@ class BundleOwnershipTests(CoreCase):
             pass
 
 
-@pytest.fixture(params=[Update, MultiResourceUpdate])
+@pytest.fixture(params=[UpdateKind.PROJECT, UpdateKind.BUNDLE])
 def hotfix(tmp_path, monkeypatch, request):
     monkeypatch.chdir(tmp_path)
     bundle = tmp_path / "demo"
@@ -118,14 +119,14 @@ def hotfix(tmp_path, monkeypatch, request):
         target = UpdateTarget(
             uuid4().hex,
             UpdateSource.MANUAL,
-            UpdateKind.PROJECT if request.param is Update else UpdateKind.BUNDLE,
+            request.param,
             "A",
             "demo",
             bundle,
             "demo",
             "v1",
         )
-        updater = request.param(target, interface)
+        updater = UpdateWorker(prepare_request(target, interface))
         http.replies.append(github("v2", "demo.zip"))
         if target.kind == UpdateKind.PROJECT:
             http.replies.append({"update_flag": "1"})
@@ -231,7 +232,11 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
     updater = create()
     if outcome == UpdateOutcome.CANCELLED:
         updater.progress.connect(
-            lambda done, total: updater.stop() if done and done == total else None
+            lambda event: (
+                updater.stop()
+                if event.received and event.received == event.total
+                else None
+            )
         )
     with patch(
         "app.update.hotfix.sync_interface_after_hotfix",

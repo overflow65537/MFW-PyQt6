@@ -123,7 +123,12 @@ def latest_release_note(project_name: str) -> tuple[str, str] | None:
 
 def load_release_notes(project_name: str) -> Dict[str, str]:
     """Load local notes in the same order as the dashboard."""
-    return dict(_release_notes(project_name))
+    notes = dict(_release_notes(project_name))
+    if project_name == "MFW-PyQt6":
+        for version, note in _release_notes("MFW_CFA"):
+            notes.setdefault(version, note)
+        return dict(sorted(notes.items(), key=lambda pair: _release_note_sort_key(pair[0]), reverse=True))
+    return notes
 
 
 def save_release_note(project_name: str, version: str, content: str) -> Path | None:
@@ -152,6 +157,10 @@ def ensure_release_note(project_name: str, version: str, content: str) -> Path |
         return None
 
     file_path = release_note_path(project_name, version)
+    if project_name == "MFW-PyQt6" and not file_path.exists():
+        legacy = release_note_path("MFW_CFA", version)
+        if legacy.is_file():
+            return legacy
     if file_path.exists():
         logger.debug("更新日志已存在，跳过补写: %s", file_path)
         return file_path

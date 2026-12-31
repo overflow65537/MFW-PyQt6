@@ -11,6 +11,7 @@ import pytest
 from update_http import OfflineHttp, github, mirror
 
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
+from app.desktop.update_worker import UpdateWorker
 from app.update.models import UpdateQuery, UpdateRequest
 from app.utils import local_update
 from app.utils.local_update import (
@@ -19,7 +20,6 @@ from app.utils.local_update import (
     pending_update,
     stage_local_update_package,
 )
-from app.utils.update import Update
 
 
 def package(root, version):
@@ -121,7 +121,7 @@ def test_external_reader_sees_a_matching_pair(existing, source, monkeypatch):
         request = UpdateRequest(
             target, query, cdk="dummy" if source == "mirror" else ""
         )
-        worker = Update(target, {}, request=request)
+        worker = UpdateWorker(request)
         worker.run()
         assert worker.result.outcome == UpdateOutcome.RESTART
         assert worker.files_released

@@ -56,6 +56,7 @@ class UpdateResult:
     origin: Origin | None = None
     failures: tuple[UpdateFailure, ...] = ()
     cdk_status: CdkStatus | None = None
+    stale: bool = False
 
 
 @dataclass(frozen=True, slots=True)

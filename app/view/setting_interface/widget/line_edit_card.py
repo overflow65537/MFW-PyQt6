@@ -1,29 +1,25 @@
+import time
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
     QIcon,
     QIntValidator,
 )
-
-
 from qfluentwidgets import (
     BodyLabel,
     FluentIconBase,
-    SettingCard,
     LineEdit,
     PasswordLineEdit,
+    SettingCard,
     ToolButton,
 )
 from qfluentwidgets import FluentIcon as FIF
 
+from app.desktop.contracts import CdkState, CdkStatus
+from app.presentation.updates import cdk_message
 from app.view.setting_interface.widget.right_check_primary_push_button import (
     RightCheckPrimaryPushButton,
 )
-
-import time
-
-from typing import Optional, Union
-
-from app.common.config import cfg
 
 
 class LineEditCard(SettingCard):
@@ -31,7 +27,7 @@ class LineEditCard(SettingCard):
 
     def __init__(
         self,
-        icon: Union[str, QIcon, FluentIconBase],
+        icon: str | QIcon | FluentIconBase,
         title: str,
         holderText: str = "",
         content=None,
@@ -100,12 +96,12 @@ class MirrorCdkLineEditCard(LineEditCard):
 
     def __init__(
         self,
-        icon: Union[str, QIcon, FluentIconBase],
+        icon: str | QIcon | FluentIconBase,
         title: str,
         holderText: str = "",
         content=None,
         parent=None,
-        button_text: Optional[str] = None,
+        button_text: str | None = None,
     ):
         super().__init__(
             icon,
@@ -139,40 +135,42 @@ class MirrorCdkLineEditCard(LineEditCard):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._refresh_remaining_time)
         self._timer.start()
-        self.lineEdit.textChanged.connect(self._on_line_edit_changed)
+        self._status = None
+        self._expiry = None
         self._refresh_remaining_time()
-        
-    def _on_line_edit_changed(self, text: str):
-        """CDK 更改时重置过期时间并更新提示。"""
-        if cfg.get(cfg.cdk_expired_time) != -1:
-            cfg.set(cfg.cdk_expired_time, -1)
+
+    def show_status(self, status: CdkStatus | None, expiry=None):
+        self._status = status
+        self._expiry = status.expires if status else expiry
         self._refresh_remaining_time()
 
     def _refresh_remaining_time(self):
-        raw = cfg.get(cfg.cdk_expired_time)
-        try:
-            expiry = int(raw)
-        except (TypeError, ValueError):
-            expiry = -1
-
-        prefix = self.tr("Remaining time: ")
+        # Rendering a countdown must never mutate saved settings or credentials.
+        status = self._status
         color = "#9da3ad"
-
-        if expiry == -1:
-            label_text = self.tr("Unknown")
-        else:
-            now = int(time.time())
-            remaining = expiry - now
+        label_text = cdk_message(status) or self.tr("Unknown")
+        if status and status.state not in (
+            CdkState.UNKNOWN,
+            CdkState.UNSET,
+            CdkState.VALID,
+        ):
+            color = "#f03e3e"
+        elif isinstance(self._expiry, int) and self._expiry > 0:
+            remaining = self._expiry - int(time.time())
             if remaining <= 0:
-                cfg.set(cfg.cdk_expired_time, -1)
                 label_text = self.tr("Expired")
                 color = "#f03e3e"
             else:
-                label_text = self._format_remaining_time(remaining)
+                label_text = self.tr("Remaining time: ") + self._format_remaining_time(
+                    remaining
+                )
                 color = self._color_for_remaining(remaining)
+        elif status and status.state == CdkState.VALID:
+            color = "#40c057"
 
         self.bodyLabel.setStyleSheet(f"color: {color};")
-        self.bodyLabel.setText(prefix + label_text)
+        self.bodyLabel.setText(label_text)
+        self.bodyLabel.setToolTip(label_text)
 
     def _format_remaining_time(self, delta_seconds: int) -> str:
         units = (
@@ -194,4 +192,3 @@ class MirrorCdkLineEditCard(LineEditCard):
         if remaining_seconds >= 24 * 3600:
             return "#f59f00"
         return "#f03e3e"
-

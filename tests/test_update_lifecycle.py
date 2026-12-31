@@ -9,9 +9,19 @@ from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication
 from update_case import Worker, complete
 
-from app.desktop.contracts import UpdateOutcome, UpdateResult, UpdateSource
+from app.common.config import cfg
+from app.desktop.contracts import (
+    CdkState,
+    CdkStatus,
+    UpdateKind,
+    UpdateOutcome,
+    UpdateResult,
+    UpdateSource,
+)
+from app.desktop.update_request import prepare_request
+from app.desktop.update_worker import UpdateWorker
 from app.desktop.updates import UpdateService
-from app.utils.update import Update
+from app.utils.release_notes import load_release_notes, release_note_path
 
 
 @pytest.fixture
@@ -29,8 +39,7 @@ def workers(monkeypatch, tmp_path):
         created.append(worker)
         return worker
 
-    monkeypatch.setattr("app.desktop.updates.Update", create)
-    monkeypatch.setattr("app.desktop.updates.MultiResourceUpdate", create)
+    monkeypatch.setattr("app.desktop.updates.UpdateWorker", create)
     yield service, created
     service.begin_shutdown()
     if service.active:
@@ -51,10 +60,10 @@ def test_cancelling_twice_keeps_the_original_worker_until_files_released(
     (worker,) = created
     service.configs.current_config_id = "B"
     service.tasks.interface["version"] = "v2"
-    worker.progress.emit(42, 2**34)
+    worker.transfer(42, 2**34)
     assert progress == [(target, 42, 2**34)]
     assert target.config_id == "A" and target.directory == tmp_path / "data"
-    assert worker.interface["version"] == "v1"
+    assert worker.request.target.version == "v1"
     assert service.cancel(target.operation_id)
     assert not service.cancel(target.operation_id)
     (state,) = service.progress_snapshot
@@ -130,7 +139,7 @@ def test_partial_rollback_marks_affected_directory_only(workers, tmp_path):
 def test_real_worker_cancel_before_start_does_not_download(workers):
     service, _ = workers
     target = service.application(UpdateSource.MANUAL)
-    worker = Update(target, {})
+    worker = UpdateWorker(prepare_request(target, {}))
     network = Mock()
     worker.stop()
     assert worker.result is None
@@ -167,7 +176,7 @@ def test_mixed_queue_survives_rebuilding_a_page_and_late_result(workers, tmp_pat
     complete(first_worker, UpdateOutcome.CURRENT)
     assert len(created) == 2
     current = created[1]
-    current.progress.emit(30, 100)
+    current.transfer(30, 100)
     assert model.bundles["A"].text == "30%"
     page.deleteLater()
     QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
@@ -186,7 +195,7 @@ def test_mixed_queue_survives_rebuilding_a_page_and_late_result(workers, tmp_pat
     assert len(created) == 3
     assert list(rebuilt.bundles) == ["B"]
     assert not rebuilt.cancel(row)
-    current.progress.emit(95, 100)
+    current.transfer(95, 100)
     assert rebuilt.bundles["B"].progress.received == 0
     complete(created[2], UpdateOutcome.APPLIED)
     assert not service.active
@@ -271,8 +280,13 @@ def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypa
     c, _, _ = editor
     _, created = workers
     from app.common.config import cfg
+
     read = cfg.get
-    monkeypatch.setattr(cfg, "get", lambda item: True if item is cfg.multi_resource_adaptation else read(item))
+    monkeypatch.setattr(
+        cfg,
+        "get",
+        lambda item: True if item is cfg.multi_resource_adaptation else read(item),
+    )
     page = BundleInterface(c)
 
     def first_row(widget):
@@ -280,7 +294,7 @@ def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypa
 
     first_row(page).update_button.click()
     (worker,) = created
-    worker.progress.emit(31, 100)
+    worker.transfer(31, 100)
     assert first_row(page).version_label.text() == "31%"
     page.deleteLater()
     QCoreApplication.sendPostedEvents(page, QEvent.Type.DeferredDelete)
@@ -301,15 +315,207 @@ def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypa
 def test_aliases_are_checked_and_updated_once_per_directory(workers, tmp_path):
     service, created = workers
     folder = tmp_path / "a"
-    info = {"name":"original", "version":"v1"}
+    info = {"name": "original", "version": "v1"}
     first = service.bundle(UpdateSource.CHECK, "old", folder, info)
     second = service.bundle(UpdateSource.CHECK, "renamed", folder / ".", info)
     assert first == second
     complete(created[0], UpdateOutcome.AVAILABLE)
     batches = []
     service.batch_finished.connect(batches.append)
-    service.bundles(UpdateSource.MANUAL, [("old",folder,info),("renamed",folder,info)])
+    service.bundles(
+        UpdateSource.MANUAL, [("old", folder, info), ("renamed", folder, info)]
+    )
     complete(created[1], UpdateOutcome.APPLIED)
     assert len(created) == 2
     assert batches[0].skipped == ("renamed",)
     assert not service.active
+
+
+@pytest.fixture
+def settings(workers, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cfg._cfg, "file", tmp_path / "config.json")
+    monkeypatch.setattr(
+        "app.desktop.update_request.crypto_manager.decrypt_payload",
+        lambda value: value.encode(),
+    )
+    values = {
+        cfg.force_github: False,
+        cfg.resource_update_channel: 2,
+        cfg.Mcdk: "original",
+        cfg.cdk_expired_time: -1,
+        cfg.multi_resource_adaptation: False,
+    }
+    old = {key: cfg.get(key) for key in values}
+    for key, value in values.items():
+        cfg.set(key, value, save=False)
+    yield workers
+    for key, value in old.items():
+        cfg.set(key, value, save=False)
+
+
+def test_progress_never_moves_back_to_an_old_attempt(workers):
+    service, created = workers
+    target = service.application(UpdateSource.MANUAL)
+    worker = created[0]
+    worker.transfer(75, 100)
+    worker.transfer(0, 0, attempt=2)
+    worker.transfer(99, 100, attempt=1)
+    (state,) = service.progress_snapshot
+    assert state.attempt == 2 and state.received == state.total == 0
+    worker.transfer(5, 10, attempt=2)
+    assert service.progress_snapshot[0].received == 5
+    assert service.cancel(target.operation_id)
+    worker.transfer(6, 10, attempt=2)
+    assert service.progress_snapshot[0].received == 5
+    complete(worker, UpdateOutcome.CANCELLED)
+
+
+@pytest.mark.parametrize("setting", ["force", "channel", "cdk"])
+def test_settings_change_does_not_merge_or_publish_old_check(
+    settings, tmp_path, setting
+):
+    service, created = settings
+    service.tasks.interface.update(
+        github="https://github.com/test/demo", mirrorchyan_rid="A"
+    )
+    published = []
+    service.completed.connect(published.append)
+    first = service.application(UpdateSource.CHECK)
+    assert first == service.application(UpdateSource.CHECK)
+    old = created[0].request
+    assert old.cdk == "original"
+    if setting == "force":
+        cfg.set(cfg.force_github, True, save=False)
+    elif setting == "channel":
+        cfg.set(cfg.resource_update_channel, 1, save=False)
+    else:
+        cfg.set(cfg.Mcdk, "new", save=False)
+    second = service.application(UpdateSource.CHECK)
+    assert first != second and len(created) == 1
+    status = CdkStatus(old.query.revision, "A", CdkState.VALID, 0, 2000000000)
+    complete(
+        created[0],
+        UpdateOutcome.AVAILABLE,
+        version="v9",
+        release_note="stale",
+        cdk_status=status,
+    )
+    assert published[0].stale
+    assert service.state.cdk("A") is None
+    assert cfg.get(cfg.cdk_expired_time) == -1
+    assert not release_note_path("project", "v9").exists()
+    assert (
+        service.state.version(
+            first.directory,
+            "v1",
+            kind=UpdateKind.PROJECT,
+            interface=service.tasks.interface,
+        )
+        is None
+    )
+    current = created[1].request
+    assert current.cdk == {"force": "", "channel": "original", "cdk": "new"}[setting]
+    assert current.query.channel == ("beta" if setting == "channel" else "stable")
+    complete(created[1], UpdateOutcome.AVAILABLE, version="v2", release_note="fresh")
+    assert not published[-1].stale
+    assert (
+        service.state.version(
+            first.directory,
+            "v1",
+            kind=UpdateKind.PROJECT,
+            interface=service.tasks.interface,
+        ).version
+        == "v2"
+    )
+    assert release_note_path("project", "v2").read_text() == "fresh"
+    assert (
+        service.state.version(
+            first.directory,
+            "v1",
+            kind=UpdateKind.PROJECT,
+            interface={**service.tasks.interface, "mirrorchyan_rid": "other"},
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("order", [("A", "B"), ("B", "A")])
+def test_cdk_status_belongs_to_one_rid_and_revision(settings, tmp_path, order):
+    service, created = settings
+    for name in order:
+        service.bundle(
+            UpdateSource.CHECK,
+            name,
+            tmp_path / name,
+            {"name": name, "mirrorchyan_rid": name},
+        )
+        worker = created[-1]
+        assert worker.request.cdk == "original"
+        status = CdkStatus(
+            worker.request.query.revision,
+            name,
+            CdkState.MISMATCH if name == "A" else CdkState.VALID,
+            7004 if name == "A" else 0,
+            None if name == "A" else 2000000000,
+        )
+        complete(worker, UpdateOutcome.CURRENT, cdk_status=status)
+    assert service.state.cdk("A").state == CdkState.MISMATCH
+    assert service.state.cdk("B").state == CdkState.VALID
+    assert cfg.get(cfg.cdk_expired_time) == 2000000000
+    cfg.set(cfg.Mcdk, "another")
+    assert cfg.get(cfg.cdk_expired_time) == -1
+    assert service.state.cdk("A") is service.state.cdk("B") is None
+
+
+def test_mixed_batch_uses_frozen_settings_and_ignores_display_cache(settings, tmp_path):
+    service, created = settings
+    items = entries(tmp_path)
+    items[0][2]["mirrorchyan_rid"] = "A"
+    items[1][2]["github"] = "https://github.com/test/demo"
+    for entry in items:
+        service.bundle(UpdateSource.CHECK, *entry)
+        complete(created[-1], UpdateOutcome.CURRENT, version="v1")
+    service.bundles(UpdateSource.MANUAL, items)
+    assert len(service.active) == 2
+    assert created[-1].request.cdk == "original"
+    cfg.set(cfg.force_github, True, save=False)
+    complete(created[-1], UpdateOutcome.FAILED)
+    assert created[-1].target.name == "B"
+    assert not created[-1].request.query.force_github
+    assert not created[-1].request.cdk
+    complete(created[-1], UpdateOutcome.CURRENT)
+    service.bundles(UpdateSource.MANUAL, items)
+    assert created[-1].request.query.force_github
+    assert not created[-1].request.cdk
+
+
+def test_application_and_project_notes_are_separate_and_read_legacy(settings):
+    service, created = settings
+    cfg.set(cfg.multi_resource_adaptation, True, save=False)
+    target = service.application(UpdateSource.CHECK)
+    assert target.kind == UpdateKind.APPLICATION and target.project == "MFW-PyQt6"
+    old = release_note_path("MFW_CFA", "v0")
+    old.parent.mkdir(parents=True)
+    old.write_text("legacy")
+    complete(
+        created[-1], UpdateOutcome.CURRENT, version=target.version, release_note="fresh"
+    )
+    assert load_release_notes("MFW-PyQt6") == {target.version: "fresh", "v0": "legacy"}
+    service.application(UpdateSource.CHECK)
+    complete(
+        created[-1],
+        UpdateOutcome.CURRENT,
+        version=target.version,
+        release_note="different",
+    )
+    assert release_note_path(target.project, target.version).read_text() == "fresh"
+    cfg.set(cfg.multi_resource_adaptation, False, save=False)
+    target = service.application(UpdateSource.CHECK)
+    complete(
+        created[-1],
+        UpdateOutcome.CURRENT,
+        version=target.version,
+        release_note="project",
+    )
+    assert load_release_notes(target.project) == {"v1": "project"}

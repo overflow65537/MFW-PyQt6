@@ -25,14 +25,17 @@ class UpdateSettings(SettingCardGroup):
             QCoreApplication.translate("SettingInterface", "Update"), parent
         )
         self._service_coordinator = services
+        self._updates = services.updates.state
+        self._loaded_revision = None
 
         self.MirrorCard = MirrorCdkLineEditCard(
             icon=FIF.APPLICATION,
             title=QCoreApplication.translate("SettingInterface", "mirrorchyan CDK"),
             content=QCoreApplication.translate(
-                "SettingInterface", "Enter mirrorchyan CDK for stable update path"
+                "SettingInterface",
+                "Optional. Use MirrorChyan for downloads and check CDK status when checking for updates.",
             ),
-            holderText=self._get_mirror_holder_text(),
+            holderText="",
             button_text=QCoreApplication.translate("SettingInterface", "About Mirror"),
             parent=self,
         )
@@ -67,7 +70,8 @@ class UpdateSettings(SettingCardGroup):
             FIF.UPDATE,
             QCoreApplication.translate("SettingInterface", "Force use GitHub"),
             QCoreApplication.translate(
-                "SettingInterface", "Force use GitHub for resource update"
+                "SettingInterface",
+                "Skip MirrorChyan for all update checks and downloads.",
             ),
             configItem=cfg.force_github,
             parent=self,
@@ -79,7 +83,7 @@ class UpdateSettings(SettingCardGroup):
             title=QCoreApplication.translate("SettingInterface", "Reset resource"),
             content=QCoreApplication.translate(
                 "SettingInterface",
-                "Redownload resource package without version/tag check",
+                "Download the full package again, even if the current version is up to date.",
             ),
             parent=self,
         )
@@ -127,6 +131,8 @@ class UpdateSettings(SettingCardGroup):
         self.addSettingCard(self.github_api_key_card)
         self.addSettingCard(self.proxy)
 
+        self._updates.cdk_changed.connect(self._configure_mirror_card)
+        cfg.force_github.valueChanged.connect(self._configure_mirror_card)
         services.view_signals.config_changed.connect(self.refresh)
         services.view_signals.resources_enabled.connect(self.refresh)
         self.refresh()
@@ -162,24 +168,47 @@ class UpdateSettings(SettingCardGroup):
         cfg.set(self._proxy_item(), value)
 
     def _configure_mirror_card(self):
-        """根据接口能力打开/关闭 mirror CDK 文本域。"""
         metadata = self.interface_data or {}
-        mirror_supported = bool(metadata.get("mirrorchyan_rid"))
-        if mirror_supported:
-            self.MirrorCard.setContent(
+        rid = metadata.get("mirrorchyan_rid")
+        rid = rid.strip() if isinstance(rid, str) else ""
+        if cfg.get(cfg.multi_resource_adaptation) and not rid:
+            rid = "MFW-PyQt6"
+        forced = cfg.get(cfg.force_github)
+        enabled = bool(rid) and not forced
+        card = self.MirrorCard
+        card.lineEdit.setEnabled(enabled)
+        card.bodyLabel.setVisible(enabled)
+        if not enabled:
+            self._loaded_revision = None
+            with QSignalBlocker(card.lineEdit):
+                card.lineEdit.clear()
+            card.setContent(
                 QCoreApplication.translate(
-                    "SettingInterface", "Enter mirrorchyan CDK for stable update path"
+                    "SettingInterface",
+                    "MirrorChyan is disabled while GitHub is forced.",
                 )
-            )
-            self.MirrorCard.lineEdit.setEnabled(True)
-        else:
-            self.MirrorCard.setContent(
-                QCoreApplication.translate(
+                if forced
+                else QCoreApplication.translate(
                     "SettingInterface",
                     "Resource does not support Mirrorchyan, right-click about mirror to unlock input",
                 )
             )
-            self.MirrorCard.lineEdit.setEnabled(False)
+            return
+        if self._loaded_revision != self._updates.revision:
+            self._loaded_revision = self._updates.revision
+            with QSignalBlocker(card.lineEdit):
+                value = self._get_mirror_holder_text()
+                if value != card.lineEdit.text():
+                    card.lineEdit.setText(value)
+        card.setContent(
+            QCoreApplication.translate(
+                "SettingInterface",
+                "Optional. Use MirrorChyan for downloads and check CDK status when checking for updates.",
+            )
+        )
+        status = self._updates.cdk(rid)
+        expiry = cfg.get(cfg.cdk_expired_time) if card.lineEdit.text() else None
+        card.show_status(status, expiry)
 
     def _get_mirror_holder_text(self) -> str:
         encrypted = cfg.get(cfg.Mcdk)
@@ -193,8 +222,8 @@ class UpdateSettings(SettingCardGroup):
             elif isinstance(decrypted, memoryview):
                 return bytes(decrypted).decode("utf-8", errors="ignore")
             return str(decrypted)
-        except (OSError, ValueError, TypeError, InvalidToken) as exc:
-            logger.warning("解密 Mirror CDK 失败: %s", exc)
+        except (OSError, ValueError, TypeError, InvalidToken):
+            logger.warning("解密 Mirror CDK 失败")
             signalBus.info_bar_requested.emit(
                 "warning",
                 QCoreApplication.translate(
@@ -205,38 +234,21 @@ class UpdateSettings(SettingCardGroup):
             return ""
 
     def _onMirrorCardChange(self):
-        """处理 Mirror CDK 输入变化，检查并删除行尾空格后保存。"""
-        current_text = self.MirrorCard.lineEdit.text()
-
-        # 检查行尾是否有空格，如果有则删除
-        if current_text and current_text.rstrip() != current_text:
-            # 删除行尾空格
-            cleaned_text = current_text.rstrip()
-            # 更新输入框内容（不触发信号，避免循环）
-            self.MirrorCard.lineEdit.blockSignals(True)
-            self.MirrorCard.lineEdit.setText(cleaned_text)
-            self.MirrorCard.lineEdit.blockSignals(False)
-            current_text = cleaned_text
-
-        # 保存配置
+        edit = self.MirrorCard.lineEdit
+        value = edit.text().strip()
+        if edit.text() != value:
+            with QSignalBlocker(edit):
+                edit.setText(value)
         try:
-            encrypted = crypto_manager.encrypt_payload(current_text)
-            encrypted_value = (
-                encrypted.decode("utf-8", errors="ignore")
-                if isinstance(encrypted, bytes)
-                else str(encrypted)
-            )
-            cfg.set(cfg.Mcdk, encrypted_value)
-            logger.info("Mirror CDK 已保存")
+            cfg.set(cfg.Mcdk, crypto_manager.encrypt_text(value) if value else "")
         except (OSError, ValueError, TypeError, InvalidToken) as exc:
-            logger.error("加密 Mirror CDK 失败: %s", exc)
+            logger.error("保存 Mirror CDK 失败")
             signalBus.info_bar_requested.emit(
                 "error",
                 QCoreApplication.translate(
                     "SettingInterface", "Failed to save Mirror CDK: {}"
-                ).format(str(exc)),
+                ).format(type(exc).__name__),
             )
-            return
 
     def _get_github_api_key_text(self) -> str:
         """读取 GitHub 令牌，兼容历史明文并在可行时迁移为密文。"""
@@ -249,8 +261,8 @@ class UpdateSettings(SettingCardGroup):
                 stored_value,
                 fallback_to_plaintext=True,
             ).strip()
-        except (OSError, ValueError, TypeError, InvalidToken) as exc:
-            logger.warning("读取 GitHub API Key 失败: %s", exc)
+        except (OSError, ValueError, TypeError, InvalidToken):
+            logger.warning("读取 GitHub API Key 失败")
             signalBus.info_bar_requested.emit(
                 "warning",
                 QCoreApplication.translate(
@@ -278,12 +290,12 @@ class UpdateSettings(SettingCardGroup):
         try:
             cfg.set(cfg.github_api_key, crypto_manager.encrypt_text(token_text))
         except (OSError, ValueError, TypeError, InvalidToken) as exc:
-            logger.error("加密 GitHub API Key 失败: %s", exc)
+            logger.error("加密 GitHub API Key 失败")
             signalBus.info_bar_requested.emit(
                 "error",
                 QCoreApplication.translate(
                     "SettingInterface", "Failed to save GitHub token: {}."
-                ).format(str(exc)),
+                ).format(type(exc).__name__),
             )
 
     def _apply_resource_auto_update_policy(self) -> None:

@@ -2909,6 +2909,41 @@ Supported controllers in the current resource: {controllers}</source>
             <source>Less than a second</source>
             <translation>1秒未満</translation>
         </message>
+        <message>
+            <location filename="../presentation/updates.py" line="102" />
+            <source>CDK available</source>
+            <translation>CDK は利用可能です</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="95" />
+            <source>Cannot read CDK</source>
+            <translation>CDK を読み取れません</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="82" />
+            <source>Invalid CDK</source>
+            <translation>無効な CDK</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="85" />
+            <source>Daily download limit reached</source>
+            <translation>本日のダウンロード上限に達しました</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="92" />
+            <source>CDK blocked</source>
+            <translation>CDK は利用停止中です</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="99" />
+            <source>No CDK configured</source>
+            <translation>CDK 未設定</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="89" />
+            <source>CDK does not cover {rid}</source>
+            <translation>{rid} はこの CDK の対象外です</translation>
+        </message>
     </context>
     <context>
         <name>MonitorDialog</name>
@@ -5470,6 +5505,26 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>User cancelled</source>
             <translation>ユーザーがキャンセルしました</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="74" />
+            <source>Skip MirrorChyan for all update checks and downloads.</source>
+            <translation>更新の確認とダウンロードの両方で MirrorChyan を使用しません。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="36" />
+            <source>Optional. Use MirrorChyan for downloads and check CDK status when checking for updates.</source>
+            <translation>任意。入力すると MirrorChyan から優先的にダウンロードし、更新確認時に CDK の状態も取得します。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="86" />
+            <source>Download the full package again, even if the current version is up to date.</source>
+            <translation>最新バージョンでも完全版パッケージを再ダウンロードして再インストールします。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="188" />
+            <source>MirrorChyan is disabled while GitHub is forced.</source>
+            <translation>GitHub の強制使用中は MirrorChyan が無効になります。</translation>
+        </message>
     </context>
     <context>
         <name>RunRuleConfigWidget</name>
@@ -7641,6 +7696,16 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Unable to reload {path}: {error}</source>
             <translation>{path} を再読み込みできませんでした（{error}）</translation>
         </message>
+        <message>
+            <location filename="../desktop/updates.py" line="447" />
+            <source>Already up to date.</source>
+            <translation>すでに最新バージョンです。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="449" />
+            <source>Download complete</source>
+            <translation>ダウンロード完了</translation>
+        </message>
     </context>
     <context>
         <name>BundleViewModel</name>
@@ -7676,6 +7741,16 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../presentation/updates.py" line="56" />
             <source>Updating...</source>
             <translation>更新中…</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="61" />
+            <source>Verifying package...</source>
+            <translation>パッケージを検証中…</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="63" />
+            <source>Preparing installation...</source>
+            <translation>インストールを準備中…</translation>
         </message>
     </context>
     <context>
@@ -8183,6 +8258,14 @@ Supported controllers in the current resource: {controllers}</source>
             <location filename="../view/test_interface/test_interface.py" line="94" />
             <source>Could not switch to {0}.</source>
             <translation>「{0}」に切り替えられませんでした</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateWorker</name>
+        <message>
+            <location filename="../desktop/update_worker.py" line="44" />
+            <source>Failed to update</source>
+            <translation>更新に失敗しました</translation>
         </message>
     </context>
 </TS>

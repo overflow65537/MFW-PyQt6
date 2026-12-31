@@ -5,6 +5,8 @@ from enum import StrEnum
 from pathlib import Path
 
 from app.update.models import (
+    CdkState,
+    CdkStatus,
     UpdateBatch,
     UpdateKind,
     UpdateOutcome,
@@ -13,8 +15,13 @@ from app.update.models import (
     UpdateSource,
     UpdateTarget,
 )
+from app.update.models import (
+    Stage as UpdateStage,
+)
 
 __all__ = [
+    "CdkState",
+    "CdkStatus",
     "ConfigTemplate",
     "ControllerProfile",
     "EditorTarget",
@@ -29,6 +36,7 @@ __all__ = [
     "UpdateProgress",
     "UpdateResult",
     "UpdateSource",
+    "UpdateStage",
     "UpdateTarget",
 ]
 
