@@ -22,30 +22,44 @@ MFW-ChainFlow Assistant 更新单元
 作者:overflow65537
 """
 
-from PySide6.QtCore import QThread, SignalInstance, Signal
-from time import perf_counter
-import requests
-from requests import Response, HTTPError
-import jsonc
 import os
+import platform
 import shutil
 import sys
 import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
-from typing import Any, Callable, Dict, Literal, Optional, TYPE_CHECKING, cast
+from time import perf_counter
+from typing import Any, Callable, Dict, Literal, Optional
 
-import platform
+import jsonc
+import requests
+from PySide6.QtCore import QThread, Signal, SignalInstance
+from requests import HTTPError, Response
 
-if TYPE_CHECKING:
-    from app.desktop.coordinator import ServiceCoordinator
-
-from app.utils.logger import logger
-from app.common.config import cfg, Config
+from app.common.config import Config, cfg
 from app.core.config.locks import ConfigBusy, bundle_lock
+from app.desktop.contracts import (
+    UpdateKind,
+    UpdateOutcome,
+    UpdateResult,
+    UpdateSource,
+    UpdateTarget,
+)
+from app.utils.archive_seven import (
+    extract_7z_filtered_tree,
+    import_py7zr,
+    path_readable_by_py7zr,
+)
 from app.utils.crypto import crypto_manager
-from app.utils.release_notes import ensure_release_note
+from app.utils.local_update import (
+    Staging,
+    handoff,
+    path_is_zip_backed_archive,
+    stage_local_update_package,
+    validate_archive,
+)
+from app.utils.logger import logger
 from app.utils.network_error_helper import (
     NetworkErrorInfo,
     normalize_download_error,
@@ -53,17 +67,7 @@ from app.utils.network_error_helper import (
     normalize_mirror_business_error,
     normalize_network_error,
 )
-from app.common.signal_bus import signalBus
-from app.desktop.coordinator import ServiceCoordinator
-from app.utils.archive_seven import (
-    extract_7z_filtered_tree,
-    import_py7zr,
-    path_readable_by_py7zr,
-)
-from app.utils.local_update import (
-    path_is_zip_backed_archive,
-    write_local_update_metadata,
-)
+from app.utils.release_notes import ensure_release_note
 from hotfix_extract import (
     CFA_SETTING_FILENAME,
     LEGACY_UPDATE_FLAG_FILENAME,
@@ -127,7 +131,6 @@ def collect_hotfix_resource_dirs(
 
 # region 更新
 class BaseUpdate(QThread):
-    service_coordinator: Optional[ServiceCoordinator]
     bundle_path: str | None = None
     stop_flag = False
     channel_map = {0: "stable", 1: "beta", 2: "alpha"}
@@ -253,7 +256,7 @@ class BaseUpdate(QThread):
                 final_path.unlink()
             return None, error_message
         finally:
-            if response:
+            if response is not None:
                 response.close()
 
     def extract_archive(
@@ -407,6 +410,8 @@ class BaseUpdate(QThread):
     ) -> tuple[str, ...] | None:
         for member in members:
             member_path = PurePosixPath(member)
+            if member_path.is_absolute() or ".." in member_path.parts or "\\" in member:
+                raise ValueError("Invalid archive path")
             if member_path.name.lower() in interface_names:
                 return normalize(member_path.parent.parts)
         return None
@@ -428,7 +433,12 @@ class BaseUpdate(QThread):
                 and member_parts[: len(interface_dir_parts)] != interface_dir_parts
             ):
                 continue
-            archive.extract(member, extract_to_path)
+            if isinstance(archive, tarfile.TarFile):
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError("Unsupported archive entry")
+                archive.extract(member, extract_to_path, filter="data")
+            else:
+                archive.extract(member, extract_to_path)
 
     def _resolve_final_root(
         self, extract_to_path: Path, interface_dir_parts: tuple[str, ...] | None
@@ -483,60 +493,6 @@ class BaseUpdate(QThread):
                 candidate_dir.rmdir()
         except Exception as cleanup_error:
             logger.debug(f"清理临时目录失败 {candidate_dir}: {cleanup_error}")
-
-    def move_files(self, src, dst):
-        """
-        移动文件或文件夹。
-        移动 src 到 dst。
-
-        """
-        try:
-            shutil.copytree(src, dst, dirs_exist_ok=True)
-            return True
-        except Exception:
-            logger.exception(f"移动文件时出错{src} -> {dst}")
-            return False
-
-    def _cleanup_update_artifacts(
-        self, download_dir: Path, zip_file_path: Path
-    ) -> None:
-        metadata_path = download_dir / "update_metadata.json"
-        for path in (metadata_path, zip_file_path):
-            try:
-                if path.exists():
-                    path.unlink()
-                    logger.info("[步骤5] 清理更新数据: %s", path)
-            except Exception as err:
-                logger.debug("[步骤5] 清理更新数据失败: %s -> %s", path, err)
-
-    def _write_update_metadata(
-        self,
-        download_dir: Path,
-        source: str,
-        mode: str,
-        version: str | None,
-        attempts: int,
-        package_name: str,
-    ) -> None:
-        try:
-            metadata_path = write_local_update_metadata(
-                download_dir,
-                source=source,
-                mode=mode,
-                version=version,
-                attempts=attempts,
-                package_name=package_name,
-            )
-            logger.info("已写入更新元数据: %s", metadata_path)
-        except Exception as exc:
-            logger.warning("记录更新元数据失败: %s", exc)
-
-    def remove_temp_files(self, *paths):
-        for path in paths:
-            if os.path.isdir(path):
-                shutil.rmtree(path)
-            elif os.path.isfile(path):
-                os.remove(path)
 
     def Mirror_ckd(self) -> str:
         try:
@@ -684,9 +640,7 @@ class BaseUpdate(QThread):
         code = mirror_data.get("code")
         mirror_msg = str(mirror_data.get("msg", ""))
         if isinstance(code, int) and code not in [None, 0]:
-            info = normalize_mirror_business_error(
-                code, fallback_to_github=True
-            )
+            info = normalize_mirror_business_error(code, fallback_to_github=True)
             logger.warning("更新检查失败: %s (%s)", mirror_msg, info.log_message)
             if code in (7001, 7002, 7003, 7004):
                 mirror_data.update(
@@ -704,7 +658,7 @@ class BaseUpdate(QThread):
         data: dict[str, Any] = mirror_data.get("data", {})
         cdk_expired_time = data.get("cdk_expired_time")
         if isinstance(cdk_expired_time, int) and cdk_expired_time > 0:
-            cfg.set(cfg.cdk_expired_time, cdk_expired_time)
+            self.cdk_expiry = cdk_expired_time
         if data is not None and data.get("version_name") == version:
             # 把 data 一并带出去：检查结果虽然是 no_need，但这份响应里的
             # release_note 仍是最新版本的正文，本地没有日志时可以直接复用。
@@ -732,9 +686,9 @@ class BaseUpdate(QThread):
 
             if "message" in update_dict and isinstance(update_dict["message"], str):
                 api_message = str(update_dict["message"])
-                error_msg = self.tr(
-                    "GitHub API returned an error: {message}"
-                ).format(message=api_message)
+                error_msg = self.tr("GitHub API returned an error: {message}").format(
+                    message=api_message
+                )
                 error_msg = f"{error_msg} (API)"
                 logger.error(error_msg)
                 return {"status": "failed", "msg": error_msg}
@@ -763,66 +717,9 @@ class BaseUpdate(QThread):
                 ),
             }
         except Exception as e:
-            info = normalize_network_error(
-                e, source="github", context_label="GitHub"
-            )
+            info = normalize_network_error(e, source="github", context_label="GitHub")
             logger.exception(info.log_message)
             return {"status": "failed", "msg": info.user_message}
-
-    def clear_change(self, target_path):
-        # 清理旧文件
-        bundle_path = self.bundle_path
-        if not bundle_path:
-            logger.error("无法获取 bundle 路径，无法执行清理操作")
-            return {
-                "status": "failed_info",
-                "msg": "Bundle path not found",
-            }
-
-        change_data_path = os.path.join(target_path, "changes.json")
-        try:
-            if os.path.exists(change_data_path):
-
-                change_data = self._read_config(change_data_path).get("deleted", [])
-                logger.info(f"需要清理 {len(change_data)} 个文件")
-
-                for file in change_data:
-                    if "install" in file[:10]:
-                        file_path = file.replace("install", bundle_path, 1)
-                    elif "resource" in file[:10]:
-                        file_path = file.replace(
-                            "resource", f"{bundle_path}/resource", 1
-                        )
-                    else:
-                        logger.error(f"未知文件格式: {file}")
-                        continue
-
-                    logger.debug(f"尝试删除: {file_path}")
-                    if os.path.exists(file_path):
-                        try:
-                            if os.path.isdir(file_path):
-                                shutil.rmtree(file_path)
-                            else:
-                                os.remove(file_path)
-                        except Exception as e:
-                            logger.error(f"删除失败 [{file_path}]: {str(e)}")
-            else:
-                logger.warning("未找到 changes.json 文件,执行全部清理")
-                shutil.rmtree(bundle_path)
-
-        except Exception:
-            logger.exception("清理旧文件时发生错误")
-            return {
-                "status": "failed_info",
-                "msg": self.tr("Failed to clean up temporary files"),
-            }
-
-    @staticmethod
-    def _resolve_bundle_base(bundle_path: str | Path) -> Path:
-        base = Path(bundle_path)
-        if not base.is_absolute():
-            base = Path.cwd() / base
-        return base.resolve()
 
     def _read_local_update_flag(self) -> str | None:
         bundle_path = self.bundle_path
@@ -862,7 +759,7 @@ class BaseUpdate(QThread):
             logger.error("远端 %s 获取失败 (%s): %s", CFA_SETTING_FILENAME, url, exc)
             return None
         finally:
-            if response:
+            if response is not None:
                 response.close()
 
     def _try_fetch_remote_legacy_update_flag(self, url: str) -> str | None:
@@ -877,9 +774,7 @@ class BaseUpdate(QThread):
         except HTTPError as exc:
             status = exc.response.status_code if exc.response else None
             if status == 404:
-                logger.debug(
-                    "远端 %s 不存在 (%s)", LEGACY_UPDATE_FLAG_FILENAME, url
-                )
+                logger.debug("远端 %s 不存在 (%s)", LEGACY_UPDATE_FLAG_FILENAME, url)
                 return None
             logger.error(
                 "远端 %s 获取失败 (%s): %s", LEGACY_UPDATE_FLAG_FILENAME, url, exc
@@ -891,7 +786,7 @@ class BaseUpdate(QThread):
             )
             return None
         finally:
-            if response:
+            if response is not None:
                 response.close()
 
     def _fetch_remote_update_setting(
@@ -965,59 +860,35 @@ class BaseUpdate(QThread):
 
 
 class Update(BaseUpdate):
-
     FORCE_FULL_DOWNLOAD_VERSION = "v0.0.1"
 
-    # 当以“仅检查更新”模式运行时，用于在检查完成后返回结果
-    check_result_ready = Signal(dict)
+    progress = Signal(object, object)
+    notice = Signal(str, str)
+    reported = Signal(object)
+    released = Signal()
 
     def __init__(
-        self,
-        service_coordinator: Optional[ServiceCoordinator],
-        stop_signal: SignalInstance,
-        progress_signal: SignalInstance,
-        info_bar_signal: SignalInstance,
-        interface: dict[str, Any],
-        force_full_download: bool = False,
-        *,
-        bundle_path: str | None = None,
-        check_only: bool = False,
-        suppress_info_bar: bool = False,
+        self, target: UpdateTarget, interface: dict[str, Any], *, quiet: bool = False
     ):
-        """
-        更新器核心对象。
-
-        - 正常模式（check_only=False）: 调用 start()/run() 会执行完整更新流程。
-        - 仅检查模式（check_only=True）: 调用 start()/run() 只会检查是否有更新，
-          不会下载或应用更新，结果通过 check_result_ready 信号返回。
-
-        Args:
-            service_coordinator: 服务协调器（可选，用于获取 bundle 路径等）
-            stop_signal: 停止信号
-            progress_signal: 进度信号
-            info_bar_signal: 信息栏信号
-            interface: 接口配置字典，包含项目信息（name, version, github/url, mirrorchyan_rid 等）
-            force_full_download: 是否强制完整下载
-            bundle_path: 与 interface 一起确定的目标目录。仅检查时可省略。
-            check_only: 是否仅检查更新
-            suppress_info_bar: 是否抑制 InfoBar（批量更新时由上层汇总提示）
-        """
         super().__init__()
-        self.service_coordinator = service_coordinator
-        self.stop_signal = stop_signal
-        self.progress_signal = progress_signal
-        self.info_bar_signal = info_bar_signal
-        self.force_full_download = force_full_download
-        self.bundle_path = bundle_path
-        self.check_only = check_only
-        self.suppress_info_bar = suppress_info_bar
+        self.stop_flag = False
+        self.cdk_expiry = None
+        self.target = target
+        self.local_package: Path | None = None
+        self.result: UpdateResult | None = None
+        self.files_released = False
+        self.recovery: Path | None = None
+        self.force_full_download = target.source == UpdateSource.RESET
+        self.bundle_path = str(target.directory)
+        self.check_only = target.source == UpdateSource.CHECK
+        self.suppress_info_bar = quiet
         self._last_check_error: str | None = None
         self._check_no_update: bool = False
 
         # 从 interface 中获取参数
         self.interface = interface or {}
         self.project_name = self.interface.get("name", "")
-        self.current_version = self.interface.get("version", "v1.0.0")
+        self.current_version = str(self.interface.get("version") or "v1.0.0")
         if not self.current_version.startswith("v"):
             self.current_version = "v" + self.current_version
         self.url = self.interface.get("github", self.interface.get("url", ""))
@@ -1039,10 +910,7 @@ class Update(BaseUpdate):
         self.latest_update_version = self.current_version
         self.download_url: str | None = None
         self.release_note: str = ""
-        self.download_attempts: int = 0
         self.version_name: str | None = None
-        # 防止重复运行的标记
-        self._is_running: bool = False
 
     def _begin_check_state(self) -> None:
         self._last_check_error = None
@@ -1059,12 +927,13 @@ class Update(BaseUpdate):
     def _stop_after_check_failure(self, update_info) -> None:
         """检查阶段未拿到下载地址时，统一只弹出一条错误提示。"""
         if update_info is False and self._check_no_update:
-            self._stop_with_notice(0, "info", self.tr("Already up to date"))
+            self._emit_info_bar("info", self.tr("Already up to date"))
+            self._report(UpdateOutcome.CURRENT)
             return
         if self._last_check_error:
-            self._stop_with_notice(0, "error", self._last_check_error)
+            self._fail(self._last_check_error)
             return
-        self._stop_with_notice(0, "error", self.tr("Download failed"))
+        self._fail(self.tr("Download failed"))
 
     def _normalize_channel(self, value) -> Config.UpdateChannel:
         """Convert stored channel value into a valid UpdateChannel enum."""
@@ -1109,12 +978,9 @@ class Update(BaseUpdate):
         ui_mode=True 时，用于 UI 自更新（版本/资源ID/GitHub 地址与 bundle 资源不同）。
         """
         # 重置运行时状态
-        self.latest_update_version = (
-            cfg.get(cfg.latest_update_version) or self.current_version
-        )
+        self.latest_update_version = self.current_version
         self.download_url = None
         self.release_note = ""
-        self.download_attempts = 0
         self.version_name = None
 
         # 打印本次更新/检查使用的关键上下文信息
@@ -1139,361 +1005,146 @@ class Update(BaseUpdate):
         logger.info("=" * 50)
 
     def run(self):
-        """
-        线程入口。
-
-        - 正常模式: 执行完整更新流程。
-        - 仅检查模式: 只检查是否有更新，并通过 check_result_ready 返回结果。
-        """
-        # 防止多次重复运行（包括误调用 run 或多次 start）
-        if self._is_running:
-            logger.warning("检测到更新线程重复运行请求，本次调用将被忽略")
-            return
-
-        self._is_running = True
-        # 从配置中获取 mirror_cdk
-        self.mirror_cdk = self.Mirror_ckd()
+        """One operation per thread. No file handles or locks escape _execute."""
         try:
-            # 每次运行前按当前配置初始化上下文（包括 interface / 频道 / 版本 等）
-            self._init_run_context()
-            if self.check_only and not cfg.get(cfg.multi_resource_adaptation):
-                logger.info("以仅检查模式运行更新器（check_only=True）")
-                self._run_check_only()
-            elif self.check_only:
-                logger.info("以仅检查模式运行更新器（check_only=True）")
-                self._run_check_only()
-            elif cfg.get(cfg.multi_resource_adaptation):
-                logger.info("运行UI更新")
-                self._run_ui_update()
-            else:
-                logger.info("以正常模式运行更新器")
-                self._run_normal()
-        finally:
-            self._is_running = False
-
-    def _run_check_only_ui(self) -> None:
-        """
-        仅检查模式UI更新。
-        """
-        logger.info("以仅检查模式运行更新器（check_only=True）")
-        if not self.service_coordinator:
-            logger.warning("service_coordinator 未初始化，无法执行更新检查")
-            self.check_result_ready.emit(
-                {
-                    "enable": False,
-                    "source": "",
-                    "download_url": "",
-                    "release_note": "",
-                    "latest_update_version": "",
-                }
-            )
-            return
-        # fetch_download_url=False 只检查版本/元数据，不解析完整下载资源
-        result = self.check_ui_update(fetch_download_url=False)
-        result_info = result if isinstance(result, dict) else {}
-        result_data: dict = {
-            "enable": bool(result),
-            "source": result_info.get("source", ""),
-            "download_url": result_info.get("url", ""),
-            "release_note": self.release_note or "",
-            "latest_update_version": self.latest_update_version or "",
-        }
-        self.check_result_ready.emit(result_data)
-
-    def _run_check_only(self) -> None:
-        """
-        检查结果通过 `check_result_ready` 信号返回。
-        """
-        logger.info("以仅检查模式运行更新器（check_only=True）")
-        if not self.service_coordinator:
-            logger.warning("service_coordinator 未初始化，无法执行更新检查")
-            self.check_result_ready.emit(
-                {
-                    "enable": False,
-                    "source": "",
-                    "download_url": "",
-                    "release_note": "",
-                    "latest_update_version": "",
-                }
-            )
-            return
-
-        # fetch_download_url=False 只检查版本/元数据，不解析完整下载资源
-        result = self.check_update(fetch_download_url=False)
-        result_info = result if isinstance(result, dict) else {}
-        result_data: dict = {
-            "enable": bool(result),
-            "source": result_info.get("source", ""),
-            "download_url": result_info.get("url", ""),
-            "release_note": self.release_note or "",
-            "latest_update_version": self.latest_update_version or "",
-        }
-        self.check_result_ready.emit(result_data)
-
-    def _run_ui_update(self) -> None:
-        """
-        多资源适配模式 UI 更新。
-        """
-        self.stop_flag = False
-        if not self.service_coordinator:
-            logger.error("service_coordinator 未初始化，无法执行更新")
-            return self._stop_with_notice(0)
-
-        # 步骤1: 检查更新
-        logger.info("[步骤1] 开始检查更新...")
-        self._emit_info_bar("info", self.tr("Checking for updates..."))
-        update_info = self.check_ui_update()
-
-        download_url = update_info.get("url") if isinstance(update_info, dict) else None
-        download_source = (
-            update_info.get("source") if isinstance(update_info, dict) else "unknown"
-        )
-
-        hotfix = (
-            update_info.get("update_type") == "incremental"
-            if isinstance(update_info, dict)
-            else None
-        )
-
-        if not download_url:
-            if update_info is False:
-                logger.info("[步骤1] 当前已是最新版本，无需下载")
-                return self._stop_after_check_failure(update_info)
-            logger.error("[步骤1] 检查完成但未获取到下载地址")
-            return self._stop_after_check_failure(update_info)
-
-        logger.info("[步骤1] 检查完成: 发现新版本 %s", self.latest_update_version)
-        logger.info("[步骤1] 下载来源: %s", download_source)
-        logger.info("[步骤1] 下载地址: %s", str(download_url)[:100])
-
-        self._emit_info_bar("info", self.tr("Preparing to download update..."))
-
-        download_dir = Path.cwd() / "update" / "new_version"
-        download_dir.mkdir(parents=True, exist_ok=True)
-        if not download_url:
-            logger.error("[步骤2] 未设置下载地址，无法执行下载")
-            return self._stop_with_notice(0, "error", self.tr("Download failed"))
-        logger.debug("[步骤2] 保存路径: %s", download_dir)
-
-        logger.info("[步骤3] 开始下载更新包...")
-        logger.debug("[步骤3] 下载地址: %s", download_url)
-        self.download_attempts += 1
-        downloaded_zip_path, download_error = self.download_file(
-            download_url,
-            download_dir,
-            self.progress_signal,
-            use_proxies=self.get_proxy_data(),
-            download_source=cast(
-                Literal["github", "mirror"],
-                download_source if download_source in ("github", "mirror") else "github",
-            ),
-        )
-        if not downloaded_zip_path:
-            if download_error:
-                logger.error("[步骤3] 下载失败: %s", download_error)
-                return self._stop_with_notice(0, "error", download_error)
-            logger.error("[步骤3] 下载失败")
-            return self._stop_with_notice(0, "error", self.tr("Download failed"))
-        zip_file_path = downloaded_zip_path
-        logger.debug("[步骤3] 下载文件: %s", zip_file_path)
-
-        logger.info(
-            "[步骤3] 下载完成，大小: %.2f MB",
-            zip_file_path.stat().st_size / (1024 * 1024),
-        )
-        self._emit_info_bar("success", self.tr("Download complete"))
-
-        mode_label = "hotfix" if hotfix else "full"
-
-        self._write_update_metadata(
-            download_dir,
-            str(download_source),
-            mode_label,
-            str(self.latest_update_version or ""),
-            self.download_attempts,
-            zip_file_path.name,
-        )
-
-        logger.info("[步骤3] 准备重启以进行更新")
-        return self._stop_with_notice(2)
-
-    def _run_normal(self) -> None:
-        """
-        正常更新流程：检查更新、下载更新包并执行热更新/重启流程。
-        """
-        self.stop_flag = False
-
-        try:
-            if not self.service_coordinator:
-                logger.error("service_coordinator 未初始化，无法执行更新")
-                return self._stop_with_notice(0)
-
-            # 步骤1: 检查更新
-            logger.info("[步骤1] 开始检查更新...")
-            self._emit_info_bar("info", self.tr("Checking for updates..."))
-            update_info = self.check_update()
-
-            download_url = (
-                update_info.get("url") if isinstance(update_info, dict) else None
-            )
-            download_source = (
-                update_info.get("source")
-                if isinstance(update_info, dict)
-                else "unknown"
-            )
-
-            hotfix = (
-                update_info.get("update_type") == "incremental"
-                if isinstance(update_info, dict)
-                else None
-            )
-
-            if not download_url:
-                if update_info is False:
-                    logger.info("[步骤1] 当前已是最新版本，无需下载")
-                    return self._stop_after_check_failure(update_info)
-                logger.error("[步骤1] 检查完成但未获取到下载地址")
-                return self._stop_after_check_failure(update_info)
-
-            logger.info("[步骤1] 检查完成: 发现新版本 %s", self.latest_update_version)
-            logger.info("[步骤1] 下载来源: %s", download_source)
-            logger.info("[步骤1] 下载地址: %s", str(download_url)[:100])
-
-            # 步骤2: 检查是否支持热更新
-            if self.force_full_download:
-                logger.info(
-                    "[步骤2] 强制下载模式，跳过 %s/%s/hotfix 检查",
-                    CFA_SETTING_FILENAME,
-                    LEGACY_UPDATE_FLAG_FILENAME,
-                )
-            elif download_source == "github":
-                logger.info("[步骤2] 开始判断Github热更新支持...")
-                cfa_setting_url = self._form_github_url(
-                    self.url, "cfa_setting", str(self.latest_update_version)
-                )
-                legacy_update_flag_url = self._form_github_url(
-                    self.url, "update_flag", str(self.latest_update_version)
-                )
-                if not cfa_setting_url and not legacy_update_flag_url:
-                    logger.info("[步骤2] 无法获取热更新配置 URL，跳过热更新")
-                    return self._stop_with_notice(2)
-
-                logger.debug("[步骤2] %s URL: %s", CFA_SETTING_FILENAME, cfa_setting_url)
-                logger.debug(
-                    "[步骤2] %s URL: %s",
-                    LEGACY_UPDATE_FLAG_FILENAME,
-                    legacy_update_flag_url,
-                )
-
-                # 获取更新标志位判断是否可以热更新
-                hotfix = self.check_for_hotfix(
-                    cfa_setting_url,
-                    legacy_update_flag_url,
-                )
-                logger.info("[步骤2]热更新支持: %s", hotfix)
-                if hotfix and download_source == "github":
-                    download_url = self._form_github_url(
-                        self.url, "hotfix", str(self.latest_update_version)
-                    )
-                    logger.info("[步骤2] 热更新支持，更换下载地址: %s", download_url)
-
-            self._emit_info_bar("info", self.tr("Preparing to download update..."))
-
-            download_dir = Path.cwd() / "update" / "new_version"
-            download_dir.mkdir(parents=True, exist_ok=True)
-            if not download_url:
-                logger.error("[步骤2] 未设置下载地址，无法执行下载")
-                return self._stop_with_notice(0, "error", self.tr("Download failed"))
-            logger.debug("[步骤2] 保存路径: %s", download_dir)
-
-            logger.info("[步骤3] 开始下载更新包...")
-            logger.debug("[步骤3] 下载地址: %s", download_url)
-            self.download_attempts += 1
-            downloaded_zip_path, download_error = self.download_file(
-                download_url,
-                download_dir,
-                self.progress_signal,
-                use_proxies=self.get_proxy_data(),
-                download_source=cast(
-                    Literal["github", "mirror"],
-                    download_source
-                    if download_source in ("github", "mirror")
-                    else "github",
-                ),
-            )
-            if not downloaded_zip_path:
-                if download_error:
-                    logger.error("[步骤3] 下载失败: %s", download_error)
-                    return self._stop_with_notice(0, "error", download_error)
-                logger.error("[步骤3] 下载失败")
-                return self._stop_with_notice(0, "error", self.tr("Download failed"))
-            zip_file_path = downloaded_zip_path
-            logger.debug("[步骤3] 下载文件: %s", zip_file_path)
-
-            logger.info(
-                "[步骤3] 下载完成，大小: %.2f MB",
-                zip_file_path.stat().st_size / (1024 * 1024),
-            )
-            self._emit_info_bar("success", self.tr("Download complete"))
-
-            mode_label = "hotfix" if hotfix else "full"
-
-            self._write_update_metadata(
-                download_dir,
-                str(download_source),
-                mode_label,
-                str(self.latest_update_version or ""),
-                self.download_attempts,
-                zip_file_path.name,
-            )
-
-            if download_source == "mirror":
-                logger.info("[步骤3] 准备重启以进行镜像更新")
-                return self._stop_with_notice(2)
-
-            # 步骤3: 判断是否可以热更新
-            if not hotfix:
-                logger.info("[步骤3] 热更新标志位仍不匹配，转向补丁准备流程")
-                return self._stop_with_notice(2)
-            # 获取 bundle 路径
-            bundle_path = self.bundle_path
-            if not bundle_path:
-                logger.warning("[步骤4] Bundle 配置不存在，跳过热更新")
-                return self._stop_with_notice(2)
-            self._apply_hotfix(Path(bundle_path), zip_file_path, download_dir)
+            if not self._cancelled():
+                self._execute()
         except Exception as exc:
-            logger.exception("更新过程中出现错误: %s", exc)
-            self._stop_with_notice(0, "error", self.tr("Failed to update"))
+            logger.exception("更新失败 %s", self.target.operation_id)
+            if self.target.source == UpdateSource.DROP:
+                self._fail(
+                    self.tr("Failed to prepare local update package: {}").format(
+                        str(exc)
+                    )
+                )
+            else:
+                self._fail(self.tr("Failed to update"))
+        finally:
+            self.files_released = True
+            self.released.emit()
 
-    def _apply_hotfix(self, project_path: Path, archive: Path, download_dir: Path) -> None:
-        """两个更新入口共用同一段互斥区，完成回滚后才允许新的运行读取资源。"""
-        bundle = self._resolve_bundle_base(project_path)
-        try:
-            with (
-                bundle_lock(bundle, update=True),
-                TemporaryDirectory(prefix="mfw-hotfix-", ignore_cleanup_errors=True) as work,
+    def _execute(self):
+        if self.target.source == UpdateSource.DROP:
+            if not self.local_package:
+                raise FileNotFoundError("Missing local update package")
+            if stage_local_update_package(
+                self.local_package,
+                operation_id=self.target.operation_id,
+                cancelled=self._cancelled,
             ):
+                self._emit_info_bar("success", self.tr("Local update package ready"))
+                self._report(UpdateOutcome.RESTART)
+            return
+        check = (
+            self.check_ui_update
+            if self.target.kind == UpdateKind.APPLICATION
+            else self.check_update
+        )
+        self._emit_info_bar("info", self.tr("Checking for updates..."))
+        info = check(fetch_download_url=not self.check_only)
+        if self._cancelled():
+            return
+        if not info or not isinstance(info, dict):
+            self._stop_after_check_failure(info)
+            return
+        if self.check_only:
+            self._report(UpdateOutcome.AVAILABLE)
+            return
+
+        url, hotfix = self._download_target(info)
+        if self._cancelled():
+            return
+        if not url:
+            self._fail(self.tr("Download failed"))
+            return
+        source = "mirror" if info.get("source") == "mirror" else "github"
+        self._emit_info_bar("info", self.tr("Preparing to download update..."))
+        with Staging(self.target.operation_id) as staging:
+            try:
+                package, error = self.download_file(
+                    url,
+                    staging.directory,
+                    self.progress,
+                    use_proxies=self.get_proxy_data(),
+                    download_source=source,
+                )
+                if self._cancelled():
+                    return
+                if not package:
+                    self._fail(error or self.tr("Download failed"))
+                    return
+                if self.target.kind == UpdateKind.BUNDLE or (
+                    self.target.kind == UpdateKind.PROJECT
+                    and hotfix
+                    and source == "github"
+                ):
+                    self._apply_hotfix(package, staging.directory)
+                    return
+                if handoff(
+                    staging,
+                    package,
+                    source=source,
+                    mode="hotfix" if hotfix else "full",
+                    version=self.latest_update_version,
+                    cancelled=self._cancelled,
+                ):
+                    self._emit_info_bar("success", self.tr("Download complete"))
+                    self._report(UpdateOutcome.RESTART)
+            finally:
+                staging.recovery = self.recovery or staging.recovery
+                self.recovery = staging.recovery
+
+    def _download_target(self, info: dict) -> tuple[str | None, bool]:
+        url = info.get("url")
+        if self.force_full_download:
+            return url, False
+        if info.get("source") != "github" or self.target.kind == UpdateKind.APPLICATION:
+            return url, info.get("update_type") == "incremental"
+        version = str(self.latest_update_version)
+        setting = self._form_github_url(self.url, "cfa_setting", version)
+        legacy = self._form_github_url(self.url, "update_flag", version)
+        if (setting or legacy) and self.check_for_hotfix(setting, legacy):
+            return self._form_github_url(self.url, "hotfix", version), True
+        return url, False
+
+    def _apply_hotfix(self, archive: Path, work: Path):
+        """All extraction and backups belong to this operation alone."""
+        bundle = self.target.directory
+        suffix = validate_archive(archive)
+        if suffix not in (".zip", ".tar.gz"):
+            raise ValueError("Unsupported hotfix format")
+        if not archive.name.lower().endswith(suffix):
+            archive = archive.rename(work / ("hotfix" + suffix))
+        if self._cancelled():
+            return
+        try:
+            with bundle_lock(bundle, update=True):
                 self._emit_info_bar("info", self.tr("Applying hotfix..."))
                 root = self.extract_zip(
-                    archive, Path(work) / "staged", classic_archives_only=True
+                    archive, work / "staged", classic_archives_only=True
                 )
-                if not root or not root.is_dir():
-                    return self._stop_with_notice(2)
+                if (
+                    not root
+                    or not root.resolve().is_relative_to(work.resolve())
+                    or not any(
+                        (root / name).is_file()
+                        for name in ("interface.json", "interface.jsonc")
+                    )
+                ):
+                    raise ValueError("Missing hotfix interface")
                 if not extract_agent_folder_from_archive(archive, root):
                     raise RuntimeError("failed to extract agent folder")
-                self._install_hotfix(bundle, root, Path(work) / "backup")
+                if self._cancelled():
+                    return
+                self._install_hotfix(bundle, root, work / "backup")
         except ConfigBusy:
             message = self.tr(
                 "Resource bundle is in use. Stop tasks and previews before updating."
             )
             logger.warning("%s: %s", message, bundle)
-            self._last_check_error = message
-            return self._stop_with_notice(0, "warning", message)
-
-        self._cleanup_update_artifacts(download_dir, archive)
-        self._emit_info_bar("success", self.tr("Update applied successfully"))
-        signalBus.coordinator_reinit_requested.emit()
-        self.stop_signal.emit(1)
+            self._fail(message, "warning")
+            return
+        self._report(UpdateOutcome.APPLIED)
 
     def _install_hotfix(self, bundle: Path, staged: Path, backup: Path) -> None:
         """备份会整体替换的目录及其余覆盖文件，保留未参与更新的本地文件。"""
@@ -1506,16 +1157,26 @@ class Update(BaseUpdate):
         interfaces = [bundle / "interface.jsonc", bundle / "interface.json"]
         targets = set(interfaces)
         targets.update(
-            bundle / path.relative_to(staged) for path in staged.rglob("*") if path.is_file()
+            bundle / path.relative_to(staged)
+            for path in staged.rglob("*")
+            if path.is_file()
         )
         # 目录替换包含其下的全部文件，只备份、恢复一次。
         directories = [
-            d for d in dict.fromkeys(replacements)
+            d
+            for d in dict.fromkeys(replacements)
             if not any(parent in replacements for parent in d.parents)
         ]
-        files = [p for p in targets if not any(p.is_relative_to(d) for d in directories)]
+        files = [
+            p for p in targets if not any(p.is_relative_to(d) for d in directories)
+        ]
         originals = {}
+        reserved = (Path.cwd() / "update").resolve()
         for path in [*directories, *files]:
+            if path.resolve().is_relative_to(reserved) or reserved.is_relative_to(
+                path.resolve()
+            ):
+                raise ValueError(f"Reserved hotfix target: {path}")
             if not path.resolve().is_relative_to(bundle):
                 raise ValueError(f"Invalid hotfix target: {path}")
             if not path.exists():
@@ -1555,10 +1216,9 @@ class Update(BaseUpdate):
                     restore_failed = True
                     logger.exception("恢复热更新文件失败: %s", path)
             if restore_failed and backup.exists():
-                # Keep the original files outside the auto-cleaned staging folder.
-                recovery = backup.parent.with_name(backup.parent.name + "-recovery")
-                backup.rename(recovery)
-                logger.error("热更新回滚未完成，原始文件已保留在 %s", recovery)
+                # Mark the whole staging directory for recovery.
+                self.recovery = backup
+                logger.error("热更新回滚未完成，原始文件已保留在 %s", backup)
             raise
 
     def _persist_release_note_if_missing(self, version: str | None = None) -> None:
@@ -1645,7 +1305,6 @@ class Update(BaseUpdate):
                 else:
                     logger.info("  [检查更新] Mirror: 当前已是最新版本")
                     self.latest_update_version = self.current_version
-                    cfg.set(cfg.latest_update_version, self.latest_update_version)
                     # 本地没有更新日志时，用这次 Mirror 响应里的正文补一份
                     self._persist_release_note_if_missing()
                     self._mark_check_no_update()
@@ -1660,7 +1319,6 @@ class Update(BaseUpdate):
             if mirror_version:
                 self.version_name = mirror_version
                 self.latest_update_version = mirror_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 if not fetch_download_url:
                     # 只需要版本信息就提前返回
                     self._emit_info_bar(
@@ -1710,9 +1368,7 @@ class Update(BaseUpdate):
                 logger.info(
                     "  [检查更新] 因未配置 MirrorChyan 资源ID，直接跳过 Mirror 源"
                 )
-            logger.info(
-                "  [检查更新] 回退到 GitHub 最新版本检查"
-            )
+            logger.info("  [检查更新] 回退到 GitHub 最新版本检查")
 
         # 尝试 GitHub
         logger.info("  [检查更新] 切换到 GitHub 源...")
@@ -1759,7 +1415,6 @@ class Update(BaseUpdate):
             if status == "no_need" and not self.force_full_download:
                 logger.info("  [检查更新] GitHub: 当前已是最新版本")
                 self.latest_update_version = self.current_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 # no_need 时 github_check 也会把 release 正文带回来，直接复用
                 self.release_note = str(github_result.get("body") or "")
                 self._persist_release_note_if_missing()
@@ -1775,7 +1430,6 @@ class Update(BaseUpdate):
 
         if not fetch_download_url:
             self.latest_update_version = str(target_version)
-            cfg.set(cfg.latest_update_version, self.latest_update_version)
             self._emit_info_bar(
                 "info", self.tr("Found update: ") + str(self.latest_update_version)
             )
@@ -1808,7 +1462,6 @@ class Update(BaseUpdate):
         )
         self.download_url = download_url
         self.latest_update_version = str(target_version)
-        cfg.set(cfg.latest_update_version, self.latest_update_version)
         self._emit_info_bar(
             "info", self.tr("Found update: ") + str(self.latest_update_version)
         )
@@ -1854,15 +1507,11 @@ class Update(BaseUpdate):
         否则保持全量等资源场景：含 .7z、Windows 下 exe 及安装包后缀等。
         """
         if zip_tar_github_assets_only:
-            return any(
-                name_lower.endswith(s) for s in (".tar.gz", ".tgz", ".zip")
-            )
+            return any(name_lower.endswith(s) for s in (".tar.gz", ".tgz", ".zip"))
 
         os_type = self.current_os_type
 
-        if any(
-            name_lower.endswith(s) for s in (".tar.gz", ".tgz", ".zip", ".7z")
-        ):
+        if any(name_lower.endswith(s) for s in (".tar.gz", ".tgz", ".zip", ".7z")):
             return True
 
         if os_type == "win" and name_lower.endswith(".exe"):
@@ -2153,7 +1802,6 @@ class Update(BaseUpdate):
             if mirror_status == "no_need":
                 logger.info("  [检查更新] Mirror: 当前已是最新版本")
                 self.latest_update_version = self.current_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 self._mark_check_no_update()
                 return False
             elif mirror_status == "failed_info":
@@ -2166,7 +1814,6 @@ class Update(BaseUpdate):
             if mirror_version:
                 self.version_name = mirror_version
                 self.latest_update_version = mirror_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 if not fetch_download_url:
                     # 只需要版本信息就提前返回
                     self._emit_info_bar(
@@ -2256,7 +1903,6 @@ class Update(BaseUpdate):
             if status == "no_need" and not self.force_full_download:
                 logger.info("  [检查更新] GitHub: 当前已是最新版本")
                 self.latest_update_version = self.current_version
-                cfg.set(cfg.latest_update_version, self.latest_update_version)
                 self._mark_check_no_update()
                 return False
 
@@ -2269,7 +1915,6 @@ class Update(BaseUpdate):
 
         if not fetch_download_url:
             self.latest_update_version = str(target_version)
-            cfg.set(cfg.latest_update_version, self.latest_update_version)
             self._emit_info_bar(
                 "info", self.tr("Found update: ") + str(self.latest_update_version)
             )
@@ -2306,7 +1951,6 @@ class Update(BaseUpdate):
         )
         self.download_url = download_url
         self.latest_update_version = str(target_version)
-        cfg.set(cfg.latest_update_version, self.latest_update_version)
         self._emit_info_bar(
             "info", self.tr("Found update: ") + str(self.latest_update_version)
         )
@@ -2320,24 +1964,38 @@ class Update(BaseUpdate):
         return result_data
 
     def stop(self):
+        # A late request must not turn a committed update into a cancellation.
         self.stop_flag = True
-        self.stop_signal.emit(0)
+
+    def _cancelled(self) -> bool:
+        if not self.stop_flag:
+            return False
+        self._report(UpdateOutcome.CANCELLED, self.tr("User cancelled"))
+        return True
 
     def _emit_info_bar(self, level: str, message: str | None):
-        """向主界面请求显示 InfoBar 提示"""
-        # 在仅检查模式或批量更新抑制模式下不打扰用户界面
-        if self.check_only or self.suppress_info_bar:
-            return
-        if message:
-            self.info_bar_signal.emit(level or "info", message)
+        if not self.check_only and not self.suppress_info_bar and message:
+            self.notice.emit(level or "info", message)
 
-    def _stop_with_notice(
-        self, code: int, level: str | None = None, message: str | None = None
-    ) -> None:
-        """统一处理终止信号和可选的 InfoBar 通知。"""
-        if level and message:
-            self._emit_info_bar(level, message)
-        self.stop_signal.emit(code)
+    def _report(self, outcome: UpdateOutcome, message: str = ""):
+        if self.result is None:
+            self.result = UpdateResult(
+                self.target,
+                outcome,
+                message,
+                self.latest_update_version or "",
+                self.release_note or "",
+                self.recovery,
+            )
+            self.reported.emit(self.result)
+
+    def _fail(self, message: str, level: str = "error"):
+        if self.recovery:
+            message = self.tr(
+                "Recovery incomplete. Original files saved in {path}"
+            ).format(path=self.recovery)
+        self._emit_info_bar(level, message)
+        self._report(UpdateOutcome.FAILED, message)
 
     def _form_github_url(
         self, url: str, mode: str, version: str | None = None
@@ -2384,132 +2042,13 @@ class Update(BaseUpdate):
 
 
 class MultiResourceUpdate(Update):
-    """
-    多资源更新子类，专门用于处理 bundle 的多资源更新。
-    继承自 Update 类，重写 run 方法以使用多资源更新流程。
-    """
+    """单独安装某个资源包。"""
 
-    def run(self):
-        """
-        线程入口，使用多资源更新流程。
-        """
-        # 防止多次重复运行（包括误调用 run 或多次 start）
-        if self._is_running:
-            logger.warning("检测到更新线程重复运行请求，本次调用将被忽略")
-            return
-
-        self._is_running = True
-        try:
-            # 每次运行前按当前配置初始化上下文（包括 interface / 频道 / 版本 等）
-            self._init_run_context()
-            if self.check_only:
-                logger.info("以仅检查模式运行更新器（check_only=True）")
-                self._run_check_only()
-            else:
-                logger.info("以多资源适配模式运行更新器")
-                self._run_multi_resource_update()
-        finally:
-            self._is_running = False
-
-    def _run_multi_resource_update(self) -> None:
-        """
-        多资源适配模式更新流程：检查更新、下载更新包并执行热更新流程。
-        """
-        self.stop_flag = False
-
-        try:
-            if not self.service_coordinator:
-                logger.error("service_coordinator 未初始化，无法执行更新")
-                return self._stop_with_notice(0)
-
-            # 步骤1: 检查更新
-            logger.info("[步骤1] 开始检查更新...")
-            self._emit_info_bar("info", self.tr("Checking for updates..."))
-            update_info = self.check_update()
-
-            download_url = (
-                update_info.get("url") if isinstance(update_info, dict) else None
-            )
-            download_source = (
-                update_info.get("source")
-                if isinstance(update_info, dict)
-                else "unknown"
-            )
-            if download_source == "github" and not self.interface.get(
-                "mirrorchyan_multiplatform", False
-            ):
-                download_url = self._form_github_url(
-                    self.url, "hotfix", str(self.latest_update_version)
-                )
-
-            if not download_url:
-                if update_info is False:
-                    logger.info("[步骤1] 当前已是最新版本，无需下载")
-                    return self._stop_after_check_failure(update_info)
-                logger.error("[步骤1] 检查完成但未获取到下载地址")
-                return self._stop_after_check_failure(update_info)
-
-            logger.info("[步骤1] 检查完成: 发现新版本 %s", self.latest_update_version)
-            logger.info("[步骤1] 下载来源: %s", download_source)
-            logger.info("[步骤1] 下载地址: %s", str(download_url)[:100])
-
-            self._emit_info_bar("info", self.tr("Preparing to download update..."))
-
-            download_dir = Path.cwd() / "update" / "new_version"
-            download_dir.mkdir(parents=True, exist_ok=True)
-            if not download_url:
-                logger.error("[步骤2] 未设置下载地址，无法执行下载")
-                return self._stop_with_notice(0, "error", self.tr("Download failed"))
-            logger.debug("[步骤2] 保存路径: %s", download_dir)
-
-            logger.info("[步骤3] 开始下载更新包...")
-            logger.debug("[步骤3] 下载地址: %s", download_url)
-            self.download_attempts += 1
-            downloaded_zip_path, download_error = self.download_file(
-                download_url,
-                download_dir,
-                self.progress_signal,
-                use_proxies=self.get_proxy_data(),
-                download_source=cast(
-                    Literal["github", "mirror"],
-                    download_source
-                    if download_source in ("github", "mirror")
-                    else "github",
-                ),
-            )
-            if not downloaded_zip_path:
-                if download_error:
-                    logger.error("[步骤3] 下载失败: %s", download_error)
-                    return self._stop_with_notice(0, "error", download_error)
-                logger.error("[步骤3] 下载失败")
-                return self._stop_with_notice(0, "error", self.tr("Download failed"))
-            zip_file_path = downloaded_zip_path
-            logger.debug("[步骤3] 下载文件: %s", zip_file_path)
-
-            logger.info(
-                "[步骤3] 下载完成，大小: %.2f MB",
-                zip_file_path.stat().st_size / (1024 * 1024),
-            )
-            self._emit_info_bar("success", self.tr("Download complete"))
-
-            # 获取 bundle 路径
-            bundle_path = self.bundle_path
-            if not bundle_path:
-                interface_name = str(self.interface.get("name", "") or "").strip()
-                message = self.tr(
-                    "Unable to apply the update because bundle \"{name}\" was not "
-                    "found in the configuration.\n\n"
-                    "The interface.name field may not match the bundle key in "
-                    "multi_config.json. Please verify the bundle settings and try again."
-                ).format(name=interface_name or "?")
-                logger.warning(
-                    "[步骤4] Bundle 配置不存在，跳过热更新: interface.name=%s",
-                    interface_name,
-                )
-                signalBus.focus_modal.emit(message)
-                self._last_check_error = message
-                return self._stop_with_notice(0, "error", message)
-            self._apply_hotfix(Path(bundle_path), zip_file_path, download_dir)
-        except Exception as exc:
-            logger.exception("更新过程中出现错误: %s", exc)
-            self._stop_with_notice(0, "error", self.tr("Failed to update"))
+    def _download_target(self, info: dict) -> tuple[str | None, bool]:
+        if info.get("source") == "github" and not self.interface.get(
+            "mirrorchyan_multiplatform"
+        ):
+            return self._form_github_url(
+                self.url, "hotfix", str(self.latest_update_version)
+            ), True
+        return info.get("url"), True

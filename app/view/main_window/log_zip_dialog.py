@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
-import threading
-from typing import Callable
+from datetime import timedelta
 
-from PySide6.QtCore import Qt, Signal, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -19,83 +16,24 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
-TimeRangeValue = timedelta | None
-
-
-def build_time_cutoff(time_range: TimeRangeValue) -> datetime | None:
-    """根据时间范围选项计算截止时间；None 表示不限制。"""
-    if time_range is None:
-        return None
-    return datetime.now() - time_range
-
-
-@dataclass(slots=True)
-class LogZipOptions:
-    include_maafw_logs: bool = True
-    include_gui_logs: bool = True
-    include_other_text_logs: bool = True
-    include_other_files: bool = True
-    include_on_error_images: bool = True
-    include_vision_images: bool = True
-    include_screenshot_images: bool = True
-    include_other_images: bool = True
-    include_live_images: bool = True
-    maafw_logs_time_range: TimeRangeValue = None
-    gui_logs_time_range: TimeRangeValue = None
-    other_text_logs_time_range: TimeRangeValue = None
-    on_error_time_range: TimeRangeValue = None
-    vision_time_range: TimeRangeValue = None
-    screenshot_time_range: TimeRangeValue = None
-    other_images_time_range: TimeRangeValue = None
-
-    def has_any_selection(self) -> bool:
-        return any(
-            (
-                self.include_maafw_logs,
-                self.include_gui_logs,
-                self.include_other_text_logs,
-                self.include_other_files,
-                self.include_on_error_images,
-                self.include_vision_images,
-                self.include_screenshot_images,
-                self.include_other_images,
-                self.include_live_images,
-            )
-        )
-
-
-@dataclass(slots=True)
-class LogZipPreview:
-    maafw_logs_size: int = 0
-    gui_logs_size: int = 0
-    other_text_logs_size: int = 0
-    other_files_size: int = 0
-    on_error_images_size: int = 0
-    vision_images_size: int = 0
-    screenshot_images_size: int = 0
-    other_images_size: int = 0
-    live_images_size: int = 0
-    total_size: int = 0
+from app.desktop.log_archive import LogZipOptions, LogZipPreview, TimeRangeValue
 
 
 class LogZipDialog(MessageBoxBase):
     startRequested = Signal(object)
     cancelRequested = Signal()
 
-    def __init__(
-        self,
-        parent=None,
-        preview_provider: Callable[[LogZipOptions], LogZipPreview] | None = None,
-    ):
+    previewRequested = Signal(int, object)
+
+    def __init__(self, parent=None):
         super().__init__(parent)
         self._running = False
         self._finished = False
         self._cancel_emitted = False
-        self._preview_provider = preview_provider
         self._preview_request_id = 0
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
-        self._preview_timer.timeout.connect(self._compute_preview_async)
+        self._preview_timer.timeout.connect(self._request_preview)
 
         self.buttonGroup.hide()
         self.widget.setMinimumWidth(560)
@@ -123,10 +61,14 @@ class LogZipDialog(MessageBoxBase):
 
         self.scroll_area = ScrollArea(self)
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self.scroll_area.setFrameShape(self.scroll_area.frameShape().NoFrame)  # type: ignore[attr-defined]
         self.scroll_area.setStyleSheet("background: transparent; border: none;")
-        self.scroll_area.viewport().setStyleSheet("background: transparent; border: none;")
+        self.scroll_area.viewport().setStyleSheet(
+            "background: transparent; border: none;"
+        )
 
         scroll_container = QWidget(self.scroll_area)
         scroll_layout = QVBoxLayout(scroll_container)
@@ -188,8 +130,8 @@ class LogZipDialog(MessageBoxBase):
         self.gui_logs_checkbox, self.gui_logs_combo = self._create_filterable_row(
             self.tr("gui.log"), card
         )
-        self.other_text_logs_checkbox, self.other_text_logs_combo = self._create_filterable_row(
-            self.tr("other .log/.txt"), card
+        self.other_text_logs_checkbox, self.other_text_logs_combo = (
+            self._create_filterable_row(self.tr("other .log/.txt"), card)
         )
 
         for checkbox, combo in (
@@ -228,17 +170,17 @@ class LogZipDialog(MessageBoxBase):
         range_hint.setWordWrap(True)
         layout.addWidget(range_hint)
 
-        self.on_error_images_checkbox, self.on_error_combo = self._create_filterable_row(
-            self.tr("on_error (debug/on_error)"), card
+        self.on_error_images_checkbox, self.on_error_combo = (
+            self._create_filterable_row(self.tr("on_error (debug/on_error)"), card)
         )
         self.vision_images_checkbox, self.vision_combo = self._create_filterable_row(
             self.tr("vision (debug/vision)"), card
         )
-        self.screenshot_images_checkbox, self.screenshot_combo = self._create_filterable_row(
-            self.tr("screenshot (debug/screenshot)"), card
+        self.screenshot_images_checkbox, self.screenshot_combo = (
+            self._create_filterable_row(self.tr("screenshot (debug/screenshot)"), card)
         )
-        self.other_images_checkbox, self.other_images_combo = self._create_filterable_row(
-            self.tr("other .jpg/.png"), card
+        self.other_images_checkbox, self.other_images_combo = (
+            self._create_filterable_row(self.tr("other .jpg/.png"), card)
         )
 
         for checkbox, combo in (
@@ -272,7 +214,9 @@ class LogZipDialog(MessageBoxBase):
 
         return card
 
-    def _create_filterable_row(self, text: str, parent: QWidget) -> tuple[CheckBox, ComboBox]:
+    def _create_filterable_row(
+        self, text: str, parent: QWidget
+    ) -> tuple[CheckBox, ComboBox]:
         checkbox = CheckBox(text, parent)
         checkbox.setChecked(True)
 
@@ -292,61 +236,48 @@ class LogZipDialog(MessageBoxBase):
         combo.addItem(self.tr("within 72 hours"), userData=timedelta(hours=72))
 
     def _refresh_preview(self) -> None:
-        self.total_size_label.setText(self.tr("Selected total size:") + self.tr(" calculating..."))
+        self.total_size_label.setText(
+            self.tr("Selected total size:") + self.tr(" calculating...")
+        )
         self._preview_request_id += 1
         self._preview_timer.start(120)
 
-    def _compute_preview_async(self) -> None:
-        provider = self._preview_provider
-        if provider is None:
-            self.total_size_label.setText(self.tr("Selected total size:") + self._format_size(0))
+    def _request_preview(self):
+        self.previewRequested.emit(self._preview_request_id, self.get_options())
+
+    def show_preview(self, request_id: int, preview: LogZipPreview):
+        if request_id != self._preview_request_id or self._running or self._finished:
             return
-        request_id = self._preview_request_id
-        options = self.get_options()
-
-        def _work():
-            try:
-                preview = provider(options)
-            except Exception:
-                preview = LogZipPreview()
-
-            def _apply():
-                if request_id != self._preview_request_id:
-                    return
-                self.maafw_logs_checkbox.setText(
-                    f"{self.tr('maafw.log (including .bak)')} ({self._format_size(preview.maafw_logs_size)})"
-                )
-                self.gui_logs_checkbox.setText(
-                    f"{self.tr('gui.log')} ({self._format_size(preview.gui_logs_size)})"
-                )
-                self.other_text_logs_checkbox.setText(
-                    f"{self.tr('other .log/.txt')} ({self._format_size(preview.other_text_logs_size)})"
-                )
-                self.live_images_checkbox.setText(
-                    f"{self.tr('live')} ({self._format_size(preview.live_images_size)})"
-                )
-                self.other_files_checkbox.setText(
-                    f"{self.tr('other files')} ({self._format_size(preview.other_files_size)})"
-                )
-                self.on_error_images_checkbox.setText(
-                    f"{self.tr('on_error (debug/on_error)')} ({self._format_size(preview.on_error_images_size)})"
-                )
-                self.vision_images_checkbox.setText(
-                    f"{self.tr('vision (debug/vision)')} ({self._format_size(preview.vision_images_size)})"
-                )
-                self.screenshot_images_checkbox.setText(
-                    f"{self.tr('screenshot (debug/screenshot)')} ({self._format_size(preview.screenshot_images_size)})"
-                )
-                self.other_images_checkbox.setText(
-                    f"{self.tr('other .jpg/.png')} ({self._format_size(preview.other_images_size)})"
-                )
-                self.total_size_label.setText(
-                    self.tr("Selected total size:") + self._format_size(preview.total_size)
-                )
-
-            QTimer.singleShot(0, self, _apply)
-
-        threading.Thread(target=_work, daemon=True).start()
+        self.maafw_logs_checkbox.setText(
+            f"{self.tr('maafw.log (including .bak)')} ({self._format_size(preview.maafw_logs_size)})"
+        )
+        self.gui_logs_checkbox.setText(
+            f"{self.tr('gui.log')} ({self._format_size(preview.gui_logs_size)})"
+        )
+        self.other_text_logs_checkbox.setText(
+            f"{self.tr('other .log/.txt')} ({self._format_size(preview.other_text_logs_size)})"
+        )
+        self.live_images_checkbox.setText(
+            f"{self.tr('live')} ({self._format_size(preview.live_images_size)})"
+        )
+        self.other_files_checkbox.setText(
+            f"{self.tr('other files')} ({self._format_size(preview.other_files_size)})"
+        )
+        self.on_error_images_checkbox.setText(
+            f"{self.tr('on_error (debug/on_error)')} ({self._format_size(preview.on_error_images_size)})"
+        )
+        self.vision_images_checkbox.setText(
+            f"{self.tr('vision (debug/vision)')} ({self._format_size(preview.vision_images_size)})"
+        )
+        self.screenshot_images_checkbox.setText(
+            f"{self.tr('screenshot (debug/screenshot)')} ({self._format_size(preview.screenshot_images_size)})"
+        )
+        self.other_images_checkbox.setText(
+            f"{self.tr('other .jpg/.png')} ({self._format_size(preview.other_images_size)})"
+        )
+        self.total_size_label.setText(
+            self.tr("Selected total size:") + self._format_size(preview.total_size)
+        )
 
     def _format_size(self, size: int) -> str:
         if size < 1024:
@@ -390,7 +321,9 @@ class LogZipDialog(MessageBoxBase):
             include_live_images=self.live_images_checkbox.isChecked(),
             maafw_logs_time_range=self._combo_to_time_range(self.maafw_logs_combo),
             gui_logs_time_range=self._combo_to_time_range(self.gui_logs_combo),
-            other_text_logs_time_range=self._combo_to_time_range(self.other_text_logs_combo),
+            other_text_logs_time_range=self._combo_to_time_range(
+                self.other_text_logs_combo
+            ),
             on_error_time_range=self._combo_to_time_range(self.on_error_combo),
             vision_time_range=self._combo_to_time_range(self.vision_combo),
             screenshot_time_range=self._combo_to_time_range(self.screenshot_combo),
@@ -398,6 +331,7 @@ class LogZipDialog(MessageBoxBase):
         )
 
     def set_running(self, running: bool) -> None:
+        self._preview_timer.stop()
         self._running = running
         self._finished = False if running else self._finished
         self._cancel_emitted = False if running else self._cancel_emitted
@@ -470,6 +404,12 @@ class LogZipDialog(MessageBoxBase):
             self.mark_cancelling()
             return
         self.close()
+
+    def reject(self):
+        if self._running:
+            self._on_cancel_clicked()
+            return
+        super().reject()
 
     def closeEvent(self, event) -> None:
         if self._running:

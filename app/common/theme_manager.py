@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 from qfluentwidgets import setTheme, setThemeColor
 
 from app.common.config import cfg
@@ -28,9 +26,3 @@ def apply_theme_from_config() -> None:
                 setThemeColor(theme_color)
             except Exception as exc:
                 logger.warning("应用主题色失败: %s", exc)
-
-
-def bind_setting_interface_theme(setting_interface: Any) -> None:
-    """绑定设置页中的主题相关控件到 qfluentwidgets 全局主题。"""
-    cfg.themeChanged.connect(setTheme)
-    setting_interface.themeColorCard.colorChanged.connect(setThemeColor)

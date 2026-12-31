@@ -1,11 +1,11 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from app.common.config import cfg
-from app.view.task_interface.components.list_tool_bar_widget import (
-    ConfigListToolBarWidget,
-)
+from app.desktop.contracts import RuntimeSnapshot, RuntimeState
+from app.presentation.task.config_list import ConfigListViewModel
+from app.presentation.task.run_controls import derive_run_controls
 from app.view.task_interface.components.list_widget import ConfigListWidget
 
 
@@ -13,65 +13,37 @@ class MultiInstanceSettingTests(unittest.TestCase):
     def test_multi_instance_defaults_to_disabled(self):
         self.assertFalse(cfg.multi_instance_enabled.defaultValue)
 
-    def test_running_runtime_locks_configuration_list_when_disabled(self):
-        harness = SimpleNamespace(
-            _runtime_running=True,
-            service_coordinator=SimpleNamespace(
-                get_running_config_ids=lambda: ["config-a"]
-            ),
-            set_locked=Mock(),
-        )
-
-        with patch(
-            "app.view.task_interface.components.list_tool_bar_widget.cfg.get",
-            return_value=False,
-        ):
-            ConfigListToolBarWidget._refresh_runtime_lock(harness)
-
-        harness.set_locked.assert_called_once_with(True)
-
-    def test_running_runtime_does_not_lock_configuration_list_when_enabled(self):
-        harness = SimpleNamespace(
-            _runtime_running=True,
-            service_coordinator=SimpleNamespace(
-                get_running_config_ids=lambda: ["config-a"]
-            ),
-            set_locked=Mock(),
-        )
-
-        with patch(
-            "app.view.task_interface.components.list_tool_bar_widget.cfg.get",
-            return_value=True,
-        ):
-            ConfigListToolBarWidget._refresh_runtime_lock(harness)
-
-        harness.set_locked.assert_called_once_with(False)
-
-    def test_background_runtime_is_considered_when_active_config_is_idle(self):
-        harness = SimpleNamespace(
-            _runtime_running=False,
-            service_coordinator=SimpleNamespace(
-                get_running_config_ids=lambda: ["config-a"]
-            ),
-            set_locked=Mock(),
-        )
-
-        with patch(
-            "app.view.task_interface.components.list_tool_bar_widget.cfg.get",
-            return_value=False,
-        ):
-            ConfigListToolBarWidget._refresh_runtime_lock(harness)
-
-        harness.set_locked.assert_called_once_with(True)
+    def test_background_execution_locks_management_but_allows_return_to_runner(self):
+        for multi in (False, True):
+            for current in ("config-a", "config-b"):
+                state = derive_run_controls(
+                    RuntimeSnapshot(
+                        current,
+                        RuntimeState.RUNNING
+                        if current == "config-a"
+                        else RuntimeState.IDLE,
+                        frozenset({"config-a"}),
+                        multi,
+                    )
+                )
+                self.assertEqual(state.can_manage_configs, multi)
+                self.assertTrue(state.can_select("config-a"))
+                self.assertEqual(state.can_select("config-b"), multi)
+                self.assertEqual(state.enabled, multi or current == "config-a")
+                self.assertEqual(state.editable, current != "config-a")
 
     def test_rejected_switch_restores_current_list_selection(self):
         select_current = Mock()
         harness = SimpleNamespace(
-            _locked=False,
-            service_coordinator=SimpleNamespace(
-                select_config=Mock(return_value=False),
-                configs=SimpleNamespace(current_config_id="config-a"),
+            _permissions=None,
+            configs=ConfigListViewModel(
+                SimpleNamespace(current_config_id="config-a"),
+                activate=Mock(return_value=False),
+                state=Mock(),
+                add=Mock(),
+                remove=Mock(),
             ),
+            tr=str,
             _select_config_by_id=select_current,
         )
 
@@ -83,11 +55,19 @@ class MultiInstanceSettingTests(unittest.TestCase):
         select_config = Mock()
         select_current = Mock()
         harness = SimpleNamespace(
-            _locked=True,
-            service_coordinator=SimpleNamespace(
-                select_config=select_config,
-                configs=SimpleNamespace(current_config_id="config-a"),
+            _permissions=derive_run_controls(
+                RuntimeSnapshot(
+                    "config-a", RuntimeState.RUNNING, frozenset({"config-a"})
+                )
             ),
+            configs=ConfigListViewModel(
+                SimpleNamespace(current_config_id="config-a"),
+                activate=select_config,
+                state=Mock(),
+                add=Mock(),
+                remove=Mock(),
+            ),
+            tr=str,
             _select_config_by_id=select_current,
         )
 

@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 class SystemSchedulerBackend(ABC):
     """将计划任务同步到操作系统调度器的抽象后端。"""
 
+    supports_disabled = False
+
     @property
     @abstractmethod
     def is_supported(self) -> bool:

@@ -6,23 +6,21 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QVBoxLayout
+from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
-from app.desktop.signals import EditorSignals
+from controller_case import controller_coordinator
 from app.core.runner.maafw import MaaFW
 import asyncio
 from app.core.device.connection import Connector
 from app.core.device.targets import library_path
 from app.core.model import CoreError
 from app.core.plan import DeviceSpec
-from app.desktop.option_service import OptionService
 from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
     ControllerSettingWidget,
 )
@@ -167,27 +165,6 @@ class MaaFWCustomControllerTests(unittest.IsolatedAsyncioTestCase):
                 fw.connect_custom_controller("C:/x/device.dll", {})
 
 
-class _UiTaskService:
-    def __init__(self, task: TaskItem, interface: dict):
-        self.task = task
-        self.interface = interface
-
-    def get_task(self, task_id: str):
-        return self.task if task_id == _CONTROLLER_ else None
-
-    def update_task(self, task: TaskItem) -> bool:
-        return True
-
-    def refresh_hidden_flags(self) -> None:
-        pass
-
-    def get_current_speedrun_config(self):
-        return {}
-
-    def build_speedrun_config(self, name, existing):
-        return existing or {}
-
-
 class CustomControllerSettingUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -201,15 +178,8 @@ class CustomControllerSettingUiTests(unittest.TestCase):
             is_checked=True,
             task_option={"controller_type": ANDROID},
         )
-        service = OptionService(_UiTaskService(task, interface), EditorSignals())
-        service.select_task(_CONTROLLER_)
-        coordinator = SimpleNamespace(
-            interface_api=SimpleNamespace(data=interface),
-            options=service,
-        )
-        widget = ControllerSettingWidget(coordinator, QVBoxLayout())
-        widget._toggle_description = lambda visible: None
-        widget._set_description = lambda text, has_options=False: None
+        coordinator = controller_coordinator(task, interface)
+        widget = ControllerSettingWidget(coordinator)
         widget.create_settings()
         self.app.processEvents()
         return widget, task

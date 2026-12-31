@@ -433,6 +433,11 @@ You downloaded the single UI, please download the resource file from the corresp
             <source>An unexpected error occurred: {}</source>
             <translation>程序错误: {}</translation>
         </message>
+        <message>
+            <location filename="../view/bundle_interface/add_bundle.py" line="125" />
+            <source>Importing...</source>
+            <translation>正在导入…</translation>
+        </message>
     </context>
     <context>
         <name>AddConfigDialog</name>
@@ -845,6 +850,11 @@ You downloaded the single UI, please download the resource file from the corresp
             <source>Test Text</source>
             <translation>测试文本</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="63" />
+            <source>Unable to start notification test.</source>
+            <translation>无法启动通知测试</translation>
+        </message>
     </context>
     <context>
         <name>BaseUpdate</name>
@@ -1172,7 +1182,7 @@ The following configurations using this bundle will also be deleted:
         <message>
             <location filename="../view/bundle_interface/bundle_interface.py" line="1480" />
             <source>Bundle '{}' and {} related configuration(s) deleted successfully</source>
-            <translation>资源包“{}”及其相关配置已成功删除</translation>
+            <translation>已删除资源包“{}”及其关联的 {} 个配置</translation>
         </message>
         <message>
             <location filename="../view/bundle_interface/bundle_interface.py" line="1497" />
@@ -1183,6 +1193,11 @@ The following configurations using this bundle will also be deleted:
             <location filename="../view/bundle_interface/bundle_interface.py" line="1503" />
             <source>An error occurred while deleting bundle: {}</source>
             <translation>删除资源包时发生错误：{}</translation>
+        </message>
+        <message>
+            <location filename="../view/bundle_interface/details.py" line="181" />
+            <source>The resource is in use. Please try again later.</source>
+            <translation>资源正在使用中，请稍后重试</translation>
         </message>
     </context>
     <context>
@@ -1201,6 +1216,12 @@ The following configurations using this bundle will also be deleted:
             <location filename="../view/bundle_interface/bundle_interface.py" line="153" />
             <source>Latest version: {}</source>
             <translation>最新版本: {}</translation>
+        </message>
+        <message>
+            <location filename="../view/bundle_interface/rows.py" line="91" />
+            <location filename="../view/bundle_interface/rows.py" line="115" />
+            <source>Update bundle</source>
+            <translation>更新资源包</translation>
         </message>
     </context>
     <context>
@@ -1323,6 +1344,16 @@ The following configurations using this bundle will also be deleted:
             <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="268" />
             <source>Cannot delete the last configuration!</source>
             <translation>无法删除最后一项配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="239" />
+            <source>Failed to delete configuration</source>
+            <translation>删除配置失败</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="195" />
+            <source>Failed to create configuration</source>
+            <translation>创建配置失败</translation>
         </message>
     </context>
     <context>
@@ -2031,7 +2062,7 @@ Admin rights: Not required.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="691" />
-            <source>FrameWork Version</source>
+            <source>Framework Version</source>
             <translation>框架版本</translation>
         </message>
         <message>
@@ -2061,7 +2092,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="612" />
-            <source>Task</source>
+            <source>Tasks</source>
             <translation>任务</translation>
         </message>
         <message>
@@ -2096,7 +2127,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="636" />
-            <source>Setting</source>
+            <source>Settings</source>
             <translation>设置</translation>
         </message>
         <message>
@@ -2494,7 +2525,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/task_interface/components/logoutput_widget.py" line="317" />
-            <source>generate log zip</source>
+            <source>Export logs</source>
             <translation>生成日志压缩包</translation>
         </message>
     </context>
@@ -2836,6 +2867,16 @@ Supported controllers in the current resource: {controllers}</source>
             <source>Settings page is not ready, cannot apply update</source>
             <translation>设置页面尚未就绪，无法应用更新</translation>
         </message>
+        <message>
+            <location filename="../view/main_window/main_window.py" line="167" />
+            <source>Could not register global shortcuts. Check permissions and key combinations.</source>
+            <translation>无法注册全局快捷键，请检查权限和按键组合</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/main_window.py" line="306" />
+            <source>MFW-ChainFlow Assistant</source>
+            <translation>链程助手</translation>
+        </message>
     </context>
     <context>
         <name>MirrorCdkLineEditCard</name>
@@ -3029,6 +3070,12 @@ Supported controllers in the current resource: {controllers}</source>
             <source>Failed to stop monitoring: </source>
             <translation type="vanished">停止监控失败：</translation>
         </message>
+        <message>
+            <location filename="../view/monitor_interface/monitor_interface.py" line="581" />
+            <location filename="../view/monitor_interface/monitor_interface.py" line="591" />
+            <source>FPS</source>
+            <translation>帧率</translation>
+        </message>
     </context>
     <context>
         <name>MonitorWidget</name>
@@ -3181,6 +3228,11 @@ interface.name 字段可能与 multi_config.json 中的包键不匹配。请检�
             <location filename="../widget/notice_message.py" line="84" />
             <source>Confirm</source>
             <translation>确认</translation>
+        </message>
+        <message>
+            <location filename="../widget/notice_message.py" line="118" />
+            <source>No information available</source>
+            <translation>无可用信息</translation>
         </message>
     </context>
     <context>
@@ -3668,6 +3720,11 @@ interface.name 字段可能与 multi_config.json 中的包键不匹配。请检�
             <location filename="../widget/resource_run_confirm_dialog.py" line="100" />
             <source>GitHub</source>
             <translation>GitHub</translation>
+        </message>
+        <message>
+            <location filename="../widget/resource_run_confirm_dialog.py" line="52" />
+            <source>Configuration</source>
+            <translation>配置</translation>
         </message>
     </context>
     <context>
@@ -4170,52 +4227,109 @@ interface.name 字段可能与 multi_config.json 中的包键不匹配。请检�
             <translation>计划已保存</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="406" />
             <source>January</source>
-            <translation type="vanished">一月</translation>
+            <translation>一月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="407" />
             <source>February</source>
-            <translation type="vanished">二月</translation>
+            <translation>二月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="408" />
             <source>March</source>
-            <translation type="vanished">三月</translation>
+            <translation>三月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="409" />
             <source>April</source>
-            <translation type="vanished">四月</translation>
+            <translation>四月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="410" />
             <source>May</source>
-            <translation type="vanished">五月</translation>
+            <translation>五月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="411" />
             <source>June</source>
-            <translation type="vanished">六月</translation>
+            <translation>六月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="412" />
             <source>July</source>
-            <translation type="vanished">七月</translation>
+            <translation>七月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="413" />
             <source>August</source>
-            <translation type="vanished">八月</translation>
+            <translation>八月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="414" />
             <source>September</source>
-            <translation type="vanished">九月</translation>
+            <translation>九月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="415" />
             <source>October</source>
-            <translation type="vanished">十月</translation>
+            <translation>十月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="416" />
             <source>November</source>
-            <translation type="vanished">十一月</translation>
+            <translation>十一月</translation>
         </message>
         <message>
+            <location filename="../view/schedule_interface/form.py" line="417" />
             <source>December</source>
-            <translation type="vanished">十二月</translation>
+            <translation>十二月</translation>
+        </message>
+        <message>
+            <location filename="../presentation/schedule.py" line="105" />
+            <source>Please check the schedule interval.</source>
+            <translation>请检查计划任务的执行间隔</translation>
+        </message>
+        <message>
+            <location filename="../presentation/schedule.py" line="97" />
+            <source>Please choose a valid day for this month.</source>
+            <translation>请选择该月有效的日期</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="155" />
+            <source>If MFW is open, scheduled runs are skipped by default. Reuse existing process sends the request to the open instance. Force start can stop running tasks.</source>
+            <translation>MFW 已打开时，默认跳过本次计划。选择「复用已有进程」可将请求发送到已打开的实例。「强制启动」可能会停止正在运行的任务。</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="144" />
+            <source>Windows Task Scheduler can start MFW when it is closed.</source>
+            <translation>Windows 任务计划程序可以在 MFW 关闭时启动它。</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="148" />
+            <source>Your crontab can start MFW when it is closed.</source>
+            <translation>当前用户的 crontab 可以在 MFW 关闭时启动它。</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="152" />
+            <source>System scheduling is unavailable.</source>
+            <translation>系统计划任务不可用</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/schedule_interface.py" line="53" />
+            <source>Waiting for the system scheduler…</source>
+            <translation>正在等待系统计划任务服务响应…</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/schedule_interface.py" line="54" />
+            <source>Reload schedules</source>
+            <translation>重新加载计划任务</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/schedule_interface.py" line="78" />
+            <source>Please choose a valid date and time.</source>
+            <translation>请选择有效的日期和时间</translation>
         </message>
     </context>
     <context>
@@ -4455,6 +4569,33 @@ interface.name 字段可能与 multi_config.json 中的包键不匹配。请检�
         <message>
             <source>Schedule: {name} failed: {error}</source>
             <translation type="vanished">计划：{name} 失败：{error}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="283" />
+            <location filename="../desktop/schedule_service.py" line="446" />
+            <source>System scheduling is unavailable.</source>
+            <translation>系统计划任务不可用</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="450" />
+            <location filename="../desktop/schedule_service.py" line="499" />
+            <source>No future dates match this schedule.</source>
+            <translation>此计划没有符合条件的未来执行时间</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="311" />
+            <source>The system scheduler did not complete the operation.</source>
+            <translation>系统计划任务服务未能完成操作</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="479" />
+            <source>Could not delete schedule {name}.</source>
+            <translation>无法删除计划任务「{name}」</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="504" />
+            <source>Could not change schedule {name}.</source>
+            <translation>无法更改计划任务「{name}」</translation>
         </message>
     </context>
     <context>
@@ -5601,6 +5742,27 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>Preview frames per second shared by all views of this device.</source>
             <translation>此设备的所有预览共用同一采集帧率。</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/compatibility.py" line="160" />
+            <location filename="../view/setting_interface/compatibility.py" line="168" />
+            <source>Please stop all tasks first.</source>
+            <translation>请先停止所有任务</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/shortcuts.py" line="101" />
+            <source>Shortcut unavailable or already in use. The previous shortcut was kept.</source>
+            <translation>快捷键不可用或已被占用，已保留原快捷键</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/shortcuts.py" line="105" />
+            <source>Could not save the shortcut. The previous shortcut was kept.</source>
+            <translation>快捷键保存失败，已保留原快捷键</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/update_header.py" line="603" />
+            <source>User cancelled</source>
+            <translation>用户取消</translation>
+        </message>
     </context>
     <context>
         <name>SpecialTaskInterface</name>
@@ -6091,6 +6253,36 @@ You can copy the detailed stack trace below and report it to the developer.</sou
 
 您可以复制下面的详细堆栈跟踪信息并报告给开发者。</translation>
         </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="433" />
+            <source>Closing</source>
+            <translation>正在关闭</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="434" />
+            <source>Waiting for the running instance to stop its tasks...</source>
+            <translation>正在等待已打开的实例停止任务…</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="559" />
+            <source>Run python main.py --help or MFW.exe --help for details.</source>
+            <translation>运行 python main.py --help 或 MFW.exe --help 查看完整说明。</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="560" />
+            <source>In packaged builds, use --config-id instead of -c.</source>
+            <translation>打包版请使用 --config-id 代替 -c。</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="564" />
+            <source>Deprecated startup arguments</source>
+            <translation>启动参数已弃用</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="565" />
+            <source>MFW will continue starting. Use the following arguments next time.</source>
+            <translation>MFW 将继续启动。下次请改用以下参数。</translation>
+        </message>
     </context>
     <context>
         <name>TaskDragListWidget</name>
@@ -6098,6 +6290,16 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../view/task_interface/components/list_widget.py" line="720" />
             <source>Base tasks (Resource, Post-Task) cannot be deleted (ID: {id})</source>
             <translation>基础任务（资源、后置任务）无法删除（ID：{id}）</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="625" />
+            <source>Failed to delete task</source>
+            <translation>删除任务失败</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="860" />
+            <source>Failed to save task selection</source>
+            <translation>保存任务勾选状态失败</translation>
         </message>
     </context>
     <context>
@@ -7053,6 +7255,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Execution aborted</source>
             <translation>任务执行中止</translation>
         </message>
+        <message>
+            <location filename="../desktop/runtime_context.py" line="480" />
+            <source>Cleanup failed. Restart the application to use this configuration again.</source>
+            <translation>清理失败，请重启程序后再使用此配置</translation>
+        </message>
     </context>
     <context>
         <name>TaskInterface</name>
@@ -7080,6 +7287,46 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../view/task_interface/task_interface_logic.py" line="131" />
             <source>Stop</source>
             <translation>停止</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="86" />
+            <source>Failed to start task flow</source>
+            <translation>启动任务流程失败</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="69" />
+            <source>Cleanup failed. Restart the application to use this configuration again.</source>
+            <translation>清理失败，请重启程序后再使用此配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="73" />
+            <source>Stop the running configuration first.</source>
+            <translation>请先停止正在运行的配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="75" />
+            <source>Task not found</source>
+            <translation>找不到任务</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="77" />
+            <source>Configuration not found</source>
+            <translation>找不到配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="79" />
+            <source>Task flow is already running</source>
+            <translation>任务流程已在运行中</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="81" />
+            <source>The application is closing.</source>
+            <translation>程序正在退出</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="83" />
+            <source>Resources are being migrated.</source>
+            <translation>正在迁移资源</translation>
         </message>
     </context>
     <context>
@@ -7213,6 +7460,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Base tasks (Resource, Post-Task) cannot be deleted (ID: {id})</source>
             <translation>基础任务不能被删除</translation>
         </message>
+        <message>
+            <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="308" />
+            <source>Failed to add tasks</source>
+            <translation>添加任务失败</translation>
+        </message>
     </context>
     <context>
         <name>Update</name>
@@ -7294,6 +7546,26 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../utils/update.py" line="2461" />
             <source>GitHub update check failed</source>
             <translation>GitHub更新失败</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1973" />
+            <source>User cancelled</source>
+            <translation>用户取消</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1035" />
+            <source>Local update package ready</source>
+            <translation>本地更新包已就绪</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1994" />
+            <source>Recovery incomplete. Original files saved in {path}</source>
+            <translation>恢复未完成，原文件保存在 {path}</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1016" />
+            <source>Failed to prepare local update package: {}</source>
+            <translation>准备本地更新包失败：{}</translation>
         </message>
     </context>
     <context>
@@ -7488,6 +7760,746 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../view/task_interface/components/option_framework/items/switch.py" line="57" />
             <source>No</source>
             <translation>否</translation>
+        </message>
+    </context>
+    <context>
+        <name>BundleCatalog</name>
+        <message>
+            <location filename="../desktop/bundles.py" line="140" />
+            <source>Enable multi-resource adaptation first.</source>
+            <translation>请先启用多资源适配</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="146" />
+            <location filename="../desktop/bundles.py" line="231" />
+            <source>The resource is in use. Please try again later.</source>
+            <translation>资源正在使用中，请稍后重试</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="197" />
+            <source>Please select interface.json or interface.jsonc file</source>
+            <translation>请选择 interface.json 或 interface.jsonc 文件</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="201" />
+            <source>Select interface.jsonc when both Interface files are present.</source>
+            <translation>两个资源入口文件都存在时，请选择 interface.jsonc</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="207" />
+            <source>A resource import is already in progress.</source>
+            <translation>正在导入另一个资源包</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="245" />
+            <location filename="../desktop/bundles.py" line="262" />
+            <source>Import cancelled.</source>
+            <translation>已取消导入</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="155" />
+            <location filename="../desktop/bundles.py" line="247" />
+            <source>The configuration list has changed.</source>
+            <translation>配置列表已变更</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="281" />
+            <source>The resource and destination folders overlap.</source>
+            <translation>资源目录和目标目录重叠</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="161" />
+            <source>Unable to check the configurations for this bundle.</source>
+            <translation>无法检查此资源包关联的配置</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="177" />
+            <source>The bundle or its configurations have changed. Please confirm again.</source>
+            <translation>资源包或关联配置已变更，请重新确认</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="183" />
+            <source>Cannot remove this bundle. Keep at least one valid configuration.</source>
+            <translation>无法删除此资源包。请至少保留一个有效配置</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="250" />
+            <source>Bundle name already exists</source>
+            <translation>资源包名已存在</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="253" />
+            <source>This directory is already registered.</source>
+            <translation>此目录已注册</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="297" />
+            <source>The resource changed during import.</source>
+            <translation>导入期间资源发生了变更</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="256" />
+            <source>Bundle destination already exists: {}</source>
+            <translation>资源包目标目录已存在，路径为 {}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="304" />
+            <source>Failed to update bundle path</source>
+            <translation>更新资源包路径失败</translation>
+        </message>
+    </context>
+    <context>
+        <name>ConfigService</name>
+        <message>
+            <location filename="../desktop/config_service.py" line="309" />
+            <source>An unused configuration file remains at {0}</source>
+            <translation>未使用的配置文件仍保存在 {0}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/config_service.py" line="249" />
+            <source>Could not restore the configuration index. Editing has been disabled. Restart the application.</source>
+            <translation>无法恢复配置索引，已暂停编辑。请重启程序</translation>
+        </message>
+        <message>
+            <location filename="../desktop/coordinator.py" line="305" />
+            <source>Stop all tasks, previews and updates before migrating resources.</source>
+            <translation>请先停止所有任务、预览和更新，再迁移资源</translation>
+        </message>
+        <message>
+            <location filename="../desktop/coordinator.py" line="555" />
+            <source>Could not activate the new configuration.</source>
+            <translation>无法启用新配置</translation>
+        </message>
+        <message>
+            <location filename="../desktop/coordinator.py" line="315" />
+            <source>Resource migration failed: {}</source>
+            <translation>资源迁移失败，原因是{}</translation>
+        </message>
+    </context>
+    <context>
+        <name>FormEdits</name>
+        <message>
+            <location filename="../desktop/form_edits.py" line="207" />
+            <source>Could not save {0}. Check this field before starting.</source>
+            <translation>无法保存「{0}」，请在启动前检查此项</translation>
+        </message>
+    </context>
+    <context>
+        <name>StartupFlow</name>
+        <message>
+            <location filename="../desktop/startup.py" line="186" />
+            <source>Update is already running</source>
+            <translation>更新正在运行</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="176" />
+            <location filename="../desktop/startup.py" line="193" />
+            <source>Update package not found, please try updating again.</source>
+            <translation>未找到更新包，请重试更新。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="114" />
+            <source>Unable to activate configuration: {}</source>
+            <translation>无法启用配置「{}」</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="227" />
+            <source>The pending update package has changed. Please try again.</source>
+            <translation>待安装的更新包已变更，请重试</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="235" />
+            <source>Failed to start updater: {}</source>
+            <translation>启动更新器失败：{}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="278" />
+            <source>Could not start {}: {}</source>
+            <translation>无法启动「{}」，原因是{}</translation>
+        </message>
+    </context>
+    <context>
+        <name>_Operation</name>
+        <message>
+            <location filename="../desktop/updates.py" line="112" />
+            <source>Update ended without a result</source>
+            <translation>更新已结束，未收到结果</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateService</name>
+        <message>
+            <location filename="../desktop/updates.py" line="242" />
+            <source>Update is already running</source>
+            <translation>更新正在运行</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="173" />
+            <source>Update failed too many times, local update package has been cleared.</source>
+            <translation>多次更新失败,本地更新包已移除</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="473" />
+            <source>All bundles are up to date</source>
+            <translation>所有软件包均为最新版本</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="421" />
+            <source>Update applied successfully</source>
+            <translation>更新成功</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="477" />
+            <source>All updates completed</source>
+            <translation>全部更新完成</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="427" />
+            <source>Unable to reload {path}: {error}</source>
+            <translation>无法重新加载 {path}，原因是{error}</translation>
+        </message>
+    </context>
+    <context>
+        <name>BundleViewModel</name>
+        <message>
+            <location filename="../presentation/bundles.py" line="110" />
+            <source>Restart required for bundle: {}</source>
+            <translation>包 {} 需要重启</translation>
+        </message>
+        <message>
+            <location filename="../presentation/bundles.py" line="114" />
+            <source>Update cancelled: {}</source>
+            <translation>更新已取消：{}</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateViewModel</name>
+        <message>
+            <location filename="../presentation/updates.py" line="50" />
+            <source>Cancelling...</source>
+            <translation>正在取消…</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="52" />
+            <source>Queued</source>
+            <translation>已排队</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="58" />
+            <source>Stop update</source>
+            <translation>停止更新</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="56" />
+            <source>Updating...</source>
+            <translation>正在更新…</translation>
+        </message>
+    </context>
+    <context>
+        <name>Announcements</name>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="52" />
+            <source>Welcome</source>
+            <translation>信息</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="73" />
+            <source>Close</source>
+            <translation>关闭</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="61" />
+            <source>There is no announcement at the moment.</source>
+            <translation>暂时没有公告</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="67" />
+            <source>Announcement</source>
+            <translation>公告</translation>
+        </message>
+    </context>
+    <context>
+        <name>ArchiveDialogController</name>
+        <message>
+            <location filename="../view/main_window/archive.py" line="150" />
+            <source>Packaging completed, but some files were skipped.</source>
+            <translation>打包完成，但部分文件被遗漏。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="151" />
+            <source>Packaging completed:</source>
+            <translation>打包完成</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="76" />
+            <source>Preparing files...</source>
+            <translation>准备文件……</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="143" />
+            <source>Log has been packaged:</source>
+            <translation>日志打包完成</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="36" />
+            <source>Log is being packaged, please wait...</source>
+            <translation>日志正在打包,请稍候</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="109" />
+            <source>Log packaging failed:</source>
+            <translation>日志打包失败</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="132" />
+            <source> files not added</source>
+            <translation>文件未添加</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="101" />
+            <source>Debug directory not found, cannot package logs.</source>
+            <translation>debug目录不存在,无法打包日志</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="105" />
+            <source>No matching files were found for the selected options.</source>
+            <translation>没有找到与所选选项匹配的文件。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="107" />
+            <source>Log packaging cancelled.</source>
+            <translation>打包日志取消。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="130" />
+            <source>, there are </source>
+            <translation>, 还有</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="136" />
+            <source>Log has been packaged, but some files failed to read:</source>
+            <translation>日志打包完成,但是部分文件读取失败</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="82" />
+            <source>Packing:</source>
+            <translation>打包:</translation>
+        </message>
+    </context>
+    <context>
+        <name>ShutdownOverlay</name>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="25" />
+            <source>Stopping task...</source>
+            <translation>正在停止任务...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="31" />
+            <location filename="../view/main_window/exit_flow.py" line="45" />
+            <source>Please wait...</source>
+            <translation>请稍等...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="37" />
+            <source>Retry</source>
+            <translation>重试</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="55" />
+            <source>Waiting for tasks and file operations to finish safely...</source>
+            <translation>正在等待任务结束和文件操作完成…</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="60" />
+            <source>Cleanup failed. Check the logs and try again.</source>
+            <translation>清理失败，请检查日志后重试</translation>
+        </message>
+    </context>
+    <context>
+        <name>WindowExit</name>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="107" />
+            <source>Unsaved changes</source>
+            <translation>未保存的更改</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="108" />
+            <source>Some changes have not been saved. Exit and discard them?</source>
+            <translation>还有更改未保存。放弃这些更改并退出吗？</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="111" />
+            <source>Discard and exit</source>
+            <translation>放弃更改并退出</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="112" />
+            <source>Keep editing</source>
+            <translation>继续编辑</translation>
+        </message>
+    </context>
+    <context>
+        <name>DesktopPages</name>
+        <message>
+            <location filename="../view/main_window/pages.py" line="29" />
+            <source>Home</source>
+            <translation>首页</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="33" />
+            <source>Tasks</source>
+            <translation>任务</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="34" />
+            <source>Monitor</source>
+            <translation>监控</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="36" />
+            <source>Schedule</source>
+            <translation>计划任务</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="54" />
+            <source>Settings</source>
+            <translation>设置</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="62" />
+            <source>Bundles</source>
+            <translation>资源包</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="43" />
+            <source>Dev tools</source>
+            <translation>开发工具</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="49" />
+            <source>Notices</source>
+            <translation>公告</translation>
+        </message>
+    </context>
+    <context>
+        <name>WindowPrompts</name>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="53" />
+            <source>Confirm</source>
+            <translation>确认</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="53" />
+            <location filename="../view/main_window/prompts.py" line="179" />
+            <location filename="../view/main_window/prompts.py" line="182" />
+            <source>Info</source>
+            <translation>信息</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="141" />
+            <source>Config load failed, automatically reset to default. Backup of corrupted config file completed.</source>
+            <translation>配置加载失败，已自动重置为默认设置。损坏的配置文件备份已完成。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="162" />
+            <source>Config load failed and error occurred while resetting config.</source>
+            <translation>配置加载失败，重置配置时发生错误。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="137" />
+            <source>Config load failed, automatically reset to default. Backup of corrupted config file completed. Error details:</source>
+            <translation>配置加载失败，已自动重置为默认设置。已完成损坏配置文件的备份。错误详情：</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="152" />
+            <source>Config load failed, automatically reset to default. Failed to backup corrupted config file.</source>
+            <translation>配置加载失败，已自动重置为默认值。备份损坏的配置文件失败。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="158" />
+            <source>Config load failed and error occurred while resetting config:</source>
+            <translation>配置加载失败，重置配置时发生错误：</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="180" />
+            <source>Warning</source>
+            <translation>警报</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="181" />
+            <source>Error</source>
+            <translation>错误</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="148" />
+            <source>Config load failed, automatically reset to default. Failed to backup corrupted config file. Error details:</source>
+            <translation>配置加载失败，已自动重置为默认值。备份损坏的配置文件失败。错误详情：</translation>
+        </message>
+    </context>
+    <context>
+        <name>RestartDialog</name>
+        <message>
+            <location filename="../view/main_window/restart.py" line="24" />
+            <source>Update now</source>
+            <translation>立刻更新</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="25" />
+            <source>Later</source>
+            <translation>稍后</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="26" />
+            <source>Restart required to update</source>
+            <translation>需要重启来完成更新</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="29" />
+            <source>Found a downloaded update package. Do you want to launch the updater now?</source>
+            <translation>找到本地更新包,是否希望进行更新?</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="50" />
+            <source>Auto updating in %1 s</source>
+            <translation>自动更新与 %1 秒</translation>
+        </message>
+    </context>
+    <context>
+        <name>WindowTray</name>
+        <message>
+            <location filename="../view/main_window/tray.py" line="45" />
+            <source>Show</source>
+            <translation>展示</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tray.py" line="46" />
+            <source>Hide</source>
+            <translation>隐藏</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tray.py" line="48" />
+            <source>Quit</source>
+            <translation>退出</translation>
+        </message>
+    </context>
+    <context>
+        <name>Tutorial</name>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="314" />
+            <source>(empty)</source>
+            <translation>（空）</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="326" />
+            <source>(none)</source>
+            <translation>（无）</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="198" />
+            <source>This is the Task page. Here you can manage configurations, set up tasks, and start runs.</source>
+            <translation>这是任务页面。你可以在这里管理配置、设置任务并启动运行。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="206" />
+            <source>This is the configuration area. Each configuration maps to different task sets.</source>
+            <translation>这是配置区域。每个配置对应不同的任务集。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="213" />
+            <source>This is the task area. Set the controller and resource configurations first; aside from those two, every task can be dragged to reorder before running.</source>
+            <translation>这是任务区域。请先设置控制器和资源配置；除了这两项和结束后运行任务之外，每个任务都可以拖动以重新排序。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="220" />
+            <source>When you encounter issues while running, click this button and send the generated log zip file in the report folder to the developers.</source>
+            <translation>运行过程中如果遇到问题，请点击此按钮，并将 report 目录中生成的日志压缩包发送给开发人员。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="227" />
+            <source>This is the Monitor page. It displays live footage once tasks are running.</source>
+            <translation>这是监控页面。任务运行时会显示实时画面。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="234" />
+            <source>This is the Schedule page. Create timed triggers to run configurations automatically.</source>
+            <translation>这是计划任务页面。可以创建定时触发器，自动运行指定配置。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="329" />
+            <source>Controller information is missing. Verify that {controller} is the expected controller.
+Supported controllers in the current resource: {controllers}</source>
+            <translation>缺少控制器信息。请确认 {controller} 是预期的控制器。
+当前资源中支持的控制器：{controllers}</translation>
+        </message>
+    </context>
+    <context>
+        <name>ConfigListWidget</name>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="979" />
+            <source>Config copied to clipboard.</source>
+            <translation>配置已复制到剪贴板。</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="960" />
+            <source>Failed to rename configuration</source>
+            <translation>重命名配置失败</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="936" />
+            <source>Failed to switch configuration</source>
+            <translation>切换配置失败</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="974" />
+            <source>Failed to encode config for sharing.</source>
+            <translation>编码配置以共享失败。</translation>
+        </message>
+    </context>
+    <context>
+        <name>PostActionPanel</name>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="103" />
+            <source>always run</source>
+            <translation>始终运行</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="104" />
+            <source>Do nothing</source>
+            <translation>无动作</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="105" />
+            <source>Close controller</source>
+            <translation>关闭控制器</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="106" />
+            <source>Run other program</source>
+            <translation>运行其他程序</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="107" />
+            <source>Run other configuration</source>
+            <translation>运行其他配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="108" />
+            <source>Close software</source>
+            <translation>退出软件</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="109" />
+            <source>Shutdown</source>
+            <translation>关机</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="138" />
+            <source>Select executable path</source>
+            <translation>选择可执行文件路径</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="139" />
+            <source>Extra startup arguments</source>
+            <translation>程序参数</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="99" />
+            <source>Finish</source>
+            <translation>完成后</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="125" />
+            <source>Select the configuration to run</source>
+            <translation>选择运行配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="142" />
+            <source>Program path</source>
+            <translation>程序路径</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="143" />
+            <source>Program arguments</source>
+            <translation>程序参数</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="119" />
+            <source>Whether to run the post-action regardless of success or failure</source>
+            <translation>无论成功或者失败,完成后动作都会运行</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="129" />
+            <source>Unnamed Configuration</source>
+            <translation>未命名配置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="174" />
+            <source>Unknown config</source>
+            <translation>未知配置</translation>
+        </message>
+    </context>
+    <context>
+        <name>ResourcePanel</name>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="45" />
+            <source>Resource settings</source>
+            <translation>资源设置</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="78" />
+            <source>Setting</source>
+            <translation>设置</translation>
+        </message>
+    </context>
+    <context>
+        <name>PreTaskPanel</name>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="27" />
+            <source>No pretask configured</source>
+            <translation>未配置前置任务</translation>
+        </message>
+    </context>
+    <context>
+        <name>TestInterface</name>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="43" />
+            <source>Switch configuration</source>
+            <translation>切换配置</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="44" />
+            <source>Start</source>
+            <translation>开始</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="45" />
+            <source>Restart task flow</source>
+            <translation>重新启动任务流</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="46" />
+            <source>Replay tutorial</source>
+            <translation>重播引导</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="59" />
+            <source>Runtime logs</source>
+            <translation>运行日志</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="88" />
+            <source>No other configuration available.</source>
+            <translation>没有其他可用配置</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="67" />
+            <source>Test configuration {0}</source>
+            <translation>测试配置「{0}」</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="94" />
+            <source>Could not switch to {0}.</source>
+            <translation>无法切换到「{0}」</translation>
         </message>
     </context>
 </TS>

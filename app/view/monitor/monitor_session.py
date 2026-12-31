@@ -21,7 +21,7 @@ class MonitorSession:
 
     @property
     def monitoring_active(self):
-        return self._subscription is not None
+        return self._loop is not None
 
     async def start(self, *, auto):
         self.auto = auto
@@ -45,23 +45,29 @@ class MonitorSession:
         except CoreError as exc:
             if exc.code != "PREVIEW_CLOSED":
                 logger.warning("Preview stopped: %s", exc.code)
-        except Exception:
+        except (RuntimeError, ValueError, OSError, TypeError):
             logger.exception("Could not display preview")
         finally:
             if self._subscription is subscription:
                 self._subscription = self.frame = None
-                self.on_ended()
-            await self.endpoint.unsubscribe(subscription)
+                try:
+                    await self.endpoint.unsubscribe(subscription)
+                finally:
+                    if self._loop is asyncio.current_task():
+                        self._loop = None
+                        self.on_ended()
 
     async def stop(self):
         self._generation += 1
         sub, self._subscription = self._subscription, None
         loop, self._loop = self._loop, None
         self.frame = None
-        if sub:
-            await self.endpoint.unsubscribe(sub)
-        if loop:
-            await asyncio.shield(loop)
+        try:
+            if sub is not None:
+                await self.endpoint.unsubscribe(sub)
+        finally:
+            if loop:
+                await asyncio.shield(loop)
 
     async def click(self, frame, x: int, y: int):
         if (

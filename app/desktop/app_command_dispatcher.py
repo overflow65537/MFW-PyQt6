@@ -8,7 +8,7 @@ import os
 from collections import deque
 from typing import Any, Awaitable, Callable, Protocol
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 
 from app.ipc.protocol import IpcCommand, IpcRequest, IpcResponse, IpcStatus
 from app.utils.logger import logger
@@ -24,6 +24,7 @@ class _ConfigFacadeProtocol(Protocol):
 
 class _CoordinatorProtocol(Protocol):
     configs: _ConfigFacadeProtocol
+    migrating: bool
 
     def get_running_config_ids(self) -> list[str]: ...
 
@@ -42,7 +43,9 @@ class _CoordinatorProtocol(Protocol):
 
 class _WindowProtocol(Protocol):
     service_coordinator: _CoordinatorProtocol
-    _allow_window_close: bool
+
+    def prepare_exit(self) -> None: ...
+    def request_exit(self) -> None: ...
 
     def isVisible(self) -> bool: ...
     def show(self) -> None: ...
@@ -51,7 +54,6 @@ class _WindowProtocol(Protocol):
     def raise_(self) -> None: ...
     def activateWindow(self) -> None: ...
     def winId(self): ...
-    def close(self) -> None: ...
 
 
 class AppCommandDispatcher:
@@ -164,7 +166,7 @@ class AppCommandDispatcher:
             return response
 
         if request.command == IpcCommand.SHUTDOWN:
-            self._shutting_down = True
+            self.begin_shutdown()
         elif request.command == IpcCommand.RUN:
             self._run_reservations.add(self._run_reservation_key(request.params))
 
@@ -188,6 +190,9 @@ class AppCommandDispatcher:
     async def wait_idle(self) -> None:
         """Wait until all currently queued commands have completed."""
         await self._command_queue.join()
+
+    def begin_shutdown(self):
+        self._shutting_down = True
 
     async def close(self) -> None:
         self._closed = True
@@ -238,6 +243,10 @@ class AppCommandDispatcher:
                 )
 
         if command == IpcCommand.RUN:
+            if self.ready and getattr(self._coordinator, "migrating", False) is True:
+                return IpcResponse(
+                    status=IpcStatus.BUSY, request_id=request.request_id, code="migrating",
+                )
             config_id = self._optional_config_id(params)
             if config_id is False:
                 return IpcResponse.invalid(
@@ -425,6 +434,8 @@ class AppCommandDispatcher:
             logger.warning("Run requested without an active configuration")
             return
 
+        if self._shutting_down:
+            return
         started = await self._coordinator.run_configuration(target_id)
         if not started:
             logger.warning(
@@ -438,6 +449,8 @@ class AppCommandDispatcher:
         await self._coordinator.stop_configuration(target_id, manual=True)
 
     async def _shutdown(self) -> None:
+        if self._window is not None:
+            self._window.prepare_exit()
         pending = await self._coordinator.shutdown_all_configurations(manual=False)
         if pending:
             logger.warning(
@@ -451,8 +464,7 @@ class AppCommandDispatcher:
                 await result
             return
         if self._window is not None:
-            self._window._allow_window_close = True
-            QTimer.singleShot(0, self._window.close)
+            self._window.request_exit()
 
     def _activate_window(self) -> None:
         window = self._window

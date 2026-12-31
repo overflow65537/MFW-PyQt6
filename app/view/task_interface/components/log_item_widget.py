@@ -37,6 +37,7 @@ class LogItemWidget(SimpleCardWidget):
         self.setClickEnabled(False)
         self.setBorderRadius(8)
         self._data = data
+        self._text_color = None
         self._thumb_box = thumb_box
         self._placeholder_icon = placeholder_icon or QIcon()
 
@@ -121,14 +122,27 @@ class LogItemWidget(SimpleCardWidget):
         }
         return labels.get(normalized, normalized)
 
-    def set_data(self, data: LogItemData) -> None:
+    def can_reuse(self) -> bool:
+        button = self._preview_button
+        return not button or (not button.isDown() and not button.hasFocus())
+
+    def retire(self) -> None:
+        """Cancel a press before Qt delivers another event to a removed row."""
+        self._preview_button.setDown(False)
+        self._preview_button.setEnabled(False)
+        self.hide()
+        self.deleteLater()
+
+    def set_data(self, data: LogItemData, *, placeholder_icon: QIcon | None = None) -> None:
+        if placeholder_icon is not None:
+            self._placeholder_icon = placeholder_icon
         self._data = data
         self._level_label.setText(self._level_text(data.level))
         self._task_label.setText(data.task_name)
-        self._message_label.setText(data.message)
         self._message_label.setTextFormat(
             Qt.TextFormat.RichText if data.has_rich_content else Qt.TextFormat.PlainText
         )
+        self._message_label.setText(data.message)
         self._time_label.setText(data.timestamp)
 
         if self._preview_button is None:
@@ -178,11 +192,18 @@ class LogItemWidget(SimpleCardWidget):
             self._preview_button.setVisible(False)
 
     @property
+    def data(self) -> LogItemData:
+        return self._data
+
+    @property
     def level(self) -> str:
         return self._data.level or "INFO"
 
     def apply_theme(self, *, base_text_color: str, level_color: str) -> None:
         """由外层统一刷新主题色。"""
+        if self._text_color == level_color:
+            return
+        self._text_color = level_color
         # 让等级颜色影响：任务名 / 日志内容 / 等级文字
         # 富文本(HTML)可能自带颜色，这里的 styleSheet 作为兜底色（不会强行覆盖所有 span）
         self._message_label.setStyleSheet(f"color: {level_color};")
@@ -214,6 +235,7 @@ class LogItemWidget(SimpleCardWidget):
             return
 
         dlg = QDialog(self)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.setWindowTitle(self.tr("Log Image"))
         dlg.setWindowFlags(dlg.windowFlags() | Qt.WindowType.WindowMaximizeButtonHint)
         layout = QVBoxLayout(dlg)

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Callable
+from collections.abc import Callable
+from contextlib import contextmanager
 
 from app.common.config import cfg
+from app.core.config.locks import ConfigBusy
 from app.core.config.repository import JsonConfigRepository
 from app.core.model import Interaction
 from app.core.runner.executors import ExecutionPools
-from app.desktop.runtime_context import RuntimeContext, RuntimeState
+from app.desktop.contracts import RuntimeSnapshot, RuntimeState, StartResult
+from app.desktop.runtime_context import RuntimeContext
 from app.utils.logger import logger
 
 
@@ -36,11 +39,19 @@ class InstanceManager:
         self._awake: set[str] = set()
         self._stopping = 0
         self._shutdown: asyncio.Task | None = None
+        self._shutdown_requested = False
         self._exiting = False
+        self.migrating = False
+        self.editing_blocked = False
 
     @property
     def closing(self):
-        return self._shutdown is not None or self._exiting
+        return self._shutdown_requested or self._shutdown is not None or self._exiting
+
+    def begin_shutdown(self):
+        if not self._shutdown_requested:
+            self._shutdown_requested = True
+            self._signals.mode_changed.emit()
 
     def get(self, config_id: str) -> RuntimeContext:
         context = self._contexts.get(config_id)
@@ -49,6 +60,9 @@ class InstanceManager:
                 raise RuntimeError("Desktop is closing")
             context = RuntimeContext(config_id, self)
             self._contexts[config_id] = context
+            context.events.display.connect(
+                lambda channel, text: self._signals.runtime_message.emit(config_id, channel, text)
+            )
             context.state_changed.connect(
                 lambda state: self._signals.runtime_state_changed.emit(config_id, state)
             )
@@ -84,12 +98,60 @@ class InstanceManager:
         ):
             return False
         self._exiting = True
+        self._signals.mode_changed.emit()
         return True
 
     def release_exit(self):
         self._exiting = False
+        self._signals.mode_changed.emit()
 
-    async def start(
+    def snapshot(self, config_id: str) -> RuntimeSnapshot:
+        """Reading a background indicator must never create a new instance."""
+        context = self._contexts.get(config_id)
+        unavailable = ""
+        if self.closing or self._stopping:
+            unavailable = "closing"
+        elif self.migrating:
+            unavailable = "migrating"
+        elif context and not context.reusable:
+            unavailable = "restart_required"
+        return RuntimeSnapshot(
+            config_id, self.state(config_id), frozenset(self.running()),
+            bool(cfg.get(cfg.multi_instance_enabled)), unavailable, self.editing_blocked,
+        )
+
+    def can_manage_configs(self) -> bool:
+        return not (self.closing or self.migrating or self.editing_blocked) and (
+            cfg.get(cfg.multi_instance_enabled) or not self.running()
+        )
+
+    def can_change_modes(self) -> bool:
+        return not (self.running() or self.migrating or self._stopping or self.closing)
+
+    def set_multi_instance(self, enabled: bool) -> bool:
+        # Runs and preference writes are serialized on the qasync thread.
+        if not self.can_change_modes():
+            return False
+        cfg.set(cfg.multi_instance_enabled, bool(enabled))
+        return True
+
+    @contextmanager
+    def migrating_resources(self):
+        if not self.can_change_modes() or any(c.monitoring for c in self._contexts.values()):
+            raise ConfigBusy("Stop tasks and previews before migrating resources")
+        self.migrating = True
+        self._signals.mode_changed.emit()
+        try:
+            yield
+        finally:
+            self.migrating = False
+            self._signals.mode_changed.emit()
+
+    async def start(self, config_id, task_id=None, **kwargs) -> bool:
+        """Keep boolean admission semantics for IPC, schedules and post actions."""
+        return (await self.start_result(config_id, task_id, **kwargs)).accepted
+
+    async def start_result(
         self,
         config_id,
         task_id=None,
@@ -97,22 +159,25 @@ class InstanceManager:
         start_task_id=None,
         clear_logs=False,
         activate_ui=False,
-    ) -> bool:
-        if self._stopping or self.closing or not config_id:
-            return False
-        if not cfg.get(cfg.multi_instance_enabled) and self.running():
-            return False
-        if config_id not in self.repo.list_configs():
-            return False
-        context = self.get(config_id)
-        if context.is_running:
-            return False
-        accepted = await context.start(
+    ) -> StartResult:
+        snapshot = self.snapshot(config_id)
+        reason = snapshot.unavailable
+        if not reason:
+            if not config_id or config_id not in self.repo.list_configs() or not self.repo.config_path(config_id).is_file():
+                reason = "missing"
+            elif config_id in snapshot.running:
+                reason = "running"
+            elif not snapshot.multi and snapshot.running:
+                reason = "single_instance"
+        if reason:
+            return StartResult(config_id, False, reason)
+        # No await between checking the mode and reserving the slot in start().
+        result = await self.get(config_id).start(
             task_id, start_task_id=start_task_id, clear_logs=clear_logs
         )
-        if activate_ui and accepted and not self.closing:
+        if activate_ui and result.accepted and not self.closing:
             self.activate(config_id)
-        return accepted
+        return result
 
     async def confirm(self, request: Interaction) -> bool | None:
         """Serialize dialogs, never their runs. Stop cancels even a queued request."""
@@ -176,6 +241,7 @@ class InstanceManager:
     async def stop_all(self, *, manual=False, timeout=None) -> list[str]:
         """Stop our sessions, allowing a later IPC restart. Never cancel a native wait."""
         self._stopping += 1
+        self._signals.mode_changed.emit()
         try:
             contexts = [c for c in self._contexts.values() if c.is_running]
             results = await asyncio.gather(
@@ -191,6 +257,7 @@ class InstanceManager:
             return [key for task, key in pending.items() if task in left]
         finally:
             self._stopping -= 1
+            self._signals.mode_changed.emit()
 
     async def _close(self):
         contexts = tuple(self._contexts.values())
@@ -200,13 +267,22 @@ class InstanceManager:
         for c, error in zip(contexts, results):
             if isinstance(error, BaseException):
                 logger.error("Failed to close %s: %s", c.config_id, error)
+        if any(isinstance(result, BaseException) for result in results):
+            raise RuntimeError("Some configurations did not close")
         await asyncio.to_thread(self.pools.close)
 
     async def close(self, timeout: float | None = None) -> list[str]:
         if self._shutdown is None:
             self._shutdown = asyncio.create_task(self._close())
-        _, pending = await asyncio.wait([self._shutdown], timeout=timeout)
-        if pending:
-            return [key for key, c in self._contexts.items() if not c.closed]
-        await self._shutdown
+            self._signals.mode_changed.emit()
+        if not self._shutdown.done():
+            _, pending = await asyncio.wait([self._shutdown], timeout=timeout)
+            if pending:
+                return [key for key, c in self._contexts.items() if not c.closed]
+        try:
+            self._shutdown.result()
+        except Exception:
+            self._shutdown_requested = True
+            self._shutdown = None
+            raise
         return []

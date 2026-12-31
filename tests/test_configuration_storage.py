@@ -29,6 +29,42 @@ def test_readonly_listing_does_not_bootstrap(tmp_path):
     assert not (tmp_path / "config").exists()
 
 
+def test_save_snapshot_isolated_and_includes_concurrent_runtime_edits(repo, monkeypatch):
+    editor = repo.get("A")
+    running = repo.get("A")
+    running.tasks[0].task_option[STATE_KEY] = {"success": 2}
+    assert repo.save_config("A", running.to_dict(), original=running._original) is True
+    editor.tasks[0].is_checked = False
+    loads = []
+    load = repo._load_json
+
+    def read(path):
+        loads.append(path)
+        return load(path)
+
+    monkeypatch.setattr(repo, "_load_json", read)
+    committed = repo.save_config(
+        "A", editor.to_dict(), original=editor._original, return_snapshot=True
+    )
+    assert loads == [repo.config_path("A")]
+    assert committed.to_dict() == committed._original == repo.get("A").to_dict()
+    assert not committed.tasks[0].is_checked
+    assert committed.tasks[0].task_option[STATE_KEY] == {"success": 2}
+    editor.tasks[0].task_option["v"] = 10
+    assert committed.tasks[0].task_option["v"] == 1
+    committed.tasks[0].task_option["v"] = 20
+    assert committed._original["tasks"][0]["task_option"]["v"] == 1
+
+
+def test_snapshot_not_returned_after_failed_write_or_invalid_merge(repo, monkeypatch):
+    before = repo.load_config("A")
+    with pytest.raises(ValueError, match="Invalid task list"):
+        repo.save_config("A", {"tasks": "bad"}, return_snapshot=True)
+    monkeypatch.setattr(repo, "_save_json", lambda *args: False)
+    assert repo.save_config("A", {"name": "wrong"}, return_snapshot=True) is False
+    assert repo.load_config("A") == before
+
+
 def test_scope_and_reentry(repo, tmp_path):
     alias = JsonConfigRepository.at(tmp_path / "config" / "..")
     independent = JsonConfigRepository.at(tmp_path / "other")

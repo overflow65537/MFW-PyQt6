@@ -430,8 +430,8 @@ class StartupDialogManager(QObject):
 
         config = StartupDialogConfig(
             dialog_type=StartupDialogType.INFO,
-            title=self.tr("正在关闭"),
-            content=self.tr("检测到其他任务正在运行，正在关闭中..."),
+            title=self.tr("Closing"),
+            content=self.tr("Waiting for the running instance to stop its tasks..."),
             buttons=[],
         )
 
@@ -550,6 +550,24 @@ class StartupDialogManager(QObject):
             dialog.exec()
         finally:
             self._cleanup_dummy_parent()
+
+    def show_deprecated_cli(self, deprecated: list[str]) -> None:
+        lines = [f"  · {item}" for item in deprecated]
+        lines.extend(
+            (
+                "",
+                self.tr("Run python main.py --help or MFW.exe --help for details."),
+                self.tr("In packaged builds, use --config-id instead of -c."),
+            )
+        )
+        self.show_custom(
+            title=self.tr("Deprecated startup arguments"),
+            content=self.tr(
+                "MFW will continue starting. Use the following arguments next time."
+            ),
+            detail="\n".join(lines),
+            dialog_type=StartupDialogType.WARNING,
+        )
 
     def show_custom(
         self,
@@ -690,24 +708,8 @@ def run_duplicate_instance_flow(
 
 def show_deprecated_cli_dialog(deprecated: list[str], parent=None) -> None:
     """显示旧版启动参数弃用提示。"""
-    if not deprecated:
-        return
-
-    manager = StartupDialogManager(parent)
-    detail_lines = "\n".join(f"  · {item}" for item in deprecated)
-    detail = (
-        f"{detail_lines}\n\n"
-        f"{manager.tr('运行「python main.py --help」或「MFW.exe --help」查看完整说明。')}\n"
-        f"{manager.tr('注意：Nuitka 打包版不支持 -c（与 Python 解释器冲突），请改用 --config-id。')}"
-    )
-    manager.show_custom(
-        title=manager.tr("启动参数已弃用"),
-        content=manager.tr(
-            "检测到旧版命令行参数。程序已按新规则继续启动，但请尽快改用下列写法："
-        ),
-        detail=detail,
-        dialog_type=StartupDialogType.WARNING,
-    )
+    if deprecated:
+        StartupDialogManager(parent).show_deprecated_cli(deprecated)
 
 
 def show_uncaught_exception_dialog(

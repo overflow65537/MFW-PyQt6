@@ -1,58 +1,27 @@
-import re
-
-from PySide6.QtCore import QCoreApplication, QRunnable, QThreadPool, QTimer, Signal, QObject
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
-
-from qfluentwidgets import ToolButton
+from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 from qfluentwidgets import FluentIcon as FIF
+from qfluentwidgets import ToolButton
 
-from app.core.device.discovery import discover_devices
-
-from app.view.task_interface.components.elided_combo_box import ElidedComboBox
-from app.utils.logger import logger
-from app.utils.controller_utils import (
-    should_search_desktop_windows_on_ui_thread,
-)
-
-
-def collect_controller_devices(controller_type: str) -> dict:
-    unknown = QCoreApplication.translate("DeviceFinderWidget", "Unknown Window")
-    return discover_devices(controller_type, unknown)
-
-
-class DeviceFinderTask(QRunnable):
-    class Signals(QObject):
-        finished = Signal(dict, str)  # device_mapping, controller_type
-
-    def __init__(self, controller_type):
-        super().__init__()
-        self.controller_type = controller_type
-        self.signals = DeviceFinderTask.Signals()
-
-    def run(self):
-        device_mapping = {}
-        try:
-            device_mapping = collect_controller_devices(self.controller_type)
-        except Exception:
-            logger.exception("后台搜索设备失败: %s", self.controller_type)
-        finally:
-            self.signals.finished.emit(device_mapping, self.controller_type)
+from app.widget.elided_combo_box import ElidedComboBox
 
 
 class DeviceFinderWidget(QWidget):
-    # 当未找到任何设备时发出的信号
-    # 参数为当前控制器类型字符串，例如 "adb" 或 "win32"
     no_device_found = Signal(str)
+    selected = Signal(str, object)
 
-    def __init__(self, parent=None):
+    def __init__(self, search=None, parent=None):
         super().__init__(parent)
         self._init_ui()
-        self._win32_class_pattern = None
-        self._win32_window_pattern = None
-        self._macos_title_pattern = None
-        self.current_controller_type = None
+        self._search = search
+        self._binding = None
+        self._profile = None
+        self._selected = ""
         self.device_mapping = {}
-        self._finder_task = None
+        self.combo_box.currentTextChanged.connect(self._select)
+        if search is not None:
+            search.setParent(self)
+            search.finished.connect(self._finished)
 
     def _init_ui(self):
         layout = QHBoxLayout(self)
@@ -71,112 +40,37 @@ class DeviceFinderWidget(QWidget):
 
         layout.addWidget(self.search_button)
 
-    def change_controller_type(self, new_type: str):
-        self.current_controller_type = new_type
-        self.combo_box.clear()
-        self.device_mapping = {}
+    def bind(self, target, profile, selected):
+        if self._binding != target or profile != self._profile:
+            self._search.cancel()
+            self._binding = target
+            self._profile = profile
+            self.search_button.setEnabled(True)
+            self.device_mapping = {}
+        self._selected = selected
+        self._render()
+
+    def _render(self):
+        with QSignalBlocker(self.combo_box):
+            self.combo_box.clear()
+            names = list(self.device_mapping)
+            if self._selected not in names:
+                names.insert(0, self._selected)
+            self.combo_box.addItems(names)
+            self.combo_box.setCurrentIndex(names.index(self._selected))
 
     def _on_search_clicked(self):
-        if self.current_controller_type is None:
-            raise ValueError("Controller type not set")
+        if self._binding and self._search.start(self._binding, self._profile):
+            self.search_button.setEnabled(False)
 
-        self.search_button.setDisabled(True)
-        controller_type = self.current_controller_type
-        logger.info("开始搜索设备: %s", controller_type)
-
-        if should_search_desktop_windows_on_ui_thread(controller_type):
-            # find_desktop_windows 内部 GetWindowText/SendMessage。
-            # 放到 QThreadPool 会持有 GIL 并向本进程 Qt 窗口发消息，造成死锁卡死。
-            QTimer.singleShot(
-                0, lambda: self._run_desktop_window_search(controller_type)
-            )
+    def _finished(self, devices):
+        self.search_button.setEnabled(True)
+        if not devices:
+            self.no_device_found.emit(self._profile.kind)
             return
+        self.device_mapping = devices
+        self._render()
 
-        task = DeviceFinderTask(controller_type)
-        task.signals.finished.connect(self._on_device_found)
-        self._finder_task = task
-        QThreadPool.globalInstance().start(task)
-
-    def _run_desktop_window_search(self, controller_type: str):
-        try:
-            mapping = collect_controller_devices(controller_type)
-        except Exception:
-            logger.exception("搜索桌面窗口失败: %s", controller_type)
-            mapping = {}
-        self._on_device_found(mapping, controller_type)
-
-    def _on_device_found(self, device_mapping, controller_type):
-        try:
-            # 确保当前控制器类型与查找结果一致
-            if controller_type != self.current_controller_type:
-                return
-
-            if controller_type.lower() == "win32":
-                filtered = {}
-                for key, device in device_mapping.items():
-                    if self._matches_win32_filters(device):
-                        filtered[key] = device
-                device_mapping = filtered
-            elif controller_type.lower() == "macos":
-                filtered = {}
-                for key, device in device_mapping.items():
-                    if self._matches_macos_filters(device):
-                        filtered[key] = device
-                device_mapping = filtered
-
-            # 如果没有找到任何设备，仅发出信号，不清空已有下拉框内容
-            if not device_mapping:
-                logger.info("未搜索到匹配设备: %s", controller_type)
-                self.no_device_found.emit(controller_type)
-                return
-
-            logger.info("搜索到 %s 个设备: %s", len(device_mapping), controller_type)
-            # 更新设备映射和下拉框
-            self.device_mapping = device_mapping
-            self.combo_box.clear()
-            self.combo_box.addItems(list(device_mapping.keys()))
-        finally:
-            self.search_button.setEnabled(True)
-
-    def _matches_win32_filters(self, device: dict) -> bool:
-        if not (self._win32_class_pattern or self._win32_window_pattern):
-            return True
-
-        class_name = str(device.get("class_name") or "")
-        window_name = str(device.get("window_name") or "")
-        class_match = (
-            bool(self._win32_class_pattern.search(class_name))
-            if self._win32_class_pattern
-            else True
-        )
-        window_match = (
-            bool(self._win32_window_pattern.search(window_name))
-            if self._win32_window_pattern
-            else True
-        )
-
-        if self._win32_class_pattern and self._win32_window_pattern:
-            return class_match and window_match
-        return class_match and window_match
-
-    def set_win32_filters(self, class_regex: str | None, window_regex: str | None):
-        self._win32_class_pattern = self._compile_regex(class_regex, "class")
-        self._win32_window_pattern = self._compile_regex(window_regex, "window")
-
-    def set_macos_filters(self, title_regex: str | None):
-        self._macos_title_pattern = self._compile_regex(title_regex, "title")
-
-    def _matches_macos_filters(self, device: dict) -> bool:
-        if not self._macos_title_pattern:
-            return True
-        window_name = str(device.get("window_name") or "")
-        return bool(self._macos_title_pattern.search(window_name))
-
-    def _compile_regex(self, pattern: str | None, label: str):
-        if not pattern:
-            return None
-        try:
-            return re.compile(pattern)
-        except re.error as exc:
-            logger.warning(f"正则过滤器 [{label}] 编译失败: {exc}")
-            return None
+    def _select(self, name):
+        if name in self.device_mapping:
+            self.selected.emit(name, self.device_mapping[name])

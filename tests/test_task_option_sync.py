@@ -18,7 +18,7 @@ from app.common.constants import _RESOURCE_
 from app.desktop.facade.option_facade import OptionFacade
 from app.desktop.facade.task_facade import TaskFacade
 from app.core.item import ConfigItem, TaskItem
-from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.signals import EditorSignals, ViewSignalBus, RuntimeSignals
 from app.desktop.config_service import ConfigService, JsonConfigRepository
 from app.desktop.option_service import OptionService
 from app.desktop.task_service import TaskService
@@ -247,14 +247,22 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         form = OptionFormWidget()
         self.addCleanup(form.deleteLater)
         form.build_from_structure(structure, saved)
-        branches = form.get_options()["mode"]["branches"]
-        self.assertEqual({"value": "Y", "hidden": True}, branches["B"]["level"])
-        self.assertEqual({"value": "X"}, branches["A"]["level"])
-        self.assertNotIn("removed", branches)
-        form.option_items["mode"].set_value("B")
-        branches = form.get_options()["mode"]["branches"]
-        self.assertEqual({"value": "Y"}, branches["B"]["level"])
-        self.assertEqual({"value": "X", "hidden": True}, branches["A"]["level"])
+        mode = form.option_items["mode"]
+        (a,) = mode.get_child_widgets_for_value("A")
+        (b,) = mode.get_child_widgets_for_value("B")
+        self.assertFalse(mode.get_child_widgets_for_value("removed"))
+        self.assertEqual(a.control_widget.currentText(), "X")
+        self.assertEqual(b.control_widget.currentText(), "Y")
+        self.assertFalse(a.isHidden())
+        self.assertTrue(b.isHidden())
+        edits = []
+        form.bind_fields(lambda field, value: edits.append((field.path, value)) or True)
+        mode.control_widget.setCurrentIndex(1)
+        self.assertTrue(a.isHidden())
+        self.assertFalse(b.isHidden())
+        self.assertEqual(b.control_widget.currentText(), "Y")
+        b.control_widget.setCurrentIndex(0)
+        self.assertEqual(edits, [(("mode",), "B"), (("mode", "B", "level"), "X")])
 
     def test_startup_persists_once_and_read_state_is_per_instance(self):
         with patch.object(
@@ -268,7 +276,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             service.on_config_changed(self.config_id)
             service.reload_interface(self.interface)
             save.assert_called_once()
-        self.assertTrue(service.update_task_checked("t1", False))
+        self.assertTrue(service.set_checked(self.configs.target, ["t1"], False))
         self.assertEqual(["collect"], service.get_task("t1").unread_options)
         self.assertTrue(service.mark_options_read("t1", ["collect"]))
         self.assertFalse(service.mark_options_read("t1", ["collect"]))
@@ -339,7 +347,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             interface_task_list_materialized=True,
         )
         self.configs.save_config("other", other)
-        self.configs.current_config_id = "other"
+        self.assertTrue(self.configs.select("other"))
         interface = _interface()
         interface["task"][0]["option"] = ["different"]
         interface["option"]["different"] = {"cases": [{"name": "v"}]}
@@ -364,10 +372,8 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             tasks=TaskFacade(service),
             options=OptionFacade(options),
             view_signals=signals,
-            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None),
+            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None, events=RuntimeSignals()),
             interface_api=SimpleNamespace(data=self.interface),
-            select_task=options.select_task,
-            update_task_checked=service.update_task_checked,
         )
         rows = TaskDragListWidget(coordinator)
         panel = OptionWidget(coordinator)

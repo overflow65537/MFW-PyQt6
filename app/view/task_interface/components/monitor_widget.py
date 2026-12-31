@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
@@ -13,10 +13,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import IndeterminateProgressRing
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
-from app.common.signal_bus import signalBus
-
-if TYPE_CHECKING:
-    from app.view.monitor_interface.monitor_interface import MonitorInterface
+from app.view.monitor.preview_feed import PreviewFeed
 
 
 class _ClickablePreviewLabel(QLabel):
@@ -33,12 +30,12 @@ class _ClickablePreviewLabel(QLabel):
 
 
 class MonitorWidget(QWidget):
-    """任务页监控预览：镜像 MonitorInterface 画面，点击跳转监控页。"""
+    """任务页监控预览：显示共享画面，点击跳转监控页。"""
 
-    def __init__(self, monitor: "MonitorInterface", parent=None):
+    def __init__(self, feed: PreviewFeed, parent=None):
         super().__init__(parent=parent)
         self.setObjectName("MonitorWidget")
-        self._monitor = monitor
+        self._feed = feed
         self._preview_pixmap: Optional[QPixmap] = None
 
         self._setup_ui()
@@ -122,17 +119,17 @@ class MonitorWidget(QWidget):
         self._loading_overlay.hide()
 
     def _connect_monitor_signals(self) -> None:
-        self._monitor.preview_pixmap_changed.connect(self._on_preview_pixmap_changed)
-        self._monitor.preview_cleared.connect(self._clear_preview)
-        self._monitor.loading_changed.connect(self._on_loading_changed)
+        self._feed.preview_pixmap_changed.connect(self._on_preview_pixmap_changed)
+        self._feed.preview_cleared.connect(self._clear_preview)
+        self._feed.loading_changed.connect(self._on_loading_changed)
 
     def _sync_from_monitor(self) -> None:
-        pixmap = self._monitor.source_preview_pixmap
+        pixmap = self._feed.pixmap
         if pixmap is not None and not pixmap.isNull():
             self._on_preview_pixmap_changed(pixmap)
         else:
             self._clear_preview()
-        self._on_loading_changed(self._monitor.is_starting)
+        self._on_loading_changed(self._feed.loading)
 
     def set_preview_bounds(self, width: int, height: int) -> None:
         if width <= 0 or height <= 0:
@@ -183,7 +180,7 @@ class MonitorWidget(QWidget):
             self._loading_indicator.stop()
 
     def _on_preview_clicked(self) -> None:
-        signalBus.monitor_page_requested.emit()
+        self._feed.open_requested.emit()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

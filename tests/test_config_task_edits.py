@@ -190,17 +190,20 @@ def test_form_and_task_execution_omit_nested_options_for_other_resources(service
 
 
 def test_task_visibility_survives_cache_replacement(services):
-    from app.view.task_interface.components.list_widget import TaskDragListWidget
+    from app.presentation.task.task_list import is_visible
 
     _, tasks, options = services
     tasks.interface["task"][0]["resource"] = ["b"]
     task = tasks.get_tasks()[3]
-    assert tasks.update_task_checked(task.item_id, True)
+    target = tasks.config_service.target
+    assert not tasks.set_checked(target, [task.item_id], True)
+    assert tasks.update_task(deepcopy(task))
     assert tasks.get_task(task.item_id).is_hidden
-    assert not TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))
+    assert not is_visible(tasks.get_task(task.item_id), False)
     assert options.update_resource_selection("B")
-    assert tasks.reorder_tasks([task.item_id])
-    assert TaskDragListWidget._should_include(None, tasks.get_task(task.item_id))
+    order = [t.item_id for t in tasks.get_tasks()]
+    assert tasks.reorder_tasks(target, order, order)
+    assert is_visible(tasks.get_task(task.item_id), False)
 
 
 def test_reading_another_bundle_does_not_migrate_with_active_interface(services):
@@ -213,7 +216,7 @@ def test_reading_another_bundle_does_not_migrate_with_active_interface(services)
     raw = configs.repo.load_config("other")
     assert configs.get_config("other").tasks == []
     assert configs.repo.load_config("other") == raw
-    configs.current_config_id = "other"
+    assert configs.select("other")
     tasks.reload_interface({
         "name": "Bundle B",
         "controller": [{"name": "PC"}],
@@ -248,9 +251,9 @@ def test_create_config_writes_complete_task_list_once(services, tmp_path, source
     co._interface_path = tmp_path / "interface.json"
     co._resolve_interface_path_from_bundle = Mock(return_value=co._interface_path)
     co._view_signals = Mock()
-    configs.register_on_change(tasks.on_config_changed)
+    configs.signal_bus.config_changed.connect(tasks.on_config_changed)
     events = []
-    tasks.signal_bus.tasks_loaded.connect(events.append)
+    tasks.signal_bus.config_changed.connect(events.append)
     item = ConfigItem("New", "new", [], [], "Test")
     with patch.object(configs.repo, "save_config", wraps=configs.repo.save_config) as save:
         assert co.add_config(
@@ -260,7 +263,8 @@ def test_create_config_writes_complete_task_list_once(services, tmp_path, source
         ) == "new"
         save.assert_called_once()
     saved = configs.get_current_config()
-    assert len(events) == 1
+    assert events == ["new"]
+    assert tasks.current_tasks == saved.tasks
     assert len(saved.tasks) == count + 4
     assert len({task.item_id for task in saved.tasks}) == len(saved.tasks)
     assert saved.tasks[-1].item_id == "Post-Action"
@@ -296,7 +300,7 @@ def test_new_config_uses_target_bundle_defaults_before_activation(services, tmp_
     co._interface_path = tmp_path / "original.json"
     co._resolve_interface_path_from_bundle = Mock(return_value=path)
     co._view_signals = Mock()
-    configs.register_on_change(lambda _: tasks.reload_interface(target))
+    configs.signal_bus.config_changed.connect(lambda _: tasks.reload_interface(target))
     with patch.object(configs.repo, "save_config", wraps=configs.repo.save_config) as save:
         assert co.add_config(ConfigItem("New", "new", [], [], "Other"), preset_name="one") == "new"
         save.assert_called_once()

@@ -1,31 +1,34 @@
+from PySide6.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QListWidgetItem,
     QAbstractItemView,
     QGraphicsOpacityEffect,
-    QWidget,
     QHBoxLayout,
-    QVBoxLayout,
+    QListWidgetItem,
     QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import (
-    Qt,
-    Signal,
-    QPropertyAnimation,
-    QParallelAnimationGroup,
-    QEasingCurve,
-    QTimer,
-    QSize,
-    QEvent,
-    QPoint,
-)
-from qfluentwidgets import ListWidget, IndeterminateProgressRing, SimpleCardWidget
+from qfluentwidgets import IndeterminateProgressRing, ListWidget, SimpleCardWidget
 
-from app.desktop.coordinator import  ServiceCoordinator
-from app.core.item import TaskItem, ConfigItem
-from app.view.task_interface.components.list_item import TaskListItem, ConfigListItem
-from app.utils.logger import logger
+from app.common.constants import _CONTROLLER_, _RESOURCE_
 from app.common.signal_bus import signalBus
-from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, _SETTING_
+from app.core.item import ConfigItem, TaskItem
+from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.task.config_list import ConfigListViewModel
+from app.presentation.task.task_list import TaskListViewModel, TaskRow
+from app.utils.logger import logger
+from app.view.task_interface.components.list_item import ConfigListItem, TaskListItem
 
 
 class BaseListWidget(ListWidget):
@@ -66,10 +69,9 @@ class BaseListWidget(ListWidget):
                 and widget.item.item_id == item_id
             ):
                 self.setCurrentItem(li)
-                self.scrollToItem(
-                    li, QAbstractItemView.ScrollHint.PositionAtCenter
-                )
-                break
+                self.scrollToItem(li, QAbstractItemView.ScrollHint.PositionAtCenter)
+                return widget
+        return None
 
     def set_hover_item_widget(self, widget: QWidget | None) -> None:
         """把 qfluentwidgets 的悬浮高亮同步到指定行组件。
@@ -101,9 +103,7 @@ class BaseListWidget(ListWidget):
             delta = event.angleDelta().y()
         if delta != 0 and self.verticalScrollBar():
             step = int(delta * self._WHEEL_SCROLL_FACTOR)
-            self.verticalScrollBar().setValue(
-                self.verticalScrollBar().value() - step
-            )
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - step)
             event.accept()
             return
         super().wheelEvent(event)
@@ -139,6 +139,8 @@ class TaskDragListWidget(BaseListWidget):
     """任务拖拽列表组件：支持拖动排序、添加、修改、删除任务（基础任务禁止删除/拖动）"""
 
     task_opened = Signal(str)
+    run_requested = Signal(object, str, bool)
+    insert_requested = Signal(object, str)
     _TASK_ITEM_HEIGHT = 44
     _DRAG_SCROLL_MARGIN = 40
     _DRAG_SCROLL_TIMER_INTERVAL_MS = 16
@@ -152,14 +154,15 @@ class TaskDragListWidget(BaseListWidget):
         parent=None,
     ):
         super().__init__(service_coordinator, parent)
-        self._persist_changes = True
+        self.rows = TaskListViewModel(
+            service_coordinator.tasks, service_coordinator.options
+        )
+        self._can_start = True
         self._editable = True
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
-        # 标记是否处于批量刷新阶段，用于保持服务端给出的顺序
-        self._bulk_updating: bool = False
 
         self._fade_effect = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self._fade_effect)
@@ -186,11 +189,9 @@ class TaskDragListWidget(BaseListWidget):
         # 维护 task_id -> widget 的映射，避免重复遍历列表
         self._task_widgets: dict[str, TaskListItem] = {}
         self._skeleton_items: list[QListWidgetItem] = []
-        self._pending_tasks: list[TaskItem] = []
+        self._pending_tasks: list[TaskRow] = []
         self._render_index: int = 0
         self._loading_tasks: bool = False
-        # 维护待处理的任务状态（当 widget 还未创建时）
-        self._pending_task_statuses: dict[str, str] = {}
 
         self._init_loading_overlay()
 
@@ -205,16 +206,18 @@ class TaskDragListWidget(BaseListWidget):
         )
         service_coordinator.view_signals.task_modified.connect(self.modify_task)
         service_coordinator.view_signals.task_removed.connect(self.remove_task)
-        
-        # 监听任务状态变化信号
-        from app.common.signal_bus import signalBus
-        signalBus.task_status_changed.connect(self._on_task_status_changed)
-        
-        self._bulk_toggle_queue: list[tuple[TaskListItem, bool]] = []
+
+        self._runtime_events = None
+        self._bind_statuses()
+        service_coordinator.view_signals.active_runtime_changed.connect(
+            self._bind_statuses
+        )
+
+        self._bulk_toggle_queue: list[str] = []
         self._bulk_toggle_timer = QTimer(self)
         self._bulk_toggle_timer.setSingleShot(True)
         self._bulk_toggle_timer.timeout.connect(self._process_bulk_toggle_step)
-        
+
         # 拖拽时自动滚动相关
         self._drag_scroll_timer = QTimer(self)
         self._drag_scroll_timer.timeout.connect(self._on_drag_scroll_timer)
@@ -222,12 +225,13 @@ class TaskDragListWidget(BaseListWidget):
         self._drag_scroll_step = self._DRAG_SCROLL_MIN_STEP
         self._is_dragging = False
         self._reorder_animation_group: QParallelAnimationGroup | None = None
-        
+
         self.update_list()
 
-    def set_editable(self, enabled: bool) -> None:
+    def set_editable(self, enabled: bool, can_start: bool = True) -> None:
         """切换配置后按批次创建的新行也必须遵守当前的编辑状态。"""
         self._editable = enabled
+        self._can_start = can_start
         self.setDragEnabled(enabled)
         self.setAcceptDrops(enabled)
         if not enabled:
@@ -236,6 +240,8 @@ class TaskDragListWidget(BaseListWidget):
             self._apply_row_editability(widget)
 
     def _apply_row_editability(self, widget: TaskListItem) -> None:
+        widget.editable = self._editable
+        widget.can_start = self._can_start
         editable = self._editable and not widget.task.is_base_task()
         widget.checkbox.setEnabled(editable and widget.interface_allows)
         widget.setting_button.setEnabled(editable)
@@ -243,20 +249,27 @@ class TaskDragListWidget(BaseListWidget):
     def _on_item_selected_to_service(self, item_id: str):
         if self._suppress_selection_notify or self._loading_tasks:
             return
-        self.service_coordinator.select_task(item_id)
+        self.rows.select(item_id)
 
     def _on_task_opened(self, item):
         """仅响应用户点击和键盘选择，恢复高亮或勾选任务不算查看。"""
         if self._suppress_selection_notify or self._loading_tasks or item is None:
             return
         widget = self.itemWidget(item)
-        if isinstance(widget, TaskListItem) and widget.task.unread_options:
+        if (
+            self.rows.current
+            and isinstance(widget, TaskListItem)
+            and widget.task.unread_options
+        ):
             self.task_opened.emit(widget.task.item_id)
 
     def keyPressEvent(self, event):
         previous = self.currentItem()
         super().keyPressEvent(event)
-        if self.currentItem() != previous or event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if self.currentItem() != previous or event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        ):
             self._on_task_opened(self.currentItem())
 
     def _on_item_selected(self, current, previous):
@@ -265,20 +278,12 @@ class TaskDragListWidget(BaseListWidget):
             return
         super()._on_item_selected(current, previous)
 
-    def _should_include(self, task: TaskItem) -> bool:
-        """普通任务与 Runner 共用配置层计算的可见性。"""
-        if task.item_id == _SETTING_:
-            return False
-        if task.item_id == _PRETASK_:
-            return self.service_coordinator.tasks.has_visible_pretask()
-        return not task.is_hidden
-
     def dragMoveEvent(self, event):
         """拖拽移动事件：检测鼠标位置并触发自动滚动，同时允许滚轮滚动"""
         self._is_dragging = True
         super().dragMoveEvent(event)
         self._update_drag_scroll_state(event.pos())
-    
+
     def _on_drag_scroll_timer(self):
         """拖拽自动滚动定时器回调"""
         if not self._is_dragging or self._drag_scroll_direction == 0:
@@ -342,7 +347,7 @@ class TaskDragListWidget(BaseListWidget):
         self._drag_scroll_timer.stop()
         self._drag_scroll_direction = 0
         self._drag_scroll_step = self._DRAG_SCROLL_MIN_STEP
-    
+
     def wheelEvent(self, event):
         """重写滚轮事件，确保在拖拽期间也能使用滚轮滚动"""
         # 即使在拖拽期间也允许滚轮滚动
@@ -351,21 +356,19 @@ class TaskDragListWidget(BaseListWidget):
             delta = event.angleDelta().y()
         if delta != 0 and self.verticalScrollBar():
             step = int(delta * self._WHEEL_SCROLL_FACTOR)
-            self.verticalScrollBar().setValue(
-                self.verticalScrollBar().value() - step
-            )
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - step)
             if self._is_dragging:
                 self._update_drag_scroll_state(event.position().toPoint())
             event.accept()
             return
         super().wheelEvent(event)
-    
+
     def dragLeaveEvent(self, event):
         """拖拽离开事件：停止自动滚动"""
         self._stop_drag_scroll()
         self._is_dragging = False
         super().dragLeaveEvent(event)
-    
+
     def dropEvent(self, event):
         previous_tasks = self._collect_task_items()
         previous_order = [task.item_id for task in previous_tasks]
@@ -380,11 +383,13 @@ class TaskDragListWidget(BaseListWidget):
             return
 
         super().dropEvent(event)
-        self._handle_drop_result(previous_tasks, previous_order, protected, previous_positions, event)
+        self._handle_drop_result(
+            previous_tasks, previous_order, protected, previous_positions, event
+        )
 
     def _handle_drop_result(
         self,
-        previous_tasks: list[TaskItem],
+        previous_tasks: list[TaskRow],
         previous_order: list[str],
         protected: dict[int, str],
         previous_positions: dict[str, QPoint],
@@ -406,28 +411,19 @@ class TaskDragListWidget(BaseListWidget):
             event.ignore()
             return
 
-        full_tasks = self.service_coordinator.tasks.get_tasks()
-        reorder_seq = self._build_reorder_sequence(full_tasks, current_tasks)
-        if reorder_seq == [task.item_id for task in full_tasks]:
-            self._animate_reorder(previous_positions)
-            return
-
-        if not self.service_coordinator.reorder_tasks(reorder_seq):
-            self._restore_order(previous_order)
+        if not self.rows.reorder(current_order):
+            self.update_list()
             event.ignore()
             return
-
         self._animate_reorder(previous_positions)
 
     def _is_valid_drop_result(
-        self, current_tasks: list[TaskItem], protected: dict[int, str]
+        self, current_tasks: list[TaskRow], protected: dict[int, str]
     ) -> bool:
         """校验拖拽结果是否合法。"""
         return self._base_positions_intact(current_tasks, protected)
 
-    def _is_drop_target_protected(
-        self, pos: QPoint, protected: dict[int, str]
-    ) -> bool:
+    def _is_drop_target_protected(self, pos: QPoint, protected: dict[int, str]) -> bool:
         """在 drop 前快速判断目标行是否命中受保护槽位。"""
         if not protected:
             return False
@@ -440,7 +436,8 @@ class TaskDragListWidget(BaseListWidget):
     def _on_config_changed(self, config_id: str) -> None:
         """Reload tasks when user switches configuration."""
         self._cancel_bulk_toggle()
-        self._pending_task_statuses.clear()
+        self._list_render_generation += 1
+        self._pending_restore_item_id = None
         if self._fade_out.state() == QPropertyAnimation.State.Running:
             self._pending_refresh = True
             return
@@ -449,8 +446,8 @@ class TaskDragListWidget(BaseListWidget):
         self._pending_refresh = True
         self._show_loading_overlay()
         self._fade_out.start()
-        QTimer.singleShot(10, self.clearSelection)
-    
+        self.clearSelection()
+
     def _on_resource_changed(self, options: dict) -> None:
         """当选项变化时，更新任务列表显示"""
         # 资源或控制器变化时，刷新任务列表（会重新计算 is_hidden）
@@ -461,18 +458,10 @@ class TaskDragListWidget(BaseListWidget):
             else:
                 self._pending_restore_item_id = _RESOURCE_
             self.update_list()
-        else:
-            # 其他选项变化时，更新所有 TaskListItem 的选项显示
-            # 使用 QTimer.singleShot 确保 task 更新完成后再更新显示
-            QTimer.singleShot(10, self._update_all_task_option_displays)
-    
-    def _update_all_task_option_displays(self):
-        """更新所有 TaskListItem 的选项显示"""
-        for i in range(self.count()):
-            item = self.item(i)
-            widget = self.itemWidget(item)
-            if isinstance(widget, TaskListItem):
-                widget._update_option_display()
+        elif options:
+            key = self.service_coordinator.options.current_task_id
+            if key and self.rows.current:
+                self._refresh_row(key)
 
     def _on_fade_out_finished(self) -> None:
         if not self._pending_refresh:
@@ -500,9 +489,7 @@ class TaskDragListWidget(BaseListWidget):
         self.setCurrentRow(-1)
         self._task_widgets.clear()
         self._skeleton_items.clear()
-        # 不清除待处理状态，因为任务列表刷新后这些状态仍然有效
-        all_tasks = self.service_coordinator.tasks.get_tasks()
-        task_list = [t for t in all_tasks if self._should_include(t)]
+        task_list = self.rows.load()
         self._pending_tasks = task_list
         self._render_index = 0
         self._loading_tasks = bool(task_list)
@@ -511,7 +498,7 @@ class TaskDragListWidget(BaseListWidget):
         self._add_task_skeletons(len(task_list))
         if self._pending_tasks:
             QTimer.singleShot(
-                5, lambda: self._render_pending_task(render_generation)
+                5, self, lambda: self._render_pending_task(render_generation)
             )
         else:
             self._loading_tasks = False
@@ -569,7 +556,7 @@ class TaskDragListWidget(BaseListWidget):
 
     def _render_pending_task(self, render_generation: int):
         """逐项替换骨架为真实任务组件，确保 UI 不被阻塞"""
-        if render_generation != self._list_render_generation:
+        if render_generation != self._list_render_generation or not self.rows.current:
             return
         if self._render_index >= len(self._pending_tasks):
             self._pending_tasks = []
@@ -592,16 +579,9 @@ class TaskDragListWidget(BaseListWidget):
                         self.setCurrentItem(li)
                         break
         self._render_index += 1
-        QTimer.singleShot(
-            5, lambda: self._render_pending_task(render_generation)
-        )
+        QTimer.singleShot(5, self, lambda: self._render_pending_task(render_generation))
 
-    def _render_task_at_index(self, index: int, task: TaskItem):
-        """将指定位置的骨架替换为实际的 `TaskListItem`"""
-        try:
-            interface = self.service_coordinator.tasks.interface
-        except Exception:
-            interface = None
+    def _render_task_at_index(self, index: int, task: TaskRow):
         if index < len(self._skeleton_items):
             list_item = self._skeleton_items[index]
         else:
@@ -614,10 +594,7 @@ class TaskDragListWidget(BaseListWidget):
         if isinstance(placeholder, TaskSkeletonWidget):
             placeholder.deleteLater()
 
-        task_widget = TaskListItem(
-            task, interface=interface, service_coordinator=self.service_coordinator
-        )
-        task_widget.checkbox_changed.connect(self._on_task_checkbox_changed)
+        task_widget = self._make_row(task)
 
         flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
         if not task.is_base_task():
@@ -629,135 +606,74 @@ class TaskDragListWidget(BaseListWidget):
         self.setItemWidget(list_item, task_widget)
         self._task_widgets[task.item_id] = task_widget
         self._apply_row_editability(task_widget)
-        
-        # 检查是否有待处理的状态，如果有则立即应用
-        status = self._pending_task_statuses.pop(task.item_id, None)
-        if status is None:
-            status = self.service_coordinator.runtime.task_status(task.item_id)
+
+        status = self.service_coordinator.runtime.task_status(task.item_id)
         if status:
             task_widget.update_status(status)
 
+    def _make_row(self, task):
+        widget = TaskListItem(task, self.rows.target)
+        widget.checkbox_changed.connect(self._on_task_checkbox_changed)
+        widget.insert_requested.connect(self.insert_requested)
+        widget.run_requested.connect(self.run_requested)
+        widget.delete_requested.connect(self.delete_task)
+        return widget
+
+    def delete_task(self, target, key):
+        if self._editable and not self.rows.tasks.remove(target, key):
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Failed to delete task")
+            )
+
     def modify_task(self, task: TaskItem):
-        """添加或更新任务项到列表（如果存在同 id 的任务则更新，否则新增）。"""
-        self._stop_reorder_animation()
-        # 先尝试查找是否已有同 id 的项
-        existing_widget = self._task_widgets.get(task.item_id)
-        
-        # 检查任务是否符合过滤条件
-        if not self._should_include(task):
-            # 如果任务不符合过滤条件，但已经存在于列表中，则移除它
-            if existing_widget:
-                for i in range(self.count()):
-                    item = self.item(i)
-                    widget = self.itemWidget(item)
-                    if widget == existing_widget:
-                        self.takeItem(i)
-                        widget.deleteLater()
-                        self._task_widgets.pop(task.item_id, None)
-                        break
-            return
-        
-        # 获取 interface 配置
-        try:
-            interface = self.service_coordinator.tasks.interface
-        except Exception:
-            interface = None
-        # 如果已有同 id 的项，进行更新
-        if existing_widget:
-            existing_widget.task = task
-            existing_widget.update_interface(interface)
-            self._apply_row_editability(existing_widget)
-            existing_widget.name_label.setText(existing_widget._get_display_name())
-            # 更新复选框状态，反映任务的选中状态（可能因隐藏而改变）
-            existing_widget.checkbox.blockSignals(True)
-            existing_widget.checkbox.setChecked(task.is_checked)
-            existing_widget.checkbox.blockSignals(False)
-            return
+        # A queued event identifies the row; read its current value from Desktop.
+        self._refresh_row(task.item_id)
 
-        if self._loading_tasks:
-            # 正在依次渲染骨架，不需要重复插入
+    def _refresh_row(self, key: str):
+        if not self.rows.current:
             return
-
-        # 否则按原有逻辑新增项
-        list_item = QListWidgetItem()
-        list_item.setSizeHint(QSize(0, self._TASK_ITEM_HEIGHT))
-        task_widget = TaskListItem(
-            task, interface=interface, service_coordinator=self.service_coordinator
-        )
-        # 复选框状态变更信号
-        task_widget.checkbox_changed.connect(self._on_task_checkbox_changed)
-        # 基础任务禁止拖动
-        if task.is_base_task():
-            list_item.setFlags(list_item.flags() & ~Qt.ItemFlag.ItemIsDragEnabled)
-        
-        # 批量刷新时严格按传入顺序追加；单项新增时根据任务在完整列表中的位置插入
-        if self._bulk_updating:
-            self.addItem(list_item)
+        task = self.rows.row(key)
+        widget = self._task_widgets.get(key)
+        if task is None:
+            self.remove_task(key)
+        elif widget:
+            widget.render(task)
+            self._apply_row_editability(widget)
+        elif self._loading_tasks:
+            for index, row in enumerate(self._pending_tasks):
+                if row.item_id == key:
+                    self._pending_tasks[index] = task
+                    return
+            self.update_list()
         else:
-            # 获取完整任务列表，找到新任务在完整列表中的位置
-            all_tasks = self.service_coordinator.tasks.get_tasks()
-            task_index_in_all = -1
-            for i, t in enumerate(all_tasks):
-                if t.item_id == task.item_id:
-                    task_index_in_all = i
-                    break
-            
-            # 在 UI 列表中找到对应的插入位置
-            # 需要找到在完整列表中，位于当前任务之前且符合过滤条件的最后一个任务在 UI 中的位置
-            insert_index = self.count()  # 默认插入到最后
-            if task_index_in_all >= 0:
-                # 创建 UI 中任务 item_id 到索引的映射，提高查找效率
-                ui_task_positions = {}
-                for j in range(self.count()):
-                    item = self.item(j)
-                    widget = self.itemWidget(item)
-                    if isinstance(widget, TaskListItem):
-                        ui_task_positions[widget.task.item_id] = j
-                
-                # 从完整列表中，找到当前任务之前的所有任务
-                # 然后在 UI 列表中找到这些任务中最后一个符合过滤条件的任务位置
-                for i in range(task_index_in_all - 1, -1, -1):
-                    prev_task = all_tasks[i]
-                    # 检查这个任务是否在 UI 列表中
-                    if prev_task.item_id in ui_task_positions:
-                        # 找到了前一个任务在 UI 中的位置，插入到它后面
-                        insert_index = ui_task_positions[prev_task.item_id] + 1
-                        break
-            
-            # 如果没找到合适的位置，使用默认位置（倒数第二位，确保"完成后操作"始终在最后）
-            if insert_index >= self.count():
-                insert_index = max(0, self.count() - 1)
-            
-            self.insertItem(insert_index, list_item)
-        self.setItemWidget(list_item, task_widget)
-        self._task_widgets[task.item_id] = task_widget
-        self._apply_row_editability(task_widget)
+            self.rows.refresh_order()
+            self._stop_reorder_animation()
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(0, self._TASK_ITEM_HEIGHT))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsDragEnabled)
+            widget = self._make_row(task)
+            self._apply_row_editability(widget)
+            self.insertItem(self.rows.visible_ids.index(key), item)
+            self.setItemWidget(item, widget)
+            self._task_widgets[key] = widget
 
     def remove_task(self, task_id: str):
-        """移除任务项，基础任务不可移除"""
+        if not self.rows.current:
+            return
+        if self._loading_tasks:
+            self.update_list()
+            return
         self._stop_reorder_animation()
-        # 检查是否为基础任务
-        for i in range(self.count()):
-            item = self.item(i)
-            widget = self.itemWidget(item)
-            if isinstance(widget, TaskListItem) and widget.task.item_id == task_id:
-                if widget.task.is_base_task():
-                    # 基础任务不可删除，记录日志并显示提示
-                    signalBus.info_bar_requested.emit(
-                        "warning",
-                        self.tr(
-                            "Base tasks (Resource, Post-Task) cannot be deleted (ID: {id})"
-                        ).format(id=task_id),
-                    )
-                    return
-                self.takeItem(i)
-                widget.deleteLater()
-                self._task_widgets.pop(task_id, None)
-                break
+        self.rows.refresh_order()
+        index = self._find_row_by_task_id(task_id)
+        if index >= 0:
+            widget = self._task_widgets.pop(task_id)
+            self.takeItem(index)
+            widget.deleteLater()
 
-    def _collect_task_items(self) -> list[TaskItem]:
-        """Collect TaskItem instances from current widgets for ordering checks."""
-        tasks: list[TaskItem] = []
+    def _collect_task_items(self) -> list[TaskRow]:
+        """Collect visible rows from current widgets for ordering checks."""
+        tasks: list[TaskRow] = []
         for i in range(self.count()):
             item = self.item(i)
             widget = self.itemWidget(item)
@@ -765,16 +681,14 @@ class TaskDragListWidget(BaseListWidget):
                 tasks.append(widget.task)
         return tasks
 
-    def _protected_positions(self, tasks: list[TaskItem]) -> dict[int, str]:
+    def _protected_positions(self, tasks: list[TaskRow]) -> dict[int, str]:
         """Record base task rows that must remain fixed during drag."""
         return {
-            idx: task.item_id
-            for idx, task in enumerate(tasks)
-            if task.is_base_task()
+            idx: task.item_id for idx, task in enumerate(tasks) if task.is_base_task()
         }
 
     def _base_positions_intact(
-        self, tasks: list[TaskItem], protected: dict[int, str]
+        self, tasks: list[TaskRow], protected: dict[int, str]
     ) -> bool:
         """Verify base tasks still occupy their original rows after a drop."""
         for idx, expected_id in protected.items():
@@ -806,27 +720,6 @@ class TaskDragListWidget(BaseListWidget):
             if isinstance(widget, TaskListItem) and widget.task.item_id == task_id:
                 return row
         return -1
-
-    def _build_reorder_sequence(
-        self, full_tasks: list[TaskItem], visible_tasks: list[TaskItem]
-    ) -> list[str]:
-        """
-        根据当前可见任务的顺序生成完整的任务排序。
-        因资源/控制器不可用的隐藏项不在列表中，需按完整列表穿插保留其位置。
-        """
-        visible_ids = iter([task.item_id for task in visible_tasks])
-        ordered: list[str] = []
-        for task in full_tasks:
-            if self._should_include(task):
-                try:
-                    ordered.append(next(visible_ids))
-                except StopIteration:
-                    continue
-            else:
-                ordered.append(task.item_id)
-
-        ordered.extend(list(visible_ids))
-        return ordered
 
     def _capture_task_widget_positions(self) -> dict[str, QPoint]:
         """记录当前可见任务项的位置，用于 drop 后平滑过渡。"""
@@ -918,142 +811,95 @@ class TaskDragListWidget(BaseListWidget):
         if hasattr(self, "_loading_overlay"):
             self._loading_overlay.setGeometry(self.viewport().geometry())
 
-    def _on_task_checkbox_changed(self, task_id: str, is_checked: bool):
-        """提交勾选命令；失败时无递归地恢复服务端状态。"""
-        task = self.service_coordinator.tasks.get_task(task_id)
-        if task is None or task.is_base_task():
-            return
-
-        previous_state = task.is_checked
-        try:
-            success = self.service_coordinator.update_task_checked(
-                task_id,
-                is_checked,
-            )
-        except Exception:
-            success = False
-            logger.exception("更新任务勾选状态失败: %s", task_id)
-
-        if success:
-            return
-
+    def _on_task_checkbox_changed(self, target, task_id: str, is_checked: bool):
         widget = self._task_widgets.get(task_id)
-        if widget is None:
+        if widget is None or widget.target != target:
             return
+        try:
+            if self._editable and self.rows.set_checked(target, [task_id], is_checked):
+                return
+        except (OSError, RuntimeError, TypeError, ValueError):
+            logger.exception("Failed to update task selection")
         widget.checkbox.blockSignals(True)
         try:
-            widget.checkbox.setChecked(previous_state)
+            widget.checkbox.setChecked(widget.task.is_checked)
         finally:
             widget.checkbox.blockSignals(False)
 
-    def select_all(self) -> None:
-        """批量勾选当前列表中的任务（基础任务除外）。"""
-        steps: list[tuple[TaskListItem, bool]] = []
-        for i in range(self.count()):
-            item = self.item(i)
-            widget = self.itemWidget(item)
-            if isinstance(widget, TaskListItem):
-                if not widget.task.is_base_task():
-                    steps.append((widget, True))
-        self._enqueue_bulk_toggle(steps)
+    def select_all(self):
+        self._enqueue_bulk_toggle(True)
 
-    def deselect_all(self) -> None:
-        """批量取消当前列表中的任务勾选（基础任务除外）。"""
-        steps: list[tuple[TaskListItem, bool]] = []
-        for i in range(self.count()):
-            item = self.item(i)
-            widget = self.itemWidget(item)
-            if isinstance(widget, TaskListItem):
-                if widget.task.is_base_task():
-                    continue
-                steps.append((widget, False))
-        self._enqueue_bulk_toggle(steps)
+    def deselect_all(self):
+        self._enqueue_bulk_toggle(False)
 
-    def _cancel_bulk_toggle(self) -> None:
+    def _cancel_bulk_toggle(self):
         self._bulk_toggle_timer.stop()
         self._bulk_toggle_queue.clear()
 
-    def _enqueue_bulk_toggle(self, steps: list[tuple[TaskListItem, bool]]) -> None:
-        if not self._editable or not steps:
+    def _enqueue_bulk_toggle(self, checked: bool):
+        if not self._editable or not self.rows.current or self._loading_tasks:
             return
-        self._bulk_toggle_queue = steps
-        if not self._bulk_toggle_timer.isActive():
-            self._bulk_toggle_timer.start(10)
+        self._bulk_target = self.rows.target
+        self._bulk_checked = checked
+        self._bulk_toggle_queue = [
+            key
+            for key, widget in self._task_widgets.items()
+            if widget.checkbox.isEnabled()
+        ]
+        self._bulk_toggle_timer.start(10)
 
-    def _process_bulk_toggle_step(self) -> None:
-        if not self._bulk_toggle_queue:
-            return
-        widget, target_state = self._bulk_toggle_queue.pop(0)
+    def _process_bulk_toggle_step(self):
+        ids, self._bulk_toggle_queue = self._bulk_toggle_queue, []
         if (
-            self._task_widgets.get(widget.task.item_id) is widget
-            and widget.checkbox.isEnabled()
-            and widget.checkbox.isChecked() != target_state
+            self._editable
+            and ids
+            and self.rows.current
+            and not self.rows.set_checked(self._bulk_target, ids, self._bulk_checked)
         ):
-            widget.checkbox.setChecked(target_state)
-        if self._bulk_toggle_queue:
-            self._bulk_toggle_timer.start(1)
-    
-    def _on_task_status_changed(self, task_id: str, status: str):
-        """处理任务状态变化
-        
-        Args:
-            task_id: 任务ID
-            status: 状态字符串，可选值:
-                "running", "completed", "failed", "restart_success",
-                "waiting", "skipped", ""(清除状态)
-        """
-        # 从任务widget映射中查找对应的widget
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Failed to save task selection")
+            )
+
+    def _bind_statuses(self):
+        if self._runtime_events is not None:
+            self._cancel_bulk_toggle()
+        events = self.service_coordinator.runtime.events
+        if self._runtime_events is events:
+            return
+        if self._runtime_events is not None:
+            self._runtime_events.task_status_changed.disconnect(
+                self._on_task_status_changed
+            )
+        self._runtime_events = events
+        events.task_status_changed.connect(self._on_task_status_changed)
+
+    def _on_task_status_changed(self, task_id: str, _status: str):
         widget = self._task_widgets.get(task_id)
-        if widget and isinstance(widget, TaskListItem):
-            widget.update_status(status)
-            # 清除待处理状态
-            self._pending_task_statuses.pop(task_id, None)
-        else:
-            # 如果widget还没有创建，尝试在列表中查找
-            found = False
-            for i in range(self.count()):
-                item = self.item(i)
-                item_widget = self.itemWidget(item)
-                if isinstance(item_widget, TaskListItem) and item_widget.task.item_id == task_id:
-                    item_widget.update_status(status)
-                    # 更新映射，以便下次直接找到
-                    self._task_widgets[task_id] = item_widget
-                    # 清除待处理状态
-                    self._pending_task_statuses.pop(task_id, None)
-                    found = True
-                    break
-            
-            # 如果找不到 widget，保存状态待后续应用
-            if not found:
-                if status:
-                    self._pending_task_statuses[task_id] = status
-                else:
-                    # 如果状态为空（清除状态），从待处理列表中移除
-                    self._pending_task_statuses.pop(task_id, None)
-    
+        if widget and self.rows.current:
+            widget.update_status(
+                self.service_coordinator.runtime.task_status(task_id) or ""
+            )
 
 
 class ConfigListWidget(BaseListWidget):
     """配置拖拽列表组件：只支持添加/删除配置项，无复选框"""
+
     _CONFIG_ITEM_HEIGHT = 44
 
     def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
-        # 注意：Qt 可能在构造期间触发 eventFilter，因此必须在 super().__init__ 前初始化 _locked
-        self._locked: bool = False
+        self._permissions = None
         super().__init__(service_coordinator, parent)
-        # 运行中需要屏蔽用户点击/键盘切换，但保留滚轮滚动查看
-        self.installEventFilter(self)
-        try:
-            self.viewport().installEventFilter(self)
-        except Exception:
-            pass
-
+        self.configs = ConfigListViewModel(
+            service_coordinator.configs,
+            activate=service_coordinator.select_config,
+            state=service_coordinator.get_runtime_state,
+            add=service_coordinator.create_config,
+            remove=service_coordinator.delete_config,
+        )
         self.item_selected.connect(self._on_item_selected_to_service)
 
         self.service_coordinator.view_signals.config_added.connect(self.add_config)
-        self.service_coordinator.view_signals.config_removed.connect(
-            self.remove_config
-        )
+        self.service_coordinator.view_signals.config_removed.connect(self.remove_config)
         self.service_coordinator.view_signals.config_changed.connect(
             self._on_config_changed
         )
@@ -1062,121 +908,82 @@ class ConfigListWidget(BaseListWidget):
         )
         self.update_list()
 
-    def set_locked(self, locked: bool):
-        """锁定后禁止用户通过点击/键盘切换配置，同时禁用配置项右键编辑入口。"""
-        locked = bool(locked)
-        if self._locked == locked:
-            return
-        self._locked = locked
-        # 同步每个 ConfigListItem 的锁定状态（用于禁用右键重命名等）
+    def render_permissions(self, state):
+        self._permissions = state
         for i in range(self.count()):
             item = self.item(i)
-            widget = self.itemWidget(item)
-            if isinstance(widget, ConfigListItem) and hasattr(widget, "set_locked"):
-                try:
-                    widget.set_locked(locked)
-                except Exception:
-                    pass
+            self._apply_permissions(item, self.itemWidget(item))
 
-    def eventFilter(self, obj, event):
-        if not self._locked:
-            return super().eventFilter(obj, event)
-
-        et = event.type()
-
-        # 屏蔽“切换配置”的交互：仅拦截左键（保留右键菜单与滚轮）
-        if et in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
-            try:
-                btn = event.button()
-            except Exception:
-                btn = None
-            if btn in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
-                return True
-        if et == QEvent.Type.MouseButtonDblClick:
-            try:
-                btn = event.button()
-            except Exception:
-                btn = None
-            if btn == Qt.MouseButton.LeftButton:
-                return True
-
-        # 屏蔽键盘切换与删除类按键
-        if et in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
-            try:
-                key = event.key()
-            except Exception:
-                key = None
-            if key in (
-                Qt.Key.Key_Up,
-                Qt.Key.Key_Down,
-                Qt.Key.Key_PageUp,
-                Qt.Key.Key_PageDown,
-                Qt.Key.Key_Home,
-                Qt.Key.Key_End,
-                Qt.Key.Key_Delete,
-                Qt.Key.Key_Backspace,
-                Qt.Key.Key_Return,
-                Qt.Key.Key_Enter,
-                Qt.Key.Key_Space,
-            ):
-                return True
-
-        return super().eventFilter(obj, event)
+    def _apply_permissions(self, item, widget):
+        if self._permissions is None or not isinstance(widget, ConfigListItem):
+            return
+        allowed = self._permissions.can_select(widget.item.item_id)
+        widget.set_locked(not self._permissions.can_manage_configs)
+        flags = item.flags()
+        if allowed:
+            flags |= Qt.ItemFlag.ItemIsSelectable
+        else:
+            flags &= ~Qt.ItemFlag.ItemIsSelectable
+        if flags != item.flags():
+            with QSignalBlocker(self):
+                item.setFlags(flags)
 
     def _on_item_selected_to_service(self, item_id: str):
-        if self._locked:
-            # Multi-instance off: ignore user clicks; keep the current highlight.
-            current_config_id = self.service_coordinator.configs.current_config_id
-            if current_config_id and current_config_id != item_id:
-                self._select_config_by_id(current_config_id)
-            return
-        if not self.service_coordinator.select_config(item_id):
-            current_config_id = self.service_coordinator.configs.current_config_id
-            if current_config_id:
-                self._select_config_by_id(current_config_id)
+        if not self.configs.select(item_id, self._permissions):
+            self._select_config_by_id(self.configs.current)
+            if self._permissions is None or self._permissions.can_select(item_id):
+                signalBus.info_bar_requested.emit(
+                    "warning", self.tr("Failed to switch configuration")
+                )
 
     def update_list(self):
-        """刷新配置列表UI"""
-        self.clear()
-        config_summaries = self.service_coordinator.configs.list_configs()
-        for summary in config_summaries:
-            if isinstance(summary, dict):
-                config_id = summary.get("item_id")
-            else:
-                try:
-                    config_id = summary.item_id
-                except Exception:
-                    config_id = None
-            if config_id:
-                cfg = self.service_coordinator.configs.get_config(config_id)
-                if cfg:
-                    self._add_config_to_list(cfg)
-        
-        # 选中当前配置
-        current_config_id = self.service_coordinator.configs.current_config_id
-        if current_config_id:
-            self._select_config_by_id(current_config_id)
+        with QSignalBlocker(self):
+            self.clear()
+            for row in self.configs.rows():
+                self._add_config_to_list(row)
+        self._select_config_by_id(self.configs.current)
 
-    def _add_config_to_list(self, config: ConfigItem):
-        """添加单个配置项到列表"""
-        list_item = QListWidgetItem()
-        # 显式固定 item 高度，避免 hover/选中动画区域被 Qt 计算成更高
-        list_item.setSizeHint(QSize(0, self._CONFIG_ITEM_HEIGHT))
-        config_widget = ConfigListItem(config, self.service_coordinator)
-        config_widget.set_runtime_state(
-            self.service_coordinator.get_runtime_state(config.item_id)
+    def _add_config_to_list(self, row):
+        item = QListWidgetItem()
+        item.setSizeHint(QSize(0, self._CONFIG_ITEM_HEIGHT))
+        widget = ConfigListItem(row)
+        widget.rename_requested.connect(self._rename)
+        widget.share_requested.connect(self._share)
+        self.addItem(item)
+        self.setItemWidget(item, widget)
+        self._apply_permissions(item, widget)
+
+    def _rename(self, key, name):
+        row = self.configs.rename(key, name)
+        if not row:
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Failed to rename configuration")
+            )
+            return
+        for i in range(self.count()):
+            widget = self.itemWidget(self.item(i))
+            if widget.item.item_id == key:
+                widget.render(row)
+                break
+
+    def _share(self, key):
+        try:
+            code = self.configs.share(key)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            signalBus.info_bar_requested.emit(
+                "error", self.tr("Failed to encode config for sharing.")
+            )
+            return
+        QGuiApplication.clipboard().setText(code)
+        signalBus.info_bar_requested.emit(
+            "success", self.tr("Config copied to clipboard.")
         )
-        self.addItem(list_item)
-        self.setItemWidget(list_item, config_widget)
 
     def _on_runtime_state_changed(self, config_id: str, state: str) -> None:
         for i in range(self.count()):
             item = self.item(i)
             widget = self.itemWidget(item)
-            if (
-                isinstance(widget, ConfigListItem)
-                and widget.item.item_id == config_id
-            ):
+            if isinstance(widget, ConfigListItem) and widget.item.item_id == config_id:
                 widget.set_runtime_state(state)
                 break
 
@@ -1186,17 +993,19 @@ class ConfigListWidget(BaseListWidget):
             item = self.item(i)
             widget = self.itemWidget(item)
             if isinstance(widget, ConfigListItem) and widget.item.item_id == config_id:
-                self.setCurrentRow(i)
+                with QSignalBlocker(self):
+                    self.setCurrentRow(i)
+                self.updateSelectedRows()
                 break
 
     def _on_config_changed(self, config_id: str):
         """服务层配置切换时同步高亮配置项。"""
-        self._select_config_by_id(config_id)
+        self._select_config_by_id(self.configs.current)
         signalBus.title_changed.emit()
 
     def add_config(self, config: ConfigItem):
         """添加配置项到列表"""
-        self._add_config_to_list(config)
+        self._add_config_to_list(self.configs.row(config.item_id, config.name))
         # 新增时尝试选中它，保持UI当前配置与服务一致
         self._select_config_by_id(config.item_id)
 
@@ -1206,11 +1015,12 @@ class ConfigListWidget(BaseListWidget):
             item = self.item(i)
             widget = self.itemWidget(item)
             if isinstance(widget, ConfigListItem) and widget.item.item_id == config_id:
-                self.takeItem(i)
+                with QSignalBlocker(self):
+                    self.takeItem(i)
                 widget.deleteLater()
+                self._select_config_by_id(self.configs.current)
                 break
 
     def set_current_config(self, config_id: str):
         """设置当前选中配置项"""
         self.select_item(config_id)
-

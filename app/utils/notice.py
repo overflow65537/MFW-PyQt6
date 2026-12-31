@@ -28,7 +28,6 @@ import hmac
 import hashlib
 import base64
 import urllib.parse
-import threading
 from enum import IntEnum
 
 import requests
@@ -37,7 +36,7 @@ from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from queue import Queue
-from PySide6.QtCore import QCoreApplication, QThread
+from PySide6.QtCore import QCoreApplication, QThread, Signal
 
 from app.common.signal_bus import signalBus
 from app.common.config import cfg
@@ -681,13 +680,13 @@ onebot = OneBot()
 class NoticeSendThread(QThread):
     """通用通知发送线程类"""
 
+    test_finished = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.setObjectName("NoticeSendThread")
         self._stop_flag = False
         self.queue = Queue()  # 创建消息队列
-        self._active_tasks = 0
-        self._lock = threading.Lock()
         # 内置映射表，将通知类型映射到对应的发送函数
         self.notice_mapping = {
             "dingtalk": dingtalk_send,
@@ -700,27 +699,27 @@ class NoticeSendThread(QThread):
             "onebot": onebot_send,
         }
 
-    def add_task(self, notice_type, msg_dict, status):
+    def add_task(self, notice_type, msg_dict, status, *, request_id="") -> bool:
         """向队列添加任务，通过通知类型查找对应的发送函数"""
         send_func = self.notice_mapping.get(notice_type)
+        if self._stop_flag:
+            return False
         if send_func:
             msg_dict = _normalize_message_dict(msg_dict)
-            self.queue.put((send_func, msg_dict, status))
+            self.queue.put((send_func, msg_dict, status, request_id))
             if not self.isRunning():
                 self.start()
-        else:
-            logger.error(f"未找到 {notice_type} 对应的通知发送函数")
+            return True
+        logger.error(f"未找到 {notice_type} 对应的通知发送函数")
+        return False
 
     def run(self):
         """线程执行逻辑"""
         while not self._stop_flag:
             if not self.queue.empty():
-                send_func, msg_dict, status = self.queue.get()
-                with self._lock:
-                    self._active_tasks += 1
+                send_func, msg_dict, status, request_id = self.queue.get()
                 try:
                     result = send_func(msg_dict, status)
-                    signalBus.notice_finished.emit(int(result), send_func.__name__)
                     message = format_notice_result_message(
                         send_func.__name__, int(result)
                     )
@@ -728,35 +727,20 @@ class NoticeSendThread(QThread):
                     signalBus.info_bar_requested.emit(level, message)
                 except Exception as e:
                     logger.error(f"通知线程 {send_func.__name__} 执行异常: {str(e)}")
-                    signalBus.notice_finished.emit(
-                        int(NoticeErrorCode.UNKNOWN_ERROR), send_func.__name__
+                    signalBus.info_bar_requested.emit(
+                        "warning", format_notice_result_message(send_func.__name__, int(NoticeErrorCode.UNKNOWN_ERROR))
                     )
                 finally:
-                    with self._lock:
-                        self._active_tasks -= 1
+                    if request_id:
+                        self.test_finished.emit(request_id)
                     self.queue.task_done()
             else:
                 self.msleep(100)
 
-    def stop(self, timeout_ms: int = 5000):
-        """主动停止线程（带超时，避免退出时卡死）"""
+    def stop(self, timeout_ms: int = 5000) -> bool:
+        """Request exit and let the owner keep waiting for any active delivery."""
         self._stop_flag = True
-        try:
-            # run() 不是事件循环，quit() 不一定生效，但调用也无害
-            self.quit()
-        except Exception:
-            pass
-        try:
-            if hasattr(self, "wait"):
-                if not self.wait(timeout_ms):
-                    # 最后兜底：强制终止，避免 'Destroyed while thread is still running'
-                    try:
-                        self.terminate()
-                    except Exception:
-                        pass
-        except Exception:
-            # 极端情况下忽略停止异常，避免影响主流程退出
-            pass
+        return self.wait(timeout_ms)
 
     def __del__(self):
         """析构函数，确保线程在对象销毁前停止"""
@@ -764,9 +748,9 @@ class NoticeSendThread(QThread):
 
     def is_idle(self) -> bool:
         """判断当前队列和执行状态是否空闲"""
-        with self._lock:
-            active = self._active_tasks
-        return self.queue.empty() and active == 0
+        # A dequeued task is not complete until the send handler has returned.
+        with self.queue.mutex:
+            return self.queue.unfinished_tasks == 0
 
     def wait_until_idle(self, timeout: float = 5.0) -> bool:
         """等待队列处理完所有任务，最多等待 timeout 秒"""

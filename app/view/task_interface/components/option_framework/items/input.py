@@ -5,6 +5,7 @@ Input 选项项
 import re
 from typing import Any, Dict, Optional
 
+from PySide6.QtCore import QSignalBlocker
 from qfluentwidgets import LineEdit, TextEdit
 
 from app.common.signal_bus import signalBus
@@ -174,23 +175,17 @@ class InputOptionItem(OptionItemBase):
                 for input_name, input_value in lineedit_value.items():
                     if input_name in self.control_widget:
                         widget = self.control_widget[input_name]
-                        widget.blockSignals(True)
-                        try:
+                        with QSignalBlocker(widget):
                             write_option_input(widget, input_value)
                             self.current_value[input_name] = str(input_value)
-                        finally:
-                            widget.blockSignals(False)
             elif self.control_widget:
                 # 单值映射到唯一的输入框
                 input_name = next(iter(self.control_widget))
                 widget = self.control_widget[input_name]
-                widget.blockSignals(True)
-                try:
+                with QSignalBlocker(widget):
                     text_value = "" if lineedit_value is None else str(lineedit_value)
                     write_option_input(widget, text_value)
                     self.current_value[input_name] = text_value
-                finally:
-                    widget.blockSignals(False)
         elif isinstance(self.control_widget, (LineEdit, TextEdit)):
             # 单个输入框
             text_value = ""
@@ -199,22 +194,11 @@ class InputOptionItem(OptionItemBase):
                     text_value = str(next(iter(lineedit_value.values())))
             elif lineedit_value is not None:
                 text_value = str(lineedit_value)
-            self.control_widget.blockSignals(True)
-            try:
+            with QSignalBlocker(self.control_widget):
                 write_option_input(self.control_widget, text_value)
                 self.current_value = text_value
-            finally:
-                self.control_widget.blockSignals(False)
         else:
             logger.warning("input 类型的控件未准备好，无法设置值")
-
-    def get_option(self) -> Dict[str, Any]:
-        """获取当前选项的配置"""
-        return {"value": self.current_value}
-
-    def get_simple_option(self) -> Any:
-        """获取简单的选项值"""
-        return self.current_value
 
 
 __all__ = ["InputOptionItem"]

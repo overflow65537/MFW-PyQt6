@@ -1,22 +1,22 @@
-import asyncio
-
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QHideEvent, QShowEvent
+from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
     FluentIcon as FIF,
 )
 
 from app.common.signal_bus import signalBus
+from app.common.constants import _CONTROLLER_
 from app.view.task_interface.task_interface_ui import UI_TaskInterface
-class TaskInterface(UI_TaskInterface, QWidget):
 
-    def __init__(self, service_coordinator=None, monitor_interface=None, parent=None):
+
+class TaskInterface(UI_TaskInterface, QWidget):
+    def __init__(self, service_coordinator=None, preview_feed=None, parent=None):
         QWidget.__init__(self, parent=parent)
         UI_TaskInterface.__init__(
             self,
             service_coordinator=service_coordinator,
-            monitor_interface=monitor_interface,
+            preview_feed=preview_feed,
             parent=parent,
         )
         self.setupUi(self)
@@ -25,99 +25,66 @@ class TaskInterface(UI_TaskInterface, QWidget):
         self.task_info.set_title(self.tr("Task Information"))
         self.config_selection.set_title(self.tr("Configuration Selection"))
 
-        # 连接启动/停止按钮事件
-        self.start_bar.run_button.clicked.connect(self._on_run_button_clicked)
-
-        # 监听任务运行状态，用于更新按钮状态
-        signalBus.start_button_status.connect(self._on_button_status_changed)
-
-        # 进入任务页后的 UI 重置需避开主窗口 StackedWidget 的入场位移动画（约 300ms），否则内外纵向变化叠加会抖动
-        self._show_reset_timer = QTimer(self)
-        self._show_reset_timer.setSingleShot(True)
-        self._show_reset_timer.timeout.connect(self._on_deferred_show_reset)
+        self.run_controls.changed.connect(self._render_run_controls)
+        self.run_controls.rejected.connect(self._show_run_error)
+        self.start_bar.run_button.clicked.connect(self.run_controls.click)
+        self.task_info.task_list.run_requested.connect(self.run_controls.start)
+        self.destroyed.connect(self.run_controls.unbind)
+        self.run_controls.bind()
 
         self._restore_layout_timer = QTimer(self)
         self._restore_layout_timer.setSingleShot(True)
         self._restore_layout_timer.timeout.connect(self._restore_panel_layout)
 
-        self.main_splitter.panel_geometry_changed.connect(
-            self._on_panel_geometry_changed
-        )
         signalBus.task_interface_layout_reset_requested.connect(
-            self._reset_panel_layout
+            self.main_splitter.reset_saved_layout
         )
-
-    def _show_reset_delay_ms(self) -> int:
-        win = self.window()
-        stacked = getattr(win, "stackedWidget", None) if win is not None else None
-        if stacked is not None and stacked.isAnimationEnabled():
-            return 330
-        return 50
 
     def _restore_panel_layout(self) -> None:
         if not self.isVisible():
             return
-        if hasattr(self, "main_splitter"):
-            if not self.main_splitter.restore_layout_from_config():
-                self.main_splitter.apply_default_layout()
-        QTimer.singleShot(0, self._sync_log_panel_geometry)
+        if not self.main_splitter.restore_layout_from_config():
+            self.main_splitter.apply_default_layout()
 
-    def _reset_panel_layout(self) -> None:
-        if not hasattr(self, "main_splitter"):
-            return
-        self.main_splitter.reset_saved_layout()
-        QTimer.singleShot(0, self._sync_log_panel_geometry)
+    def _run_reason(self, reason: str) -> str:
+        if reason == "restart_required":
+            return self.tr(
+                "Cleanup failed. Restart the application to use this configuration again."
+            )
+        if reason == "single_instance":
+            return self.tr("Stop the running configuration first.")
+        if reason == "task_missing":
+            return self.tr("Task not found")
+        if reason == "missing":
+            return self.tr("Configuration not found")
+        if reason == "running":
+            return self.tr("Task flow is already running")
+        if reason == "closing":
+            return self.tr("The application is closing.")
+        if reason == "migrating":
+            return self.tr("Resources are being migrated.")
+        if reason in ("pending", "finishing", ""):
+            return ""
+        return self.tr("Failed to start task flow")
 
-    def _on_panel_geometry_changed(self) -> None:
-        QTimer.singleShot(0, self._sync_log_panel_geometry)
+    def _show_run_error(self, config_id, reason):
+        signalBus.info_bar_requested.emit(
+            "warning", f"[{config_id}] {self._run_reason(reason)}"
+        )
 
-    def _sync_log_panel_geometry(self) -> None:
-        log_panel = getattr(self, "log_output_widget", None)
-        if log_panel is not None and hasattr(log_panel, "sync_panel_geometry"):
-            log_panel.sync_panel_geometry()
+    def _render_run_controls(self, state):
+        button = self.start_bar.run_button
+        stop = state.action == "stop"
+        button.setText(self.tr("Stop") if stop else self.tr("Start"))
+        button.setIcon(FIF.CLOSE if stop else FIF.PLAY)
+        button.setEnabled(state.enabled)
+        button.setToolTip(self._run_reason(state.reason))
+        self._set_task_list_editable(state.editable, not stop and state.enabled)
+        self.option_panel.set_editable(state.editable)
+        self.config_selection.render_permissions(state)
 
-    def _on_deferred_show_reset(self) -> None:
-        if not self.isVisible():
-            return
-        self.option_panel.reset()
-        if self.service_coordinator and self.service_coordinator.runtime.is_running:
-            self._set_task_list_editable(False)
-        if hasattr(self, "task_info") and hasattr(self.task_info, "task_list"):
-            task_list = self.task_info.task_list
-            if self.service_coordinator and hasattr(self.service_coordinator, "option"):
-                option_service = self.service_coordinator.options
-                if hasattr(option_service, "clear_selection"):
-                    option_service.clear_selection()
-            task_list.setCurrentRow(-1)
-            task_list.update()
-
-    def _on_run_button_clicked(self):
-        """点击时固定配置和运行实例，获得执行锁后再清空该配置的日志。"""
-        runtime = self.service_coordinator.runtime
-        command = runtime.stop() if runtime.is_running else runtime.run(clear_logs=True)
-        return asyncio.create_task(command)
-
-    def _on_button_status_changed(self, status):
-        """处理按钮状态变化信号"""
-        """状态格式: {"text": "STOP", "status": "disabled"}"""
-        # 更新启动/停止按钮状态
-        is_running = status.get("text") == "STOP"
-        if is_running:
-            self.start_bar.run_button.setText(self.tr("Stop"))
-            self.start_bar.run_button.setIcon(FIF.CLOSE)
-            # 任务流运行时，禁用任务列表的编辑功能
-            self._set_task_list_editable(False)
-        else:
-            self.start_bar.run_button.setText(self.tr("Start"))
-            self.start_bar.run_button.setIcon(FIF.PLAY)
-            # 任务流停止时，启用任务列表的编辑功能
-            self._set_task_list_editable(True)
-
-        # 设置按钮是否可用
-        self.start_bar.run_button.setEnabled(status.get("status") != "disabled")
-    
-    def _set_task_list_editable(self, enabled: bool):
-        self.task_info.task_list.set_editable(enabled)
+    def _set_task_list_editable(self, enabled: bool, can_start: bool):
+        self.task_info.task_list.set_editable(enabled, can_start)
         for button in (
             self.task_info.add_button,
             self.task_info.delete_button,
@@ -127,16 +94,27 @@ class TaskInterface(UI_TaskInterface, QWidget):
             button.setEnabled(enabled)
 
     def showEvent(self, event: QShowEvent):
-        """界面显示时延迟重置选项区与任务选中（与主窗口页面切换动画错开）。"""
         super().showEvent(event)
         self._restore_layout_timer.stop()
         self._restore_layout_timer.start(0)
-        self._show_reset_timer.stop()
-        self._show_reset_timer.start(self._show_reset_delay_ms())
+        self.run_controls.refresh()
 
     def hideEvent(self, event: QHideEvent):
-        self._show_reset_timer.stop()
         self._restore_layout_timer.stop()
         if hasattr(self, "main_splitter"):
             self.main_splitter.save_layout_to_config()
         super().hideEvent(event)
+
+    def snapshot_log_images(self):
+        return self.log_output_widget.snapshot_images()
+
+    def tutorial_anchor(self, key):
+        if key == "controller":
+            row = self.task_info.task_list.select_item(_CONTROLLER_)
+            return row if row and row.isVisible() else self.task_info
+        return {
+            "main": self.main_splitter,
+            "config": self.config_selection,
+            "tasks": self.task_info,
+            "archive": self.log_output_widget.generate_log_zip_button,
+        }.get(key)

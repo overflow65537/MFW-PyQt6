@@ -1,23 +1,18 @@
-from pathlib import Path
-from typing import List, Dict, Any
 from copy import deepcopy
+from pathlib import Path
+from typing import Any
 
-import jsonc
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Slot
 
-from PySide6.QtCore import QObject, Qt, Slot
-
-from app.core.item import ConfigItem, TaskItem
-from app.desktop.signals import EditorSignals, ViewSignalBus
-from app.desktop.config_service import ConfigService
-from app.core.config.repository import ConfigLoadError, JsonConfigRepository
-from app.desktop.schedule_service import ScheduleService
-from app.desktop.task_service import TaskService
-from app.desktop.option_service import OptionService
-from app.core.service.telemetry_service import TelemetryService
-from app.desktop.interface_manager import get_interface_manager, InterfaceManager
+from app.common.config import cfg
+from app.common.signal_bus import signalBus
 from app.core.config.locks import ConfigBusy
-from app.desktop.runtime_context import RuntimeContext, RuntimeState
-from app.desktop.instances import InstanceManager
+from app.core.config.repository import ConfigLoadError, JsonConfigRepository
+from app.core.item import ConfigItem
+from app.core.service.telemetry_service import TelemetryService
+from app.desktop.bundles import BundleCatalog, repair_paths
+from app.desktop.config_service import ConfigService
+from app.desktop.contracts import ConfigTemplate, EditorTarget, StartResult
 from app.desktop.facade import (
     ConfigFacade,
     InterfaceFacade,
@@ -26,92 +21,53 @@ from app.desktop.facade import (
     ScheduleFacade,
     TaskFacade,
 )
+from app.desktop.instances import InstanceManager
+from app.desktop.interface_manager import InterfaceManager, get_interface_manager
+from app.desktop.option_service import OptionService
+from app.desktop.resource_migration import RecoveryRequired, ResourceMigration, find_interface
+from app.desktop.runtime_context import RuntimeContext, RuntimeState
+from app.desktop.schedule_service import ScheduleService
+from app.desktop.signals import EditorSignals, ViewSignalBus
+from app.desktop.task_service import TaskService
+from app.desktop.updates import UpdateService
 from app.utils.logger import logger
-from app.common.signal_bus import signalBus
-
-
-class _RunnerUiSignalBridge(QObject):
-    """只转发当前桌面配置的展示信号。"""
-
-    @Slot(dict)
-    def forward_callback(self, payload: dict):
-        signalBus.callback.emit(payload)
-
-    @Slot(str, str)
-    def forward_log_output(self, level: str, text: str):
-        signalBus.log_output.emit(level, text)
-
-    @Slot(str)
-    def forward_set_window_title(self, title: str):
-        signalBus.set_window_title.emit(title)
-
-    @Slot(str, str)
-    def forward_task_status_changed(self, task_id: str, status: str):
-        signalBus.task_status_changed.emit(task_id, status)
-
-    @Slot(dict)
-    def forward_task_flow_finished(self, payload: dict):
-        signalBus.task_flow_finished.emit(payload)
-
-    @Slot(dict)
-    def forward_start_button_status(self, payload: dict):
-        signalBus.start_button_status.emit(payload)
-
-    @Slot()
-    def forward_log_clear_requested(self):
-        signalBus.log_clear_requested.emit()
-
-    @Slot(str, str)
-    def forward_info_bar_requested(self, level: str, message: str):
-        signalBus.info_bar_requested.emit(level, message)
-
-    @Slot(str)
-    def forward_focus_toast(self, message: str):
-        signalBus.focus_toast.emit(message)
-
-    @Slot(str)
-    def forward_focus_notification(self, message: str):
-        signalBus.focus_notification.emit(message)
-
-    @Slot(str)
-    def forward_focus_dialog(self, message: str):
-        signalBus.focus_dialog.emit(message)
-
-    @Slot(str)
-    def forward_focus_modal(self, message: str):
-        signalBus.focus_modal.emit(message)
-
-    @Slot(dict)
-    def forward_controller_setup_hint_requested(self, payload: dict):
-        signalBus.controller_setup_hint_requested.emit(payload)
-
-    @Slot(dict)
-    def forward_monitor_recognition_roi(self, payload: dict):
-        signalBus.monitor_recognition_roi.emit(payload)
 
 
 class _CoreUiSignalBridge(QObject):
     """将编辑器的状态转发给视图。"""
 
-    def __init__(self, view_signals: ViewSignalBus):
+    def __init__(self, view_signals: ViewSignalBus, current):
         super().__init__()
         self._view_signals = view_signals
+        self._current = current
+
+    def _post(self, signal, *args, selection=False):
+        # Capture the originating binding synchronously, then let Qt repaint.
+        # Even returning to the same ID must invalidate an old form or row.
+        target, task_id = self._current()
+
+        def deliver():
+            active, selected = self._current()
+            if active == target and (not selection or task_id == selected):
+                signal.emit(*args)
+
+        QTimer.singleShot(0, self, deliver)
 
     @Slot(str)
     def forward_config_changed(self, config_id: str):
-        self._view_signals.config_changed.emit(config_id)
+        self._post(self._view_signals.config_changed, config_id)
 
     @Slot()
     def forward_options_loaded(self):
-        self._view_signals.options_loaded.emit()
+        self._post(self._view_signals.options_loaded, selection=True)
 
     @Slot(object)
     def forward_option_updated(self, payload: object):
-        self._view_signals.option_updated.emit(payload)
+        self._post(self._view_signals.option_updated, payload)
 
     @Slot(object)
     def forward_task_updated(self, task: object):
-        self._view_signals.task_modified.emit(task)
+        self._post(self._view_signals.task_modified, task)
 
     @Slot(list)
     def forward_schedules_changed(self, entries: list):
@@ -133,22 +89,19 @@ class ServiceCoordinator:
 
         # 存储待显示的错误信息（用于在 UI 初始化完成后显示）
         self._pending_error_message: tuple[str, str] | None = None
-        self._main_config_path = main_config_path
-
-        # 根据传入参数或主配置中的 bundle.path 解析 interface 路径
-        self._interface_path = self._resolve_interface_path(
-            main_config_path, interface_path
-        )
-
-        # 确定配置目录
-        if configs_dir is None:
-            configs_dir = main_config_path.parent / "configs"
+        self.migration = ResourceMigration(JsonConfigRepository(
+            main_config_path, configs_dir or main_config_path.parent / "configs"
+        ))
+        self.migration.recover(bool(cfg.get(cfg.multi_resource_adaptation)))
+        repair_paths(self.migration.repo)
+        self._interface_path = Path(interface_path) if interface_path else self._resolve_interface_path()
+        configs_dir = self.migration.repo.configs_dir
 
         # 先基于解析出的 interface 初始化管理器与数据，再交给仓库与服务使用
         self._interface_manager: InterfaceManager = get_interface_manager(
             interface_path=self._interface_path
         )
-        self._interface: Dict = self._interface_manager.get_interface()
+        self._interface: dict = self._interface_manager.get_interface()
 
         # 初始化存储库和服务
         self._config_repo = JsonConfigRepository(
@@ -190,115 +143,72 @@ class ServiceCoordinator:
             refresh=self._refresh_after_run,
         )
         self._active_runtime_context = self._instances.get(self._config_service.current_config_id)
-        self._config_service.register_on_change(self._on_config_changed)
+        self._config_service.prepare_activation = self._prepare_editor
+        self._config_service.is_busy = self.is_configuration_running
+        self._config_service.management_allowed = self._instances.can_manage_configs
         self._schedule_service = ScheduleService()
 
         self._configs = ConfigFacade(
             self._config_service,
-            self._config_repo,
-            self._find_interface_file_in_dir,
+            self._resolve_interface_path_from_bundle,
         )
         self._tasks = TaskFacade(self._task_service)
+        self.updates = UpdateService(self._configs, self._tasks, refresh=self._refresh_updated_bundle)
+        self.updates.notice.connect(signalBus.info_bar_requested)
         self._options = OptionFacade(self._option_service)
         self._schedules = ScheduleFacade(self._schedule_service)
-        self._runtime = RuntimeFacade(lambda: self._active_runtime_context, self._instances)
+        self._runtime = RuntimeFacade(
+            lambda: self._active_runtime_context, self._instances,
+            manual_check=self._check_manual,
+        )
         self._interface_api = InterfaceFacade(
             self._interface_manager,
             lambda: self._interface_path,
-            self._find_interface_file_in_dir,
         )
 
-        self._runner_ui_bridge = _RunnerUiSignalBridge()
-        self._core_ui_bridge = _CoreUiSignalBridge(self._view_signals)
+        self._core_ui_bridge = _CoreUiSignalBridge(
+            self._view_signals, lambda: (self.tasks.target, self.options.binding)
+        )
 
         # 连接信号
         self._connect_signals()
 
-        # 在主要内容初始化完毕后，清理无效的 bundle 索引（不删除配置）
-        self._cleanup_invalid_bundles()
-
+        self.bundles = BundleCatalog(
+            self._config_service, self.interface_api, self._instances,
+            self.updates, self.migration, self._retire_config,
+        )
         self._finalize_bootstrap_interfaces()
 
         logger.info(f"资源版本: {self._interface.get('version', 'unknown')}")
 
-    def _resolve_interface_path(
-        self, main_config_path: Path, interface_path: Path | str | None
-    ) -> Path | None:
-        """根据传入路径或“当前激活配置”的 bundle.path 决定 interface 配置文件位置。
-
-        优先级：
-        1. 调用方显式传入的 interface_path
-        2. multi_config.json 中 curr_config_id 对应配置文件里的 bundle.path
-        3. multi_config.json 中第一个 bundle 的 path 下的 interface.jsonc/interface.json（兼容旧逻辑）
-        4. 返回 None，交由 InterfaceManager 自行在 CWD 下探测
-        """
-        # 1. 显式传入时直接使用
-        if interface_path:
-            return Path(interface_path)
-
-        # 2. 从主配置和“当前激活配置”解析 bundle.path
-        try:
-            if not main_config_path.exists():
-                return None
-
-            with open(main_config_path, "r", encoding="utf-8") as f:
-                main_cfg: Dict[str, Any] = jsonc.load(f)
-
-            # 2.1 优先使用当前激活配置（curr_config_id）对应配置里的 bundle
-            curr_config_id = main_cfg.get("curr_config_id")
-            if curr_config_id:
-                configs_dir = main_config_path.parent / "configs"
-                curr_config_path = configs_dir / f"{curr_config_id}.json"
-                if curr_config_path.exists():
-                    try:
-                        with open(curr_config_path, "r", encoding="utf-8") as cf:
-                            curr_cfg: Dict[str, Any] = jsonc.load(cf)
-                        raw_bundle = curr_cfg.get("bundle")
-                        bundle_name = self._normalize_bundle_name(raw_bundle)
-                        candidate = self._resolve_interface_path_from_bundle(
-                            bundle_name
-                        )
-                        if candidate:
-                            logger.info(
-                                f"从当前激活配置 {curr_config_id} 解析到 interface 路径: {candidate}"
-                            )
-                            return candidate
-                    except Exception as e:
-                        logger.warning(
-                            f"从当前配置 {curr_config_id} 解析 interface 路径失败: {e}"
-                        )
-
-            # 2.2 兜底：使用 multi_config.json 里的第一个 bundle（兼容旧行为）
-            bundle = main_cfg.get("bundle")
-            if isinstance(bundle, dict) and bundle:
-                first_bundle_name = next(iter(bundle.keys()))
-                bundle_info = bundle.get(first_bundle_name, {})
-                bundle_path_str = bundle_info.get("path")
-                if bundle_path_str:
-                    base_dir = Path(bundle_path_str)
-                    if not base_dir.is_absolute():
-                        base_dir = Path.cwd() / base_dir
-
-                    candidate = self._find_interface_file_in_dir(base_dir)
-                    if candidate:
-                        logger.info(f"从主配置解析到 interface 路径: {candidate}")
-                        return candidate
-
-                    logger.warning(
-                        f"在 bundle 路径 {base_dir} 下未找到 interface.jsonc/interface.json"
-                    )
-
-            discovered = self._discover_migrated_bundle_interface_path()
-            if discovered:
-                logger.info(
-                    f"从 bundle 目录中发现迁移后的 interface 路径: {discovered}"
-                )
-                return discovered
-
-            return None
-        except Exception as e:
-            logger.warning(f"从主配置解析 interface 路径失败: {e}")
-            return None
+    def _resolve_interface_path(self) -> Path | None:
+        """Resolve the selected identity without borrowing another bundle's files."""
+        repo = self.migration.repo
+        root = self.migration.root
+        if not repo.main_config_path.exists():
+            return find_interface(root)
+        index = repo.load_main_config()
+        bundles = index.get("bundle") or {}
+        current = index.get("curr_config_id")
+        key = None
+        if current:
+            try:
+                key = self._normalize_bundle_name(repo.load_config(current).get("bundle"))
+            except ConfigLoadError:
+                # ConfigService handles a corrupt active child after bootstrap.
+                logger.warning("无法从当前配置 %s 读取资源名", current)
+        if not key:
+            key = next(iter(bundles), None)
+        entry = bundles.get(key)
+        if not entry:
+            if key:
+                raise FileNotFoundError(f"Missing bundle: {key}")
+            return find_interface(root)
+        directory = (root / (entry.get("path") or ".")).resolve()
+        path = find_interface(directory)
+        if not path:
+            raise FileNotFoundError(f"Missing Interface for {key}: {directory}")
+        return path
 
     def _normalize_bundle_name(self, raw_bundle: Any) -> str | None:
         """从配置中的 bundle 字段推断 bundle 名称。
@@ -317,290 +227,17 @@ class ServiceCoordinator:
             first_val = raw_bundle[first_key]
             if isinstance(first_val, dict) and "path" in first_val:
                 return first_key
-            return str(raw_bundle.get("name") or first_key)
+            return str(raw_bundle.get("name") or "Default Bundle")
         return None
 
-    @staticmethod
-    def _find_interface_file_in_dir(base_dir: Path) -> Path | None:
-        """在指定目录中查找 interface.jsonc 或 interface.json。"""
-        for fname in ("interface.jsonc", "interface.json"):
-            candidate = base_dir / fname
-            if candidate.is_file():
-                return candidate
-        return None
-
-    @staticmethod
-    def _read_interface_name_from_file(interface_path: Path) -> str | None:
-        """读取 interface 文件中的 name 字段。"""
-        try:
-            with open(interface_path, "r", encoding="utf-8") as handle:
-                data = jsonc.load(handle)
-            name = data.get("name") if isinstance(data, dict) else None
-            return str(name).strip() if name else None
-        except Exception:
-            return None
-
-    @classmethod
-    def _pick_best_interface_candidate(
-        cls,
-        candidates: list[Path],
-        bundle_name: str | None = None,
-        assigned_bundle_dirs: set[Path] | None = None,
-    ) -> Path:
-        """在多个 bundle interface 候选中选择最匹配的一项。"""
-        assigned_bundle_dirs = assigned_bundle_dirs or set()
-        unassigned = [
-            candidate
-            for candidate in candidates
-            if candidate.parent.resolve() not in assigned_bundle_dirs
-        ]
-        pool = unassigned or list(candidates)
-
-        if bundle_name:
-            for candidate in pool:
-                if candidate.parent.name == bundle_name:
-                    return candidate
-            for candidate in pool:
-                if cls._read_interface_name_from_file(candidate) == bundle_name:
-                    return candidate
-
-        migration_style = [
-            candidate
-            for candidate in pool
-            if cls._read_interface_name_from_file(candidate) == candidate.parent.name
-        ]
-        if len(migration_style) == 1:
-            return migration_style[0]
-        if migration_style:
-            pool = migration_style
-
-        logger.warning(
-            "bundle 目录下存在多个 interface 文件，默认使用: %s",
-            pool[0],
-        )
-        return pool[0]
-
-    def _collect_assigned_bundle_dirs(self) -> set[Path]:
-        """收集主配置中已正确指向 interface 的 bundle 目录。"""
-        assigned: set[Path] = set()
-        try:
-            if not hasattr(self, "_config_service") or not self._config_service:
-                return assigned
-            for bundle_key in self._config_service.list_bundles():
-                bundle_info = self._config_service.get_bundle(bundle_key)
-                bundle_path_str = str(bundle_info.get("path", "")).strip()
-                if not bundle_path_str:
-                    continue
-                base_dir = Path(bundle_path_str)
-                if not base_dir.is_absolute():
-                    base_dir = (Path.cwd() / base_dir).resolve()
-                found = self._find_interface_file_in_dir(base_dir)
-                if found:
-                    assigned.add(found.parent.resolve())
-        except Exception as exc:
-            logger.debug(f"收集已分配 bundle 目录失败: {exc}")
-        return assigned
-
-    def _collect_valid_bundle_interfaces_from_main_config(
-        self, exclude_bundle: str | None = None
-    ) -> list[Path]:
-        """从 multi_config.json 收集已配置且可解析的 bundle interface 路径。"""
-        candidates: list[Path] = []
-        try:
-            main_config_path = self._main_config_path
-        except AttributeError:
-            return candidates
-        if not main_config_path or not main_config_path.exists():
-            return candidates
-
-        try:
-            with open(main_config_path, "r", encoding="utf-8") as handle:
-                main_cfg = jsonc.load(handle)
-        except Exception:
-            return candidates
-
-        bundle_dict = main_cfg.get("bundle") or {}
-        if not isinstance(bundle_dict, dict):
-            return candidates
-
-        for key, bundle_info in bundle_dict.items():
-            if exclude_bundle and key == exclude_bundle:
-                continue
-            if not isinstance(bundle_info, dict):
-                continue
-            bundle_path_str = str(bundle_info.get("path", "")).strip()
-            if not bundle_path_str or bundle_path_str.rstrip("/") in (".", "./"):
-                continue
-            base_dir = Path(bundle_path_str)
-            if not base_dir.is_absolute():
-                base_dir = Path.cwd() / base_dir
-            found = self._find_interface_file_in_dir(base_dir)
-            if found:
-                candidates.append(found)
-        return candidates
-
-    def _discover_migrated_bundle_interface_path(
-        self, bundle_name: str | None = None
-    ) -> Path | None:
-        """多资源迁移后，在 ./bundle/*/ 下搜索 interface 配置文件。"""
-        sibling_candidates: list[Path] = []
-        if bundle_name and hasattr(self, "_config_service") and self._config_service:
-            try:
-                for key in self._config_service.list_bundles():
-                    if key == bundle_name:
-                        continue
-                    bundle_info = self._config_service.get_bundle(key)
-                    bundle_path_str = str(bundle_info.get("path", "")).strip()
-                    if not bundle_path_str or bundle_path_str.rstrip("/") in (".", "./"):
-                        continue
-                    base_dir = Path(bundle_path_str)
-                    if not base_dir.is_absolute():
-                        base_dir = Path.cwd() / base_dir
-                    found = self._find_interface_file_in_dir(base_dir)
-                    if found:
-                        sibling_candidates.append(found)
-            except Exception as exc:
-                logger.debug(f"扫描 sibling bundle interface 失败: {exc}")
-        elif bundle_name:
-            sibling_candidates = self._collect_valid_bundle_interfaces_from_main_config(
-                exclude_bundle=bundle_name
-            )
-
-        if len(sibling_candidates) == 1:
-            return sibling_candidates[0]
-        if len(sibling_candidates) > 1:
-            return self._pick_best_interface_candidate(
-                sibling_candidates,
-                bundle_name,
-                self._collect_assigned_bundle_dirs(),
-            )
-
-        bundle_root = Path.cwd() / "bundle"
-        if not bundle_root.is_dir():
-            return None
-
-        if bundle_name:
-            found = self._find_interface_file_in_dir(bundle_root / bundle_name)
-            if found:
-                return found
-
-        candidates: list[Path] = []
-        try:
-            for sub in sorted(bundle_root.iterdir()):
-                if sub.is_dir():
-                    found = self._find_interface_file_in_dir(sub)
-                    if found:
-                        candidates.append(found)
-        except OSError as exc:
-            logger.warning(f"扫描 bundle 目录失败: {exc}")
-            return None
-
-        if not candidates:
-            return None
-        if len(candidates) == 1:
-            return candidates[0]
-        return self._pick_best_interface_candidate(
-            candidates,
-            bundle_name,
-            self._collect_assigned_bundle_dirs(),
-        )
-
-    def _maybe_repair_bundle_path(
-        self, bundle_name: str, interface_path: Path
-    ) -> None:
-        """发现迁移后的 interface 路径时，回写 bundle.path。"""
-        if not bundle_name or not interface_path:
-            return
-        try:
-            bundle_dir = interface_path.parent
-            rel_path = bundle_dir.relative_to(Path.cwd())
-            new_path = f"./{rel_path.as_posix()}"
-        except ValueError:
-            new_path = str(interface_path.parent)
-
-        try:
-            if hasattr(self, "_config_service") and self._config_service:
-                current = self._config_service.get_bundle(bundle_name)
-                current_path = str(current.get("path", "")).strip()
-                if current_path != new_path:
-                    self._configs.update_bundle_path(bundle_name, new_path)
-        except Exception as exc:
-            logger.warning(f"回写 bundle '{bundle_name}' 路径失败: {exc}")
-
-    def _resolve_interface_path_from_bundle(
-        self, bundle_name: str | None
-    ) -> Path | None:
-        """根据 bundle 名称解析 interface 路径。"""
+    def _resolve_interface_path_from_bundle(self, bundle_name: str | None) -> Path | None:
         if not bundle_name:
             return None
-
         try:
-            bundle_info = None
-            if hasattr(self, "_config_service") and self._config_service:
-                bundle_info = self._config_service.get_bundle(bundle_name)
-            else:
-                bundle_path_str = self._get_bundle_path_from_main_config(
-                    bundle_name
-                )
-                if not bundle_path_str:
-                    logger.warning(
-                        f"未在主配置中找到 bundle: {bundle_name}"
-                    )
-                    return None
-                bundle_info = {"path": bundle_path_str}
+            info = self._config_service.get_bundle(bundle_name)
         except FileNotFoundError:
-            logger.warning(f"未在主配置中找到 bundle: {bundle_name}")
             return None
-
-        bundle_path_str = str(bundle_info.get("path", ""))
-        if not bundle_path_str:
-            return None
-
-        base_dir = Path(bundle_path_str)
-        if not base_dir.is_absolute():
-            base_dir = Path.cwd() / base_dir
-
-        candidate = self._find_interface_file_in_dir(base_dir)
-        if candidate:
-            return candidate
-
-        logger.warning(
-            f"在 bundle 路径 {base_dir} 下未找到 interface.jsonc/interface.json"
-        )
-        discovered = self._discover_migrated_bundle_interface_path(bundle_name)
-        if discovered:
-            logger.info(
-                f"在 bundle 目录中发现迁移后的 interface: {discovered}"
-            )
-            self._maybe_repair_bundle_path(bundle_name, discovered)
-            return discovered
-        return None
-
-    def _get_bundle_path_from_main_config(self, bundle_name: str) -> str | None:
-        """在 config_service 可用前，从 multi_config.json 中查找 bundle 的 path。"""
-        try:
-            main_config_path = self._main_config_path
-        except AttributeError:
-            logger.error("ServiceCoordinator 缺少 _main_config_path，无法从主配置解析 bundle 路径")
-            raise
-        if not main_config_path or not main_config_path.exists():
-            return None
-
-        try:
-            with open(main_config_path, "r", encoding="utf-8") as mf:
-                main_cfg: Dict[str, Any] = jsonc.load(mf)
-        except Exception:
-            return None
-
-        bundle_dict = main_cfg.get("bundle") or {}
-        if not isinstance(bundle_dict, dict):
-            return None
-
-        bundle_info = bundle_dict.get(bundle_name)
-        if isinstance(bundle_info, dict):
-            return bundle_info.get("path")
-
-        return None
+        return find_interface((self.migration.root / (info.get("path") or ".")).resolve())
 
     def _handle_config_load_error(self, error: ConfigLoadError) -> bool:
         """只修复本次加载失败的当前子配置，不重置索引或其他配置。"""
@@ -646,102 +283,93 @@ class ServiceCoordinator:
             )
         return True
 
-    def _cleanup_invalid_bundles(self) -> None:
-        """检查 bundle.path 对应的 interface.json 是否存在，不存在则仅删除主配置中的 bundle 索引。
+    @property
+    def migrating(self):
+        return self._instances.migrating
 
-        注意：不会删除引用这些 bundle 的配置，交由后续逻辑按需处理。
-        """
-        try:
-            bundle_names = self._config_service.list_bundles()
-        except Exception as exc:
-            logger.warning(f"读取 bundle 列表失败，跳过清理: {exc}")
-            return
+    def restore_multi_resource(self):
+        """Upgrade a legacy installation with the option set but files still in the root."""
+        if cfg.get(cfg.multi_resource_adaptation) and self.migration.embedded:
+            self._migrate_resources(initial=False)
 
-        if not bundle_names:
-            return
-
-        invalid_bundles: list[str] = []
-        for name in bundle_names:
-            iface_path = self._resolve_interface_path_from_bundle(name)
-            if iface_path is None:
-                logger.warning(
-                    f"Bundle '{name}' 的 interface.json/interface.jsonc 未找到，将从主配置中移除索引"
-                )
-                invalid_bundles.append(name)
-
-        if not invalid_bundles:
-            return
-
-        for name in invalid_bundles:
-            logger.info(f"从主配置中移除无效 bundle 索引: {name}")
-            if not self._config_service.delete_bundle(name):
-                logger.warning(f"保存主配置时出错（清理无效 bundle '{name}' 后）")
-
-    def _update_interface_path_for_config(self, config_id: str) -> bool:
-        """根据配置的 bundle 更新 interface 路径（如果需要）。
-
-        Args:
-            config_id: 配置ID
-        """
-        if not config_id:
-            return False
-
-        config = self._config_service.get_config(config_id)
-        if not config:
+    def enable_multi_resource(self) -> bool:
+        if cfg.get(cfg.multi_resource_adaptation):
             return False
         try:
-            bundle_name = config.bundle
-        except AttributeError:
-            logger.error(f"配置 {config_id} 缺少 bundle 字段，无法更新 interface 路径")
-            raise
-        if not bundle_name:
-            return False
-
-        # 根据配置的 bundle 名称解析新的 interface 路径
-        new_interface_path = self._resolve_interface_path_from_bundle(bundle_name)
-
-        # 如果路径发生变化，需要重新加载 interface
-        if new_interface_path and new_interface_path != self._interface_path:
-            logger.info(
-                f"检测到配置 {config_id} 的 bundle 路径变化，"
-                f"从 {self._interface_path} 切换到 {new_interface_path}"
+            self._migrate_resources(initial=True)
+        except ConfigBusy:
+            signalBus.info_bar_requested.emit(
+                "warning",
+                QCoreApplication.translate(
+                    "ConfigService",
+                    "Stop all tasks, previews and updates before migrating resources.",
+                ),
             )
-            self._reload_interface(new_interface_path)
-            return True
-        return False
+            return False
+        except Exception as exc:
+            logger.exception("多资源迁移失败")
+            signalBus.info_bar_requested.emit(
+                "error",
+                QCoreApplication.translate(
+                    "ConfigService", "Resource migration failed: {}"
+                ).format(str(exc)),
+            )
+            return False
+        self._view_signals.resources_enabled.emit()
+        return True
 
-    def refresh_interface_for_current_config(self) -> None:
-        """按当前配置和最新 bundle 路径刷新 interface。"""
-        config_id = self._config_service.current_config_id
-        if config_id:
-            self._update_interface_path_for_config(config_id)
-            return
-        new_path = self._resolve_interface_path(self._main_config_path, None)
-        if new_path and new_path != self._interface_path:
-            self._reload_interface(new_path)
+    def _migrate_resources(self, *, initial):
+        if self.updates.busy or self._config_service.editing_blocked:
+            raise ConfigBusy("Updates or editor changes are pending")
 
-    def _reload_interface(self, interface_path: Path | str | None):
-        """重新加载 interface 并更新相关服务。
+        def refresh(migrated_path):
+            self._config_service.load_main_config()
+            if migrated_path:
+                # The active editor may refer to a different, independent bundle.
+                current = self._config_service.get_current_bundle()
+                if Path(current["path"]).resolve() != migrated_path.parent:
+                    InterfaceManager.create_isolated(migrated_path)
+                self._refresh_current_editor()
 
-        Args:
-            interface_path: 新的 interface 文件路径
-        """
-        # 更新保存的路径
-        self._interface_path = interface_path
+        def enable():
+            current = self._config_service.get_current_bundle()
+            path = find_interface(Path(current["path"]).resolve())
+            if not path:
+                raise FileNotFoundError("No active Interface")
+            if not initial:
+                return
+            try:
+                cfg.set(cfg.multi_resource_adaptation, True)
+            except Exception:
+                cfg.set(cfg.multi_resource_adaptation, False, save=False)
+                raise
 
-        # 重新加载 interface
-        self._interface_manager.reload(interface_path=self._interface_path)
-        self._interface = self._interface_manager.get_interface()
-
-        # 更新相关服务的 interface 数据
-        self._config_repo.interface = self._interface
-        self._task_service.reload_interface(self._interface)
+        self.updates.migrating = True
+        try:
+            with self._instances.migrating_resources():
+                try:
+                    active = self._config_service.get_current_bundle()
+                    self.migration.run(
+                        active_directory=Path(active["path"]).resolve(), reload=refresh, enable=enable
+                    )
+                except RecoveryRequired:
+                    # Keep commands and writes blocked until startup can recover.
+                    self._instances.begin_shutdown()
+                    self._config_service.editing_blocked = True
+                    self._instances.editing_blocked = True
+                    self.updates.begin_shutdown()
+                    raise
+        finally:
+            self.updates.migrating = False
 
     def _refresh_after_run(self, config_id: str) -> None:
         if config_id != self._config_service.current_config_id:
             return
         if self._active_runtime_context.inputs.changed:
-            self.reinit()
+            try:
+                self._refresh_current_editor()
+            except Exception:
+                logger.exception("重新加载执行后配置失败: %s", config_id)
         else:
             self._task_service.on_config_changed(config_id)
 
@@ -766,9 +394,18 @@ class ServiceCoordinator:
         """Drain runs for a desktop IPC request, allowing a subsequent restart."""
         return await self._instances.stop_all(timeout=timeout, manual=manual)
 
+    def begin_shutdown(self):
+        self._schedule_service.begin_shutdown()
+        self.bundles.begin_shutdown()
+        self._instances.begin_shutdown()
+
     async def close(self, timeout: float | None = None) -> list[str]:
         """Final GUI shutdown, including idle previews and shared pools."""
-        return await self._instances.close(timeout=timeout)
+        self.begin_shutdown()
+        pending = await self._instances.close(timeout=timeout)
+        await self.bundles.wait_idle()
+        await self._schedule_service.wait_idle()
+        return pending
 
     async def run_configuration(
         self, config_id: str, *, clear_logs: bool = False, activate_ui: bool = False,
@@ -780,102 +417,93 @@ class ServiceCoordinator:
     def get_runtime_context(self, config_id: str | None = None) -> RuntimeContext:
         return self._instances.get(config_id or self._config_service.current_config_id)
 
-    @staticmethod
-    def _runtime_signal_bindings(context: RuntimeContext, bridge: _RunnerUiSignalBridge):
-        events = context.events
-        return (
-            (events.callback, bridge.forward_callback),
-            (events.log_output, bridge.forward_log_output),
-            (events.set_window_title, bridge.forward_set_window_title),
-            (events.task_status_changed, bridge.forward_task_status_changed),
-            (events.task_flow_finished, bridge.forward_task_flow_finished),
-            (events.start_button_status, bridge.forward_start_button_status),
-            (events.log_clear_requested, bridge.forward_log_clear_requested),
-            (events.info_bar_requested, bridge.forward_info_bar_requested),
-            (events.focus_toast, bridge.forward_focus_toast),
-            (events.focus_notification, bridge.forward_focus_notification),
-            (events.focus_dialog, bridge.forward_focus_dialog),
-            (events.focus_modal, bridge.forward_focus_modal),
-            (
-                events.controller_setup_hint_requested,
-                bridge.forward_controller_setup_hint_requested,
-            ),
-            (events.monitor_recognition_roi, bridge.forward_monitor_recognition_roi),
-        )
-
-    def _connect_runtime_context(self, context: RuntimeContext) -> None:
-        """Bridge only the active configuration's runner events to the UI."""
-        for signal, slot in self._runtime_signal_bindings(
-            context, self._runner_ui_bridge
-        ):
-            signal.connect(slot)  # Native callbacks have already returned to qasync.
-
-    def _disconnect_runtime_context(self, context: RuntimeContext) -> None:
-        for signal, slot in self._runtime_signal_bindings(
-            context, self._runner_ui_bridge
-        ):
-            try:
-                signal.disconnect(slot)
-            except (RuntimeError, TypeError):
-                pass
-
     def _activate_runtime_context(self, config_id: str) -> RuntimeContext:
         context = self._instances.get(config_id)
         previous = getattr(self, "_active_runtime_context", None)
         if previous is context:
-            if hasattr(self, "_runner_ui_bridge"):
-                self._runner_ui_bridge.forward_start_button_status(context.button_status)
             return context
-        if previous is not None and hasattr(self, "_runner_ui_bridge"):
-            self._disconnect_runtime_context(previous)
         self._active_runtime_context = context
-        if hasattr(self, "_runner_ui_bridge"):
-            self._connect_runtime_context(context)
-            self._runner_ui_bridge.forward_start_button_status(context.button_status)
+        self._view_signals.active_runtime_changed.emit(config_id)
         return context
 
     def _connect_signals(self):
-        """Connect stable domain signals and the active runtime UI bridge."""
-        signalBus.coordinator_reinit_requested.connect(self.reinit)
+        """Connect stable editor and scheduler signals."""
+        cfg.multi_instance_enabled.valueChanged.connect(self._view_signals.notify_mode_changed)
+        self._core_signals.editor_error.connect(self._show_editor_error)
         self._core_signals.config_changed.connect(
             self._core_ui_bridge.forward_config_changed,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._core_signals.options_loaded.connect(
             self._core_ui_bridge.forward_options_loaded,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._core_signals.option_updated.connect(
             self._core_ui_bridge.forward_option_updated,
-            Qt.ConnectionType.QueuedConnection,
         )
+        self._core_signals.task_removed.connect(self._on_task_removed)
         self._core_signals.task_updated.connect(
             self._core_ui_bridge.forward_task_updated,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._schedule_service.schedules_changed.connect(
             self._core_ui_bridge.forward_schedules_changed,
-            Qt.ConnectionType.QueuedConnection,
         )
         self._schedule_service.notification_requested.connect(
-            self._runner_ui_bridge.forward_info_bar_requested,
+            signalBus.info_bar_requested,
             Qt.ConnectionType.QueuedConnection,
         )
-        self._connect_runtime_context(self._active_runtime_context)
 
-    def _on_config_changed(self, config_id: str):
-        """Activate the config runtime, then refresh shared single-instance services."""
-        if not config_id:
-            return
+    def _on_task_removed(self, task_id: str):
+        self.options.forget(self.tasks.target.config_id, task_id)
+        if task_id == self.options.current_task_id:
+            self.options.clear_selection()
+        self._view_signals.task_removed.emit(task_id)
 
-        self._activate_runtime_context(config_id)
-        # 换资源包时 reload_interface 已按目标配置加载并补全了任务。
-        if not self._update_interface_path_for_config(config_id):
-            self._task_service.on_config_changed(config_id)
-        self._option_service.clear_selection()
+    def _show_editor_error(self, message: str) -> None:
+        if self._config_service.editing_blocked:
+            self._instances.editing_blocked = True
+            self._view_signals.mode_changed.emit()
+        signalBus.info_bar_requested.emit("error", message)
+
+    def _prepare_editor(self, config_id: str):
+        """Do every fallible read and migration before changing the index."""
+        config = self._config_service.get_config(config_id)
+        if not config:
+            raise ValueError("Missing configuration")
+        path = self._resolve_interface_path_from_bundle(config.bundle)
+        if not path:
+            raise FileNotFoundError("Missing Interface")
+        document = InterfaceManager.create_isolated(path)
+        data = document.get_interface()
+        staging = EditorSignals()
+        tasks = TaskService(
+            self._config_service, staging, data, config_id=config_id, document=document
+        )
+        options = OptionService(tasks, staging)
+
+        def bind(doc, interface_path, task_service, option_service):
+            self._interface_manager.install(doc)
+            self._interface_path = interface_path
+            self._config_repo.interface = self._interface = doc.get_interface()
+            task_service.signal_bus = option_service.signal_bus = self._core_signals
+            self._task_service, self._option_service = task_service, option_service
+            self._tasks._bind(task_service)
+            self._options._bind(option_service)
+
+        def activate():
+            previous = (
+                self._interface_manager.current_document(), self._interface_path,
+                self._task_service, self._option_service,
+            )
+            try:
+                bind(document, path, tasks, options)
+                self._activate_runtime_context(config_id)
+            except Exception:
+                bind(*previous)
+                raise
+
+        return activate
 
     # region configuration methods
-    def get_presets(self) -> List[Dict[str, Any]]:
+    def get_presets(self) -> list[dict[str, Any]]:
         """获取 interface 中定义的所有预设配置列表。
 
         Returns:
@@ -887,6 +515,30 @@ class ServiceCoordinator:
             return []
         return presets
 
+    def create_config(
+        self,
+        target: EditorTarget,
+        template: ConfigTemplate,
+        name: str,
+        preset_name: str | None,
+        shared_tasks: list | None,
+    ) -> str:
+        """Reject a stale creation dialog, including a changed bundle or preset."""
+        name = name.strip()
+        if (
+            not name or name.lower() == "default"
+            or not self._config_service.accepts(target)
+            or not self._config_service.can_manage_configs()
+            or self.configs.template(template.bundle) != template
+        ):
+            return ""
+        item = ConfigItem(name, ConfigItem.generate_id(), [], [], template.bundle)
+        try:
+            return self.add_config(item, preset_name=preset_name, shared_tasks=shared_tasks)
+        except (OSError, KeyError, TypeError, ValueError, ConfigLoadError):
+            logger.exception("配置创建失败，保留对话框中的输入")
+            return ""
+
     def add_config(
         self,
         config_item: ConfigItem,
@@ -897,9 +549,11 @@ class ServiceCoordinator:
 
         Args:
             config_item: 配置项对象
-            preset_name: 可选的预设名称。若指定且能找到预设，则仅物化 preset.task 中的任务（含 enabled/option）；否则按全 interface 物化。
+            preset_name: 可选的预设名称。仅物化指定预设中的任务，预设失效时拒绝创建。
             shared_tasks: 可选的分享任务列表。若指定则优先于 preset 用于初始化任务。
         """
+        if not self._config_service.can_manage_configs():
+            return ""
         interface = self._task_service.interface
         path = self._resolve_interface_path_from_bundle(config_item.bundle)
         if not path:
@@ -914,14 +568,23 @@ class ServiceCoordinator:
             p for p in interface.get("preset", [])
             if preset_name and isinstance(p, dict) and p.get("name") == preset_name
         ), None)
+        if preset_name and not preset:
+            return ""
         self._task_service.build_initial_tasks(config_item, interface, preset, shared_tasks)
         new_id = self._config_service.create_config(config_item)
         if new_id:
-            self._config_service.current_config_id = new_id
+            if not self._config_service.select(new_id):
+                if not self._config_service.delete_config(new_id):
+                    self._show_editor_error(
+                        QCoreApplication.translate(
+                            "ConfigService", "Could not activate the new configuration."
+                        )
+                    )
+                return ""
             self._view_signals.config_added.emit(self._config_service.get_config(new_id))
         return new_id
 
-    def _find_preset(self, preset_name: str) -> Dict[str, Any] | None:
+    def _find_preset(self, preset_name: str) -> dict[str, Any] | None:
         """根据预设名称查找预设配置。
 
         Args:
@@ -1037,7 +700,7 @@ class ServiceCoordinator:
             logger.exception("从预设物化子配置后恢复当前配置失败")
 
     def delete_config(self, config_id: str) -> bool:
-        if self._instances.in_use(config_id):
+        if not self._config_service.can_manage_configs() or self._instances.in_use(config_id):
             return False
         try:
             ok = self._config_service.delete_config(config_id)
@@ -1045,9 +708,13 @@ class ServiceCoordinator:
             logger.warning("Configuration %s is busy", config_id)
             return False
         if ok:
-            self._instances.discard(config_id)
-            self._view_signals.config_removed.emit(config_id)
+            self._retire_config(config_id)
         return ok
+
+    def _retire_config(self, config_id):
+        self.options.forget(config_id)
+        self._instances.discard(config_id)
+        self._view_signals.config_removed.emit(config_id)
 
     def select_config(self, config_id: str) -> bool:
         """Select the active UI configuration.
@@ -1055,95 +722,44 @@ class ServiceCoordinator:
         User clicks are gated by the View lock when multi-instance is off.
         Programmatic callers such as post-action Switch Config stay allowed.
         """
-        if not self._config_service.get_config(config_id):
-            return False
-
-        current_config_id = self._config_service.current_config_id
-        if config_id == current_config_id:
-            return True
-
-        self._config_service.current_config_id = config_id
-        return self._config_service.current_config_id == config_id
+        return self._config_service.select(config_id)
 
     # endregion
 
     # region 任务相关方法
 
-    def modify_task(self, task: TaskItem, idx: int = -2) -> bool:
-        """修改或添加任务：传入 TaskItem，如果列表中没有对应 id 的任务，根据idx参数插入到指定位置，否则更新对应任务
-
-        Args:
-            task: 任务对象
-            idx: 插入位置索引，默认为-2（倒数第二个位置）
-        """
-        ok = self._task_service.update_task(task, idx)
-        if ok:
-            self._view_signals.task_modified.emit(task)
-        return ok
-
-    def update_task_checked(self, task_id: str, is_checked: bool) -> bool:
-        """更新任务选中状态"""
-        return self.tasks.update_task_checked(task_id, is_checked)
-
-    def modify_tasks(self, tasks: List[TaskItem]) -> bool:
-        """批量修改/新增任务，成功后逐项发出 View 域更新事件。"""
-        if not tasks:
-            return True
-
-        ok = self._task_service.update_tasks(tasks)
-        if ok:
-            for task in tasks:
-                self._view_signals.task_modified.emit(task)
-        return ok
-
-    def delete_task(self, task_id: str) -> bool:
-        """删除任务，传入 task id，基础任务不可删除（通过特殊 id 区分）"""
-        config = self._config_service.get_current_config()
-        if not config:
-            return False
-        # 基础任务 id 以 r_ f_ 开头（资源和完成后操作）
-        base_prefix = ("r_", "f_")
-        for t in config.tasks:
-            if t.item_id == task_id and t.item_id.startswith(base_prefix):
-                return False
-        ok = self._task_service.delete_task(task_id)
-        if ok:
-            self._view_signals.task_removed.emit(task_id)
-        return ok
-
-    def select_task(self, task_id: str) -> bool:
-        """任务在配置激活时已初始化。"""
-        return self._option_service.select_task(task_id)
-
-    def reorder_tasks(self, new_order: List[str]) -> bool:
-        """任务顺序更改，new_order 为 task_id 列表（新顺序）"""
-        return self._task_service.reorder_tasks(new_order)
+    def _check_manual(self, key, task_id, target):
+        target = self.tasks.target if target is None else target
+        if key != target.config_id or not self._config_service.accepts(target, write=False):
+            return StartResult(key, False, "missing")
+        if task_id is not None:
+            current = self._config_service.get_config(key)
+            if not current or not any(t.item_id == task_id and not t.is_base_task() for t in current.tasks):
+                return StartResult(key, False, "task_missing")
+        if not self.options.flush(target):
+            return StartResult(key, False, "unsaved", notified=True)
+        return None
 
     # endregion
-    def reinit(self):
-        """重新初始化服务协调器，用于热更新完成后刷新资源"""
-        logger.info("开始重新初始化服务协调器...")
-        try:
-            # 重新加载主配置
-            self._config_repo.load_main_config()
+    def _refresh_current_editor(self):
+        config_id = self._config_service.current_config_id
+        activate = self._prepare_editor(config_id)
+        activate()
+        self._config_service.revision += 1
+        self._core_signals.config_changed.emit(config_id)
 
-            # 刷新 interface 数据
-            self._interface_manager.reload(self._interface_path)
-            self._interface = self._interface_manager.get_interface()
-            self._config_repo.interface = self._interface
-
-            # 重新初始化任务服务（刷新 interface 数据）
-            self._task_service.reload_interface(self._interface)
-            self._option_service.clear_selection()
-
-            # 通知 UI 配置已更新
-            current_config_id = self._config_service.current_config_id
-            if current_config_id:
-                self._core_signals.config_changed.emit(current_config_id)
-
-            logger.info("服务协调器重新初始化完成")
-        except Exception:
-            logger.exception("重新初始化服务协调器失败")
+    def _refresh_updated_bundle(self, target):
+        """Refresh a shared directory once, regardless of the submitting config."""
+        path = find_interface(target.directory)
+        if not path:
+            raise FileNotFoundError(f"Missing Interface in {target.directory}")
+        current = self._config_service.get_current_config()
+        info = self._config_service.get_bundle_info_for_config(current)
+        if info and Path(info["path"]).resolve() == target.directory:
+            self._refresh_current_editor()
+        else:
+            InterfaceManager.create_isolated(path)
+        self._view_signals.bundle_refreshed.emit(str(target.directory))
 
     def is_telemetry_forced_disabled(self) -> bool:
         return TelemetryService.is_forced_disabled(self._interface)

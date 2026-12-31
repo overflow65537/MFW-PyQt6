@@ -1,0 +1,251 @@
+"""Settings are repeatable views. Never touch real preferences, hooks or channels."""
+
+import asyncio
+from unittest.mock import Mock, patch
+
+import pytest
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication, QWidget
+
+from app.common.config import cfg
+from app.common.signal_bus import signalBus
+from app.utils.hotkey_manager import GlobalHotkeyManager
+from app.utils.notice import NoticeSendThread
+from app.view.setting_interface.setting_interface import SettingInterface
+from app.view.setting_interface.widget.notice_type import BaseNoticeType
+
+
+@pytest.fixture
+def preferences(editor, monkeypatch, tmp_path):
+    file = tmp_path / "config" / "config.json"
+    monkeypatch.setattr(cfg._cfg, "file", file)
+    values = {
+        cfg.proxy: 0,
+        cfg.http_proxy: "http-address",
+        cfg.socks5_proxy: "socks-address",
+        cfg.start_task_shortcut: "ctrl+f1",
+        cfg.stop_task_shortcut: "alt+f1",
+        cfg.run_after_startup: False,
+        cfg.multi_resource_adaptation: False,
+        cfg.multi_instance_enabled: False,
+        cfg.telemetry_enabled: True,
+        cfg.Mcdk: "",
+        cfg.github_api_key: "",
+    }
+    old = {key: cfg.get(key) for key in values}
+    for key, value in values.items():
+        cfg.set(key, value, save=False)
+    monkeypatch.setattr("maa.library.Library.version", lambda: "test")
+    cfg.save()
+    yield file
+    for key, value in old.items():
+        cfg.set(key, value, save=False)
+
+
+@pytest.fixture
+def shortcuts(preferences, monkeypatch):
+    backend = Mock()
+    backend.add_hotkey.side_effect = lambda key, *_args, **_kwargs: f"registered {key}"
+    monkeypatch.setattr("app.utils.hotkey_manager.keyboard", backend)
+    loop = asyncio.new_event_loop()
+    manager = GlobalHotkeyManager(loop)
+    try:
+        yield manager, backend
+    finally:
+        manager.shutdown()
+        loop.close()
+
+
+@pytest.fixture
+def make_page(editor, shortcuts):
+    pages = []
+
+    def build():
+        page = SettingInterface(editor[0], hotkeys=shortcuts[0])
+        pages.append(page)
+        return page
+
+    yield build
+    for page in pages:
+        page.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_creation_and_rebuild_never_persist_and_recover_values(preferences, make_page):
+    before = preferences.read_bytes()
+    with patch.object(cfg, "save", wraps=cfg.save) as save:
+        page = make_page()
+        assert preferences.read_bytes() == before
+        save.assert_not_called()
+        proxy = page.network.proxy
+        assert proxy.input.text() == "http-address"
+        proxy.combobox.setCurrentIndex(1)
+        assert save.call_count == 1
+        assert proxy.input.text() == "socks-address"
+        proxy.input.setText("changed")
+        assert cfg.get(cfg.socks5_proxy) == "changed"
+        assert cfg.get(cfg.http_proxy) == "http-address"
+        page.startup.run_after_startup.setChecked(True)
+        assert cfg.get(cfg.run_after_startup)
+        save.reset_mock()
+        rebuilt = make_page()
+        save.assert_not_called()
+        assert rebuilt.startup.run_after_startup.isChecked()
+        assert rebuilt.network.proxy.combobox.currentIndex() == 1
+        assert rebuilt.network.proxy.input.text() == "changed"
+
+
+def test_runtime_policy_is_refreshed_on_new_page_and_after_release(
+    editor, preferences, make_page
+):
+    c = editor[0]
+    with patch.object(c._instances, "running", return_value=["B"]):
+        page = make_page()
+        assert not page.compatibility.multi_instance_card.isEnabled()
+        assert not page.compatibility.multi_resource_adaptation_card.isEnabled()
+    c.view_signals.runtime_state_changed.emit("B", "idle")
+    assert page.compatibility.multi_instance_card.isEnabled()
+    assert page.compatibility.multi_resource_adaptation_card.isEnabled()
+    cfg.set(cfg.multi_resource_adaptation, True)
+    c.view_signals.resources_enabled.emit()
+    for view in (page, make_page()):
+        assert not view.network.reset_resource_card.isEnabled()
+        assert view.compatibility.multi_resource_adaptation_card.isChecked()
+        assert not view.compatibility.multi_resource_adaptation_card.isEnabled()
+        assert view.header.resource_name_label.text() == "MFW-ChainFlow Assistant"
+
+
+def test_policy_follows_the_resource_without_altering_saved_choice(editor, make_page):
+    c = editor[0]
+    with patch.object(c, "is_telemetry_forced_disabled", return_value=True):
+        page = make_page()
+        assert not page.privacy.telemetry_card.isEnabled()
+        assert cfg.get(cfg.telemetry_enabled)
+    with patch.object(c, "is_telemetry_forced_disabled", return_value=False):
+        assert c.select_config("B")
+        QApplication.processEvents()
+        assert page.privacy.telemetry_card.isEnabled()
+        assert page.header.resource_name_label.text() == "project B"
+
+
+def test_denied_permission_disables_both_fields(shortcuts, make_page):
+    manager, backend = shortcuts
+    with patch.object(manager, "check_permission", return_value=False):
+        group = make_page().shortcuts
+        assert not group.start_shortcut_card.isEnabled()
+        assert not group.stop_shortcut_card.isEnabled()
+        backend.add_hotkey.assert_not_called()
+
+
+def test_one_change_replaces_only_its_hook_and_conflicts_rollback(shortcuts, make_page):
+    manager, backend = shortcuts
+    assert manager.setup(Mock(), Mock())
+    group = make_page().shortcuts
+    start = group.start_shortcut_card.lineEdit
+    stop = group.stop_shortcut_card.lineEdit
+    backend.reset_mock()
+    start.setText("alt+F3")
+    start.editingFinished.emit()
+    start.editingFinished.emit()
+    backend.add_hotkey.assert_called_once()
+    backend.remove_hotkey.assert_called_once_with("registered ctrl+f1")
+    assert cfg.get(cfg.start_task_shortcut) == "ctrl+alt+f3"
+    stop.setText("ctrl+f3")
+    stop.editingFinished.emit()
+    assert cfg.get(cfg.stop_task_shortcut) == "alt+f1"
+    assert stop.text() == "f1"
+    assert backend.add_hotkey.call_count == 1
+    backend.add_hotkey.side_effect = ValueError("reserved")
+    stop.setText("f5")
+    stop.editingFinished.emit()
+    assert cfg.get(cfg.stop_task_shortcut) == "alt+f1"
+    assert stop.text() == "f1"
+    assert backend.remove_hotkey.call_count == 1
+
+
+def test_failed_save_removes_candidate_hook_and_keeps_active_one(shortcuts, make_page):
+    manager, backend = shortcuts
+    manager.setup(Mock(), Mock())
+    start = make_page().shortcuts.start_shortcut_card.lineEdit
+    with patch.object(cfg, "save", side_effect=OSError("full")):
+        start.setText("f10")
+        start.editingFinished.emit()
+    assert start.text() == "f1"
+    assert cfg.get(cfg.start_task_shortcut) == "ctrl+f1"
+    backend.remove_hotkey.assert_called_once_with("registered ctrl+f10")
+
+
+def test_test_notification_completes_only_for_its_own_request(preferences, monkeypatch):
+    parent = QWidget()
+    sender = NoticeSendThread()
+    submit = Mock(return_value=True)
+    monkeypatch.setattr(sender, "add_task", submit)
+    monkeypatch.setattr(
+        "app.view.setting_interface.widget.notice_type.send_thread", sender
+    )
+    box = BaseNoticeType(parent, "DingTalk")
+    box.on_test()
+    request_id = submit.call_args.kwargs["request_id"]
+    assert request_id and not box.testButton.isEnabled()
+    sender.test_finished.emit("other")
+    assert not box.testButton.isEnabled()
+    sender.test_finished.emit(request_id)
+    assert box.testButton.isEnabled()
+    submit.return_value = False
+    report = Mock()
+    signalBus.info_bar_requested.connect(report)
+    try:
+        box.on_test()
+        assert box.testButton.isEnabled()
+        assert report.call_args.args[0] == "warning"
+    finally:
+        signalBus.info_bar_requested.disconnect(report)
+        parent.deleteLater()
+
+
+def test_retired_hooks_cannot_replay_or_dispatch_after_exit(shortcuts):
+    manager, backend = shortcuts
+    start, stop = Mock(), Mock()
+    manager.setup(start, stop)
+    old = backend.add_hotkey.call_args_list[0].args[1]
+    old()
+    assert manager.change("start", "ctrl+f5") == "saved"
+    current = backend.add_hotkey.call_args.args[1]
+    current()
+    manager._loop.run_until_complete(asyncio.sleep(0))
+    start.assert_called_once_with()
+    current()
+    manager.shutdown()
+    manager._loop.run_until_complete(asyncio.sleep(0))
+    start.assert_called_once_with()
+    stop.assert_not_called()
+
+
+def test_notification_worker_reports_failures_and_releases_queue(preferences):
+    import threading
+
+    sender = NoticeSendThread()
+    pending = threading.Event()
+    release = threading.Event()
+    completed = []
+    sender.test_finished.connect(completed.append)
+
+    def failing_send(*_):
+        pending.set()
+        release.wait(3)
+        raise OSError("offline")
+
+    sender.notice_mapping["offline"] = failing_send
+    assert not sender.add_task("unknown", {}, True, request_id="invalid")
+    try:
+        assert sender.add_task("offline", {}, True, request_id="first")
+        assert pending.wait(3)
+        assert not sender.is_idle()
+        release.set()
+        assert sender.wait_until_idle(3)
+    finally:
+        release.set()
+        assert sender.stop(3000)
+    QApplication.processEvents()
+    assert completed == ["first"]
+    assert not sender.add_task("offline", {}, True, request_id="late")

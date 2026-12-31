@@ -13,6 +13,7 @@ from app.core.item import ConfigItem, TaskItem
 from app.core.plan import build_plan, refresh_visibility, rule_config
 from app.core.model import CoreError, RunMode
 from app.desktop.signals import EditorSignals
+from app.desktop.contracts import EditorTarget
 from app.core.builtin_task_loader import (
     build_effective_interface,
     TASK_SOURCE_BUILTIN,
@@ -37,7 +38,11 @@ class TaskService:
         config_service: ConfigService,
         signal_bus: EditorSignals,
         interface: Dict[str, Any],
+        *,
+        config_id: str | None = None,
+        document=None,
     ):
+        self.document = document
         self.config_service = config_service
         self.signal_bus = signal_bus
         self.current_tasks = []
@@ -53,21 +58,22 @@ class TaskService:
             self.resource_interface, self.builtin_task_loader
         )
         self.default_option = self.gen_default_option()
-        self.on_config_changed(self.config_service.current_config_id)
-        # UI 的任务勾选切换事件现在通过 ServiceCoordinator.modify_task 路径处理
+        target = config_id if config_id is not None else self.config_service.current_config_id
+        if target and not self.on_config_changed(target):
+            raise OSError("Could not prepare task configuration")
 
     build_effective_interface = staticmethod(build_effective_interface)
 
     def _resolve_interface_dir(self):
         from app.desktop.interface_manager import InterfaceManager
 
-        manager = InterfaceManager()
+        manager = self.document or InterfaceManager()
         return getattr(manager, "_interface_dir", None)
 
     def _detect_interface_language(self) -> str:
         from app.desktop.interface_manager import InterfaceManager
 
-        manager = InterfaceManager()
+        manager = self.document or InterfaceManager()
         return getattr(manager, "_current_language", "zh_cn")
 
     def _refresh_builtin_i18n(self) -> None:
@@ -115,12 +121,13 @@ class TaskService:
             changed = True
         if changed and not self.config_service.update_config(config_id, config):
             logger.warning("保存任务配置失败: %s", config_id)
-        self._publish_config(config)
+            return False
+        self.publish_config(config)
+        return True
 
-    def _publish_config(self, config: ConfigItem) -> None:
+    def publish_config(self, config: ConfigItem) -> None:
         self._set_current_tasks(config.tasks)
         self.know_task = config.know_task
-        self.signal_bus.tasks_loaded.emit(self.current_tasks)
 
     def _append_default_tasks(self, config: ConfigItem, interface: dict) -> None:
         """保留旧配置中已经存在或用户主动移除的任务，按声明顺序一次插入。"""
@@ -221,7 +228,7 @@ class TaskService:
         self.build_initial_tasks(config, self.interface, preset, shared_tasks)
         if not self.config_service.update_config(config.item_id, config):
             return False
-        self._publish_config(config)
+        self.publish_config(config)
         return True
 
     def init_new_config(self) -> bool:
@@ -331,7 +338,6 @@ class TaskService:
         ok = self.config_service.update_config(config_id, config)
         if ok:
             self._set_current_tasks(config.tasks)
-            self.signal_bus.tasks_loaded.emit(self.current_tasks)
         return bool(ok)
 
     def _apply_preset_option(
@@ -588,8 +594,7 @@ class TaskService:
                     is_checked=default_check,
                     task_option=task_default_option,
                 )
-                self.update_task(new_task)
-                return True
+                return self.insert_tasks(self.config_service.target, [new_task])
         return False
 
     def gen_single_task_default_option(
@@ -631,7 +636,7 @@ class TaskService:
     def _merge_task_edit(self, saved: TaskItem, incoming: TaskItem) -> TaskItem:
         """保留由其他命令独立写入的字段。"""
         if saved.item_id == _CONTROLLER_:
-            # 表单直接修改缓存对象。只写入相对上次加载发生的变化，保留 CLI 刚探测的设备字段。
+            # 只写入相对上次加载发生的变化，保留 CLI 刚探测的设备字段。
             incoming.task_option = merge_edits(
                 self._controller_original, incoming.task_option, saved.task_option
             )
@@ -649,82 +654,94 @@ class TaskService:
                 incoming.task_option.pop(STATE_KEY, None)
         return incoming
 
-    def apply_task_update(self, task_data: TaskItem, idx: int = -2) -> bool:
-        """当任务更新时保存到当前配置（接收 TaskItem 或 dict）
-        
-        Args:
-            task_data: 任务数据
-            idx: 插入位置索引，默认为-2（倒数第二个位置）。如果是新任务且idx>=0，则插入到idx位置；如果idx<0，则插入到倒数第|idx|个位置
-        """
+    def update_task(self, task_data: TaskItem) -> bool:
+        """An edit must never recreate a task removed after a form was opened."""
         config_id = self.config_service.current_config_id
-        if not config_id:
-            return False
-
         config = self.config_service.get_config(config_id)
         if not config:
             return False
-
-        # Normalize incoming to TaskItem
-        if isinstance(task_data, TaskItem):
-            incoming = task_data
-        else:
-            incoming = TaskItem.from_dict(task_data)
-
-        # 查找并更新任务
-        task_updated = False
         for i, task in enumerate(config.tasks):
-            if task.item_id == incoming.item_id:
-                config.tasks[i] = self._merge_task_edit(task, incoming)
-                task_updated = True
-                break
-
-        # 如果是新任务，根据idx参数插入到指定位置
-        if not task_updated:
-            original_len = len(config.tasks)
-            # 确保 idx 是整数类型，处理可能的布尔值或其他类型
-            if not isinstance(idx, int):
-                if idx is False or idx == 0:
-                    # 如果传入 False 或 0，使用默认值 -2
-                    idx = -2
-                else:
-                    # 其他非整数类型，尝试转换或使用默认值
-                    try:
-                        idx = int(idx)
-                    except (ValueError, TypeError):
-                        idx = -2
-            
-            if idx >= 0:
-                # 正数索引：插入到指定位置
-                # 确保不超出范围，但允许插入到列表末尾（idx == len(config.tasks)）
-                insert_pos = min(idx, original_len)
-                config.tasks.insert(insert_pos, incoming)
-                logger.info(f"插入新任务 '{incoming.name}' 到位置 {insert_pos} (请求位置: {idx}, 原列表长度: {original_len}, 新列表长度: {len(config.tasks)})")
-            else:
-                # 负数索引：从末尾计算位置（默认-2表示倒数第二个）
-                # Python 的 insert(-2, item) 会在倒数第二个元素之前插入
-                # 例如：idx=-2, len=5 -> insert(-2) 会在索引 3 插入（倒数第二个之前）
-                # 但如果列表长度 <= |idx|，Python 会插入到位置 0，这不是我们想要的
-                # 我们希望在这种情况下，插入到倒数第二个位置（即 len-1）
-                if original_len > abs(idx):
-                    # 列表足够长，使用标准的负数索引语义：len + idx + 1
-                    # 例如：len=5, idx=-2 -> 5 + (-2) + 1 = 4，但 insert(-2) 实际是 3
-                    # 实际上 Python 的 insert(-2) 等价于 insert(len + idx + 1)
-                    insert_pos = original_len + idx + 1
-                else:
-                    # 列表太短，插入到倒数第二个位置（确保不插入到位置 0）
-                    # 例如：len=2, idx=-2 -> 插入到位置 1（在 Post-Action 之前）
-                    insert_pos = original_len - 1
-                config.tasks.insert(insert_pos, incoming)
-                logger.info(f"插入新任务 '{incoming.name}' 到位置 {insert_pos} (负数索引: {idx}, 原列表长度: {original_len}, 新列表长度: {len(config.tasks)})")
-
-        # 保存配置（直接传入 ConfigItem，由底层处理转换）
-        if self.config_service.update_config(config_id, config):
-            # 更新本地任务列表并发出对象列表
-            self._set_current_tasks(config.tasks)
-            self.signal_bus.tasks_loaded.emit(self.current_tasks)
-            return True
+            if task.item_id == task_data.item_id:
+                config.tasks[i] = self._merge_task_edit(task, deepcopy(task_data))
+                if not self.config_service.update_config(config_id, config):
+                    return False
+                self.publish_config(config)
+                return True
         return False
 
+    def insert_tasks(self, target: EditorTarget, tasks: list[TaskItem], after: str | None = None) -> bool:
+        if not self.config_service.accepts(target) or not tasks:
+            return False
+        config = self.config_service.get_config(target.config_id)
+        if not config:
+            return False
+        ids = [t.item_id for t in config.tasks]
+        additions = {t.item_id for t in tasks}
+        if len(additions) != len(tasks) or not all(additions) or additions.intersection(ids):
+            return False
+        if any(t.is_base_task() for t in tasks):
+            return False
+        if after is not None:
+            if after not in ids or after in (_CONTROLLER_, POST_ACTION):
+                return False
+            offset = ids.index(after) + 1
+        else:
+            offset = ids.index(POST_ACTION) if POST_ACTION in ids else len(ids)
+        config.tasks[offset:offset] = tasks
+        config.tasks = self._normalize_task_order(config.tasks)
+        if not self.config_service.update_config(target.config_id, config):
+            return False
+        self.publish_config(config)
+        for task in config.tasks:
+            if task.item_id in additions:
+                self.signal_bus.task_updated.emit(task)
+        return True
+
+    def set_checked(self, target: EditorTarget, ids: list[str], checked: bool) -> bool:
+        if not self.config_service.accepts(target) or not ids or len(ids) != len(set(ids)):
+            return False
+        config = self.config_service.get_config(target.config_id)
+        if not config:
+            return False
+        self.refresh_hidden_flags(config.tasks)
+        by_id = {t.item_id: t for t in config.tasks}
+        allowed = {d.get("name") for d in self.interface.get("task", [])}
+        changed = set()
+        for key in ids:
+            task = by_id.get(key)
+            if not task or task.is_base_task() or task.is_hidden or task.name not in allowed:
+                return False
+            if task.is_checked != checked:
+                task.is_checked = checked
+                changed.add(key)
+        if not changed:
+            return True
+        if not self.config_service.update_config(target.config_id, config):
+            return False
+        self._set_current_tasks(config.tasks)
+        for task in config.tasks:
+            if task.item_id in changed:
+                self.signal_bus.task_updated.emit(task)
+        return True
+
+    def reorder_tasks(self, target: EditorTarget, previous: list[str], order: list[str]) -> bool:
+        if not self.config_service.accepts(target):
+            return False
+        config = self.config_service.get_config(target.config_id)
+        if not config or [t.item_id for t in config.tasks] != previous:
+            return False
+        if not order or len(order) != len(previous) or set(previous) != set(order):
+            return False
+        self.refresh_hidden_flags(config.tasks)
+        for i, task in enumerate(config.tasks):
+            if (task.is_base_task() or task.is_hidden) and order[i] != task.item_id:
+                return False
+        by_id = {t.item_id: t for t in config.tasks}
+        config.tasks = [by_id[key] for key in order]
+        if not self.config_service.update_config(target.config_id, config):
+            return False
+        self._set_current_tasks(config.tasks)
+        return True
 
     def _normalize_task_order(self, tasks: list[TaskItem]) -> list[TaskItem]:
         """固定基础任务顺序：PreTask, Controller, Resource，Post-Action 置尾。"""
@@ -743,37 +760,6 @@ class TaskService:
         if POST_ACTION in base:
             ordered.append(base[POST_ACTION])
         return ordered
-
-    def apply_task_order(self, task_order: List[str]) -> bool:
-        """同步最新任务顺序到当前配置并持久化，但不强制刷新UI列表。"""
-        config_id = self.config_service.current_config_id
-        if not config_id:
-            return False
-
-        config = self.config_service.get_config(config_id)
-        if not config:
-            return False
-
-        tasks_by_id = {task.item_id: task for task in config.tasks}
-        ordered_tasks: list[TaskItem] = []
-        for task_id in task_order:
-            task = tasks_by_id.pop(task_id, None)
-            if task is not None:
-                ordered_tasks.append(task)
-
-        # 追加未在拖拽序列中的任务，确保列表完整
-        if tasks_by_id:
-            ordered_tasks.extend(tasks_by_id.values())
-
-        if not ordered_tasks:
-            return False
-
-        config.tasks = self._normalize_task_order(ordered_tasks)
-
-        if self.config_service.update_config(config_id, config):
-            self._set_current_tasks(config.tasks)
-            return True
-        return False
 
     def get_tasks(self) -> List[TaskItem]:
         """获取当前配置的任务列表"""
@@ -853,82 +839,23 @@ class TaskService:
             current_resource,
         )
 
-    def update_task_checked(self, task_id: str, is_checked: bool) -> bool:
-        """更新单个任务勾选状态，并仅持久化、通知一次。"""
-        config_id = self.config_service.current_config_id
-        if not config_id:
-            return False
-
-        config = self.config_service.get_config(config_id)
-        if not config:
-            return False
-
-        target_task = next(
-            (task for task in config.tasks if task.item_id == task_id),
-            None,
-        )
-        if target_task is None:
-            return False
-        if target_task.is_base_task() and not is_checked:
-            return False
-
-        is_checked = bool(is_checked)
-        if target_task.is_checked == is_checked:
-            return True
-
-        target_task.is_checked = is_checked
-        if not self.config_service.update_config(config_id, config):
-            return False
-
-        self._set_current_tasks(config.tasks)
-        self.signal_bus.task_updated.emit(target_task)
-        return True
-
-    def update_task(self, task: TaskItem, idx: int = -2) -> bool:
-        """更新任务
-        
-        Args:
-            task: 任务对象
-            idx: 插入位置索引，默认为-2（倒数第二个位置）
-        """
-        return self.apply_task_update(task, idx)
-
     def update_tasks(self, tasks: List[TaskItem]) -> bool:
-        """批量更新任务：在当前配置中按 tasks 中的 item_id 替换或添加，最后一次性保存并发送 tasks_loaded 或逐项 task_updated。"""
+        """Commit one batch of edits, never recreating a deleted task."""
         if not tasks:
             return True
-
         config_id = self.config_service.current_config_id
-        if not config_id:
-            return False
-
         config = self.config_service.get_config(config_id)
-        if not config:
+        changes = {t.item_id: t for t in tasks}
+        if not config or len(changes) != len(tasks):
             return False
-
-        # build a map for quick replace
-        id_to_task = {t.item_id: t for t in tasks}
-
-        replaced = set()
-        for i, t in enumerate(config.tasks):
-            if t.item_id in id_to_task:
-                config.tasks[i] = self._merge_task_edit(t, id_to_task[t.item_id])
-                replaced.add(t.item_id)
-
-        # add tasks that are new (not replaced)
-        for t in tasks:
-            if t.item_id not in replaced:
-                # 插入到倒数第二位,确保"完成后操作"始终在最后
-                config.tasks.insert(-1, t)
-
-        # 保存配置一次
-        ok = self.config_service.update_config(config_id, config)
-        if ok:
-            # 更新本地任务列表并发送整体 loaded 信号（UI 会进行 diff）
-            self._set_current_tasks(config.tasks)
-            # 优先发送 tasks_loaded 以便视图基于完整列表做最小更新
-            self.signal_bus.tasks_loaded.emit(self.current_tasks)
-        return ok
+        for i, task in enumerate(config.tasks):
+            change = changes.pop(task.item_id, None)
+            if change is not None:
+                config.tasks[i] = self._merge_task_edit(task, deepcopy(change))
+        if changes or not self.config_service.update_config(config_id, config):
+            return False
+        self.publish_config(config)
+        return True
 
     def delete_task(self, task_id: str) -> bool:
         """删除任务（基础任务不可删除）"""
@@ -946,11 +873,7 @@ class TaskService:
             if task.item_id == task_id:
                 target_task = task
                 break
-        if (
-            target_task
-            and hasattr(target_task, "is_base_task")
-            and target_task.is_base_task()
-        ):
+        if target_task is None or target_task.is_base_task():
             return False
 
         # 从配置中移除任务（非基础任务）
@@ -960,14 +883,10 @@ class TaskService:
         if self.config_service.update_config(config_id, config):
             # 更新本地任务列表
             self._set_current_tasks(config.tasks)
-            self.signal_bus.tasks_loaded.emit(self.current_tasks)
+            self.signal_bus.task_removed.emit(task_id)
             return True
 
         return False
-
-    def reorder_tasks(self, task_order: List[str]) -> bool:
-        """重新排序任务"""
-        return self.apply_task_order(task_order)
 
     def get_task_execution_info(self, task_id: str) -> dict | None:
         """Preview a task using the same plan builder as a run, with secrets masked."""

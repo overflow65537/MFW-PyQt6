@@ -1,24 +1,25 @@
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout
-from cryptography.fernet import InvalidToken
+from uuid import uuid4
 
+from cryptography.fernet import InvalidToken
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
 from qfluentwidgets import (
-    MessageBoxBase,
-    PushButton,
     BodyLabel,
-    LineEdit,
-    PasswordLineEdit,
-    SwitchButton,
     CheckBox,
-    SubtitleLabel,
     ComboBox,
+    LineEdit,
+    MessageBoxBase,
+    PasswordLineEdit,
+    PushButton,
+    SubtitleLabel,
+    SwitchButton,
 )
 
-from app.utils.logger import logger
 from app.common.config import cfg
-from app.utils.crypto import crypto_manager
-from app.utils.notice import send_thread
 from app.common.signal_bus import signalBus
+from app.utils.crypto import crypto_manager
+from app.utils.logger import logger
+from app.utils.notice import send_thread
 
 
 class BaseNoticeType(MessageBoxBase):
@@ -39,22 +40,32 @@ class BaseNoticeType(MessageBoxBase):
         self.yesButton.clicked.connect(self.on_yes)
         self.testButton.clicked.connect(self.on_test)
         self.cancelButton.clicked.connect(self.on_cancel)
-        signalBus.notice_finished.connect(self.notice_send_finished)
+        self._pending_test = ""
+        send_thread.test_finished.connect(self.notice_send_finished)
 
     def on_test(self):
-        test_msg = {
-            "title": self.tr("Test Title"),
-            "text": self.tr("Test Text"),
-        }
+        if self._pending_test:
+            return
+        self._pending_test = uuid4().hex
+        self.testButton.setEnabled(False)
         try:
-            send_thread.add_task(self.notice_type.lower(), test_msg, True)
-            self.testButton.setEnabled(False)
-        except Exception as e:
-            logger.error(f"不支持的通知类型: {self.notice_type}")
-            raise Exception(f"不支持的通知类型: {self.notice_type}")
+            accepted = send_thread.add_task(
+                self.notice_type.lower(),
+                {"title": self.tr("Test Title"), "text": self.tr("Test Text")},
+                True,
+                request_id=self._pending_test,
+            )
+        except (RuntimeError, ValueError, OSError):
+            logger.exception("提交通知测试失败")
+            accepted = False
+        if not accepted:
+            self.notice_send_finished(self._pending_test)
+            signalBus.info_bar_requested.emit("warning", self.tr("Unable to start notification test."))
 
-    def notice_send_finished(self):
-        self.testButton.setEnabled(True)
+    def notice_send_finished(self, request_id):
+        if request_id == self._pending_test:
+            self._pending_test = ""
+            self.testButton.setEnabled(True)
 
     def encrypt_key(self, secret: str) -> str:
         """加密密钥（返回可写入配置的 utf-8 字符串）。"""

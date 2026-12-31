@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 import jsonc
 
 from app.desktop.task_service import TaskService
+from app.desktop.controller_fields import ALIASES, profile_for
 from app.core.utils.active_options import is_applicable, merge_option_edits, selection_name, switch_key
 from app.core.item import TaskItem
 from app.desktop.signals import EditorSignals
@@ -12,7 +13,6 @@ from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTIO
 from app.core.run_rule import (
     STATE_KEY,
     default_state,
-    migrate_task_state,
     normalize_state,
 )
 
@@ -49,22 +49,17 @@ class OptionService:
         self.task_service = task_service
         self.signal_bus = signal_bus
         self.current_task_id = None
-        self.current_options: Dict[str, Any] = {}
+        self.selection = 0
         self.form_structure: Optional[Dict[str, Any]] = {}  # 保存当前表单结构
 
     def select_task(self, task_id: str) -> bool:
         """当任务被选中时加载选项和表单结构"""
-        self.current_task_id = task_id
         task = self.task_service.get_task(task_id)
         if task:
-            # 确保速通配置存在并与 interface 对齐（基础任务不需要 speedrun_config）
-            try:
-                self.task_service.ensure_speedrun_config_for_task(task, persist=True)
-            except Exception:
-                pass
-            self.current_options = task.task_option
-            from app.common.constants import _RESOURCE_, _CONTROLLER_, POST_ACTION
-
+            self.selection += 1
+            self.current_task_id = task_id
+            # Migrations must not modify the live item if the write fails.
+            self.task_service.ensure_speedrun_config_for_task(deepcopy(task), persist=True)
             if task.item_id == _PRETASK_:
                 self.form_structure = self._build_pretask_form_structure()
             elif task.item_id == _RESOURCE_: 
@@ -85,52 +80,53 @@ class OptionService:
     def clear_selection(self) -> None:
         """重置当前选项状态，用于配置切换等场景。"""
         self.current_task_id = None
-        self.current_options = {}
+        self.selection += 1
         self.form_structure = {}
 
-    def _on_option_updated(self, option_data: Dict[str, Any]) -> bool:
-        """当选项更新时保存到当前任务"""
-        if not self.current_task_id:
-            return False
-
-        task = self.task_service.get_task(self.current_task_id)
+    def save_task_options(self, task_id: str, option_data: dict) -> bool:
+        """Apply a sealed delta to this specific task, including a background draft."""
+        task = deepcopy(self.task_service.get_task(task_id))
         if not task:
             return False
-
         if task.item_id == _PRETASK_:
             return self._on_pretask_option_updated(task, option_data)
-
-        # 更新任务中的选项并持久化
-        task.task_option = merge_option_edits(task.task_option, option_data)
-        self.current_options = task.task_option
-
-        # 基础任务不应该包含 speedrun_config
-
         if task.is_base_task():
-            for key in ("_speedrun_config", STATE_KEY, "_speedrun_state"):
-                task.task_option.pop(key, None)
+            return False
+        task.task_option = merge_option_edits(task.task_option, option_data)
+        if not self.task_service.update_task(task):
+            return False
+        self.signal_bus.task_updated.emit(self.task_service.get_task(task_id))
+        # The list receives the addressed task above. Option values can be sensitive.
+        self.signal_bus.option_updated.emit({})
+        return True
 
-        success = self.task_service.update_task(task)
+    def scoped_form(self, area: str) -> dict:
+        interface = self.task_service.interface
+        selected = self.get_current_controller_name() if area == "controller" else self.get_current_resource_name()
+        scope = next((item for item in interface.get(area, []) if item.get("name") == selected), {})
+        fields = interface.get("option", {})
+        names = scope.get("option", [])
+        return {
+            name: self.process_option_def(fields[name], fields, name)
+            for name in ([names] if isinstance(names, str) else names)
+            if name in fields and self.is_option_visible(fields[name])
+        }
 
-        # 发出选项更新信号，通知UI层更新显示
-        if success:
-            # 若更新了资源/控制器类型，则刷新所有任务的 is_hidden（供 runner 直接使用）
-            if "resource" in option_data or "controller_type" in option_data:
-                try:
-                    self.task_service.refresh_hidden_flags()
-                except Exception:
-                    pass
-            # 资源/控制器变化时，重新计算当前任务的 form_structure（按 option.controller/resource 过滤）
-            if (
-                ("controller_type" in option_data or "resource" in option_data)
-                and task
-                and not task.is_base_task()
-            ):
-                self._refresh_current_task_form_structure()
-            self.signal_bus.option_updated.emit(option_data)
+    def pretask_form(self):
+        return {
+            item["key"]: item["field"]
+            for entry in self._build_pretask_form_structure()["entries"]
+            for item in entry["options"]
+        }
 
-        return success
-
+    @staticmethod
+    def pretask_values(options):
+        return {
+            f"entry_{index}_{name}": value
+            for index, entry in enumerate(options.get("pretask_entries", []))
+            if isinstance(entry, dict) and isinstance(entry.get("options"), dict)
+            for name, value in entry["options"].items()
+        }
 
     def get_setting_form_structure(self) -> Dict[str, Any]:
         """构建 v2.8 Setting 页面表单结构，按 section 顺序去重 option。"""
@@ -191,7 +187,8 @@ class OptionService:
 
     def get_options(self) -> Dict[str, Any]:
         """获取当前任务的选项（密码字段已解密）。"""
-        revealed = self.reveal_options(self.current_options)
+        task = self.task_service.get_task(self.current_task_id) if self.current_task_id else None
+        revealed = self.reveal_options(task.task_option if task else {})
         return revealed if isinstance(revealed, dict) else {}
 
     def get_option(self, option_key: str) -> Any:
@@ -203,14 +200,14 @@ class OptionService:
         sealed = self.seal_options({option_key: option_value})
         if not isinstance(sealed, dict):
             sealed = {option_key: option_value}
-        return self._on_option_updated(sealed)
+        return self.save_task_options(self.current_task_id, sealed)
 
     def update_options(self, options: Dict[str, Any]) -> bool:
         """批量更新选项"""
         sealed = self.seal_options(options)
         if not isinstance(sealed, dict):
             sealed = options
-        return self._on_option_updated(sealed)
+        return self.save_task_options(self.current_task_id, sealed)
 
     @staticmethod
     def _normalize_json_value(value: Any) -> Any:
@@ -258,7 +255,7 @@ class OptionService:
 
     def update_controller_options(self, options: Dict[str, Any]) -> bool:
         """过滤并保存 Controller 任务选项，一次写入对应一次域事件。"""
-        task = self.task_service.get_task(_CONTROLLER_)
+        task = deepcopy(self.task_service.get_task(_CONTROLLER_))
         if not task or not isinstance(options, dict):
             return False
 
@@ -274,8 +271,6 @@ class OptionService:
         if not self.task_service.update_task(task):
             return False
 
-        if self.current_task_id == _CONTROLLER_:
-            self.current_options = task.task_option
         if "controller_type" in accepted_changes:
             self.task_service.refresh_hidden_flags()
             self._refresh_current_task_form_structure()
@@ -307,27 +302,8 @@ class OptionService:
             except (jsonc.JSONDecodeError, ValueError):
                 pass
 
-        aliases = {
-            "gamepad_hwnd": "hwnd",
-            "gamepad_program_path": "program_path",
-            "gamepad_program_params": "program_params",
-            "playcover_address": "address",
-            "wlroots_socket_path": "wlr_socket_path",
-            "linux_wlr_socket_path": "wlr_socket_path",
-            "linux_weston_socket_path": "weston_socket_path",
-            "macos_window_id": "window_id",
-            "macos_program_path": "program_path",
-            "macos_program_params": "program_params",
-        }
-        wait_fields = {
-            "adb_wait_time",
-            "win32_wait_time",
-            "gamepad_wait_time",
-            "macos_wait_time",
-        }
-        target_field = aliases.get(field_name, field_name)
-        if field_name in wait_fields:
-            target_field = "wait_time"
+        target_field = ALIASES.get(field_name, field_name)
+        if target_field == "wait_time":
             try:
                 normalized_value = max(0, int(str(normalized_value).strip() or "0"))
             except (TypeError, ValueError):
@@ -369,7 +345,7 @@ class OptionService:
         """保存控制器类型及其接口元信息与类型默认字段。"""
         if not controller_name or not isinstance(controller_info, dict):
             return False
-        task = self.task_service.get_task(_CONTROLLER_)
+        task = deepcopy(self.task_service.get_task(_CONTROLLER_))
         if not task:
             return False
         options = task.task_option if isinstance(task.task_option, dict) else {}
@@ -385,16 +361,9 @@ class OptionService:
             if controller_info.get(key) is not None:
                 controller_options[key] = deepcopy(controller_info[key])
 
-        controller_type = str(controller_info.get("type", "") or "").lower()
-        if controller_type == "playcover":
-            playcover = controller_info.get("playcover", {})
-            default_uuid = (
-                playcover.get("uuid", "maa.playcover")
-                if isinstance(playcover, dict)
-                else "maa.playcover"
-            )
-            controller_options.setdefault("uuid", default_uuid)
-            controller_options.setdefault("address", "")
+        profile = profile_for({**controller_info, "name": controller_name})
+        controller_options = {**profile.defaults, **controller_options}
+        if profile.kind == "playcover":
             controller_options.pop("playcover_uuid", None)
 
         controller_options_payload, accepted_changes = (
@@ -409,7 +378,7 @@ class OptionService:
         controller_changed = controller_options_payload != options
         task.task_option = controller_options_payload
 
-        resource_task = self.task_service.get_task(_RESOURCE_)
+        resource_task = deepcopy(self.task_service.get_task(_RESOURCE_))
         resource_changed = False
         selected_resource = ""
         if resource_task:
@@ -448,8 +417,7 @@ class OptionService:
         if not success:
             return False
 
-        if self.current_task_id == _CONTROLLER_:
-            self.current_options = task.task_option
+        self.selection += 1
         self.task_service.refresh_hidden_flags()
         self._refresh_current_task_form_structure()
         event_payload = dict(accepted_changes)
@@ -501,9 +469,33 @@ class OptionService:
             normalized["target_config"] = ""
         return normalized
 
+    def change_post_action(self, field: str, value: object) -> bool:
+        task = self.task_service.get_task(POST_ACTION)
+        if not task or field not in _POST_ACTION_KEYS:
+            return False
+        action = self.normalize_post_action(task.task_option.get("post_action"))
+        if field in ("program_path", "program_args"):
+            if not isinstance(value, str):
+                return False
+        elif field == "target_config":
+            if not action["run_other"] or not self.task_service.config_service.get_config(value):
+                return False
+        elif not isinstance(value, bool):
+            return False
+        elif field not in ("none", "always_run") and value:
+            action["none"] = False
+            if field in _POST_ACTION_EXCLUSIVE_EXIT_GROUP:
+                for other in _POST_ACTION_EXCLUSIVE_EXIT_GROUP:
+                    action[other] = other == field
+                if field == "run_other" and not action["target_config"]:
+                    choices = self.task_service.config_service.list_configs()
+                    action["target_config"] = next((v["item_id"] for v in choices), "")
+        action[field] = value
+        return self.update_post_action(action)
+
     def update_post_action(self, action: Dict[str, Any]) -> bool:
         """规范化并保存 Post-Action，一次写入对应一次域事件。"""
-        task = self.task_service.get_task(POST_ACTION)
+        task = deepcopy(self.task_service.get_task(POST_ACTION))
         if not task:
             return False
 
@@ -516,8 +508,6 @@ class OptionService:
         task.task_option = new_options
         if not self.task_service.update_task(task):
             return False
-        if self.current_task_id == POST_ACTION:
-            self.current_options = task.task_option
         self.signal_bus.option_updated.emit({"post_action": normalized})
         return True
 
@@ -549,33 +539,33 @@ class OptionService:
             return default_state()
         return normalize_state(saved.task_option.get(STATE_KEY))
 
-    def update_speedrun_config(self, config: Dict[str, Any]) -> bool:
-        """标准化并保存当前任务的条件执行配置。"""
-        if not self.current_task_id:
+    def update_speedrun_config(self, config: dict, *, task_id: str | None = None) -> bool:
+        task = self.task_service.get_task(task_id or self.current_task_id)
+        if not task or task.is_base_task() or task.is_builtin_task() or task.is_hidden:
             return False
-        task = self.task_service.get_task(self.current_task_id)
-        if not task or task.is_base_task() or task.is_builtin_task():
-            return False
-        old_raw = task.task_option.get("_speedrun_config")
         normalized = self.task_service.build_speedrun_config(task.name, config)
-        # 旧运行记录先迁移，避免被新配置覆盖后丢失本周期已用次数。
-        migrate_task_state(task.task_option, old_raw)
-        return self.update_option("_speedrun_config", normalized)
+        return self.save_task_options(task.item_id, {"_speedrun_config": normalized})
+
+    def save_expression(self, task_id, expression):
+        from app.core.run_rule import cron_problem
+
+        task = self.task_service.get_task(task_id)
+        if not task or not isinstance(expression, str) or cron_problem(expression) == "invalid_cron":
+            return False
+        cfg = self.task_service.build_speedrun_config(task.name, task.task_option.get("_speedrun_config"))
+        cfg["rule"]["expression"] = expression
+        return self.update_speedrun_config(cfg, task_id=task_id)
 
     def update_setting_options(self, options: Dict[str, Any]) -> bool:
         """保存 Setting 表单值，存储位置由 ConfigService 统一管理。"""
         sealed = self.seal_options(options)
         if not isinstance(sealed, dict):
             sealed = options
-        if not self.task_service.config_service.update_current_setting_options(sealed):
+        saved = self.task_service.config_service.update_current_setting_options(sealed)
+        if not saved:
             return False
-        resource = self.task_service.get_task(_RESOURCE_)
-        if resource:
-            resource.task_option["setting_options"] = merge_option_edits(
-                resource.task_option.get("setting_options", {}), sealed
-            )
-            if self.current_task_id == _RESOURCE_:
-                self.current_options = resource.task_option
+        self.task_service.publish_config(saved)
+        self.signal_bus.option_updated.emit(sealed)
         return True
 
     def _resource_option_names(self, resource_name: str) -> tuple[set[str], set[str]]:
@@ -647,9 +637,16 @@ class OptionService:
             normalized["resource_options"] = stored_options
         return normalized
 
+    def compatible_resources(self):
+        name = self.get_current_controller_name()
+        return [
+            entry for entry in self.task_service.interface.get("resource", [])
+            if isinstance(entry, dict) and entry.get("name") and is_applicable(entry, name, "")
+        ]
+
     def update_resource_selection(self, resource_name: str) -> bool:
         """更新 Resource 基础任务，并在持久化成功后通知资源上下文变化。"""
-        resource_task = self.task_service.get_task(_RESOURCE_)
+        resource_task = deepcopy(self.task_service.get_task(_RESOURCE_))
         if not resource_task:
             return False
         existing = (
@@ -667,8 +664,7 @@ class OptionService:
         if not self.task_service.update_task(resource_task):
             return False
 
-        if self.current_task_id == _RESOURCE_:
-            self.current_options = resource_task.task_option
+        self.selection += 1
         self.task_service.refresh_hidden_flags()
         self._refresh_current_task_form_structure()
         self.signal_bus.option_updated.emit({"resource": resource_name})
@@ -680,7 +676,7 @@ class OptionService:
         active_option_names: List[str],
     ) -> bool:
         """保存当前资源的子选项，并维护其他资源选项的 hidden 状态。"""
-        resource_task = self.task_service.get_task(_RESOURCE_)
+        resource_task = deepcopy(self.task_service.get_task(_RESOURCE_))
         if not resource_task:
             return False
         existing = (
@@ -705,22 +701,12 @@ class OptionService:
         if not self.task_service.update_task(resource_task):
             return False
 
-        if self.current_task_id == _RESOURCE_:
-            self.current_options = resource_task.task_option
-        self.signal_bus.option_updated.emit(dict(resource_options))
+        self.signal_bus.option_updated.emit(dict(sealed_resource_options))
         return True
 
     def get_form_structure(self) -> Optional[Dict[str, Any]]:
         """获取当前表单结构"""
         return self.form_structure
-
-    def get_form_field(self, field_name: str) -> Optional[Dict[str, Any]]:
-        """获取特定表单字段的配置"""
-        if isinstance(self.form_structure, dict):
-            field_value = self.form_structure.get(field_name)
-            # 确保返回的是字典类型，如果不是则返回None
-            return field_value if isinstance(field_value, dict) else None
-        return None
 
     def _copy_icon_from_source(
         self, target: Dict[str, Any], source: Dict[str, Any]
@@ -1008,6 +994,8 @@ class OptionService:
             if task.get("name") == task_name:
                 # 获取任务的option字段（字符串数组）
                 task_option_names = task.get("option", [])
+                if isinstance(task_option_names, str):
+                    task_option_names = [task_option_names]
                 # 检查任务是否有description字段
                 task_description = task.get("description")
                 if task_description:

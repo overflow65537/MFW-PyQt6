@@ -18,8 +18,8 @@ class _FakeWindow:
         self.showNormal = Mock(side_effect=self._show_normal)
         self.raise_ = Mock()
         self.activateWindow = Mock()
-        self.close = Mock()
-        self._allow_window_close = False
+        self.request_exit = Mock()
+        self.prepare_exit = Mock()
 
     def _show(self):
         self.visible = True
@@ -127,6 +127,14 @@ class AppCommandDispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(IpcStatus.NOT_FOUND, missing.status)
         self.assertEqual("config_not_found", missing.code)
 
+    async def test_run_during_migration_is_rejected_without_replay(self):
+        self.coordinator.migrating = True
+        result = self.dispatcher.submit(IpcRequest(IpcCommand.RUN, {"force_restart": True}))
+        self.coordinator.migrating = False
+        await self.dispatcher.wait_idle()
+        self.assertEqual((IpcStatus.BUSY, "migrating"), (result.status, result.code))
+        self.assertEqual(self.events, [])
+
     async def test_run_current_and_specified_configuration(self):
         current = await self._submit_and_wait(
             IpcCommand.RUN,
@@ -199,6 +207,7 @@ class AppCommandDispatcherTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(IpcStatus.ACCEPTED, response.status)
         self.assertEqual(["stop_all", "close"], self.events)
+        self.window.prepare_exit.assert_called_once()
         self.coordinator.shutdown_all_configurations.assert_awaited_once_with(
             manual=False
         )

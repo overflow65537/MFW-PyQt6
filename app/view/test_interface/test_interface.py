@@ -1,124 +1,115 @@
-from __future__ import annotations
+"""Manual checks available only through the --dev startup option."""
 
-import asyncio
-from collections import deque
-
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QPlainTextEdit,
-    QVBoxLayout,
-    QWidget,
-)
-from qfluentwidgets import BodyLabel, PrimaryPushButton
+from PySide6.QtCore import Slot
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import BodyLabel, PlainTextEdit, PrimaryPushButton
 
 from app.common.signal_bus import signalBus
-from app.desktop.coordinator import ServiceCoordinator
-from app.utils.logger import logger
+from app.presentation.task.logs import RuntimeLogBinding
 
 
 class TestInterface(QWidget):
-    """通用测试界面。"""
-
-    def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
-        super().__init__(parent=parent)
+    def __init__(self, services, *, controls, replay, parent=None):
+        super().__init__(parent)
         self.setObjectName("TestInterface")
-        self.service_coordinator = service_coordinator
-        self._log_buffer: deque[str] = deque(maxlen=500)
+        self.controls = controls
+        self.configs = services.configs
+        self.tasks = services.tasks
+        self.select = services.select_config
+        self.target = self.tasks.target
         self._init_ui()
-        signalBus.log_output.connect(self._on_log_output)
+        self.replay_button.clicked.connect(replay)
+        self.switch_button.clicked.connect(self._switch)
+        self.run_button.clicked.connect(self._start)
+        self.restart_button.clicked.connect(self._restart)
+        services.view_signals.config_changed.connect(self._bind_target)
+        controls.changed.connect(self._show_permissions)
+        self._bind_target()
 
-    def _init_ui(self) -> None:
+        self.logs = RuntimeLogBinding(services.runtime, services.view_signals, self)
+        self.logs.reset.connect(self._replace_logs)
+        self.logs.added.connect(self._append_log)
+        self.logs.bind()
+
+    def _init_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
+        self.header = BodyLabel(self)
+        self.header.setStyleSheet("font-weight: 600; font-size: 18px;")
+        layout.addWidget(self.header)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        self.switch_button = PrimaryPushButton(self.tr("Switch configuration"))
+        self.run_button = PrimaryPushButton(self.tr("Start"))
+        self.restart_button = PrimaryPushButton(self.tr("Restart task flow"))
+        self.replay_button = PrimaryPushButton(self.tr("Replay tutorial"))
+        for button in (
+            self.switch_button,
+            self.run_button,
+            self.restart_button,
+            self.replay_button,
+        ):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
 
-        header = BodyLabel("测试界面")
-        header.setStyleSheet("font-weight: 600; font-size: 18px;")
-        layout.addWidget(header)
+        self.log_view = PlainTextEdit(self)
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(500)
+        self.log_view.setPlaceholderText(self.tr("Runtime logs"))
+        self.log_view.setMinimumHeight(240)
+        layout.addWidget(self.log_view)
 
-        button_layout = QHBoxLayout()
-        button_layout.setSpacing(12)
-
-        switch_btn = PrimaryPushButton("切换配置测试")
-        switch_btn.clicked.connect(self._test_switch_config)
-        button_layout.addWidget(switch_btn)
-
-        run_btn = PrimaryPushButton("运行任务测试")
-        run_btn.clicked.connect(self._test_run_tasks)
-        button_layout.addWidget(run_btn)
-
-        force_btn = PrimaryPushButton("强制运行测试")
-        force_btn.clicked.connect(self._test_force_start)
-        button_layout.addWidget(force_btn)
-
-        replay_tutorial_btn = PrimaryPushButton("重新播放教程")
-        replay_tutorial_btn.clicked.connect(signalBus.tutorial_replay_requested.emit)
-        button_layout.addWidget(replay_tutorial_btn)
-
-        layout.addLayout(button_layout)
-
-        self._log_view = QPlainTextEdit(self)
-        self._log_view.setReadOnly(True)
-        self._log_view.setPlaceholderText("日志输出会在此处展示")
-        self._log_view.setMinimumHeight(240)
-        layout.addWidget(self._log_view)
-
-    def _test_switch_config(self) -> None:
-        configs = self.service_coordinator.configs.list_configs()
-        if not configs:
-            signalBus.info_bar_requested.emit(
-                "warning", "未找到任何配置，无法切换"
-            )
-            return
-
-        current = self.service_coordinator.configs.current_config_id
-        target_info = None
-        for config in configs:
-            if config.get("item_id") != current:
-                target_info = config
-                break
-        if not target_info:
-            target_info = configs[0]
-        target_id = target_info.get("item_id", "")
-        if not target_id:
-            signalBus.info_bar_requested.emit(
-                "warning", "目标配置 ID 无效"
-            )
-            return
-
-        success = self.service_coordinator.select_config(target_id)
-        msg = (
-            "切换配置成功: {id}".format(id=target_id)
-            if success
-            else "切换配置失败: {id}".format(id=target_id)
+    @Slot()
+    def _bind_target(self):
+        self.target = self.tasks.target
+        self.header.setText(
+            self.tr("Test configuration {0}").format(self.target.config_id)
         )
-        signalBus.info_bar_requested.emit("info" if success else "error", msg)
-        logger.info("测试页面：切换配置 %s -> %s", current, target_id)
+        self._show_permissions(self.controls.state)
 
-    def _test_run_tasks(self) -> None:
-        if self.service_coordinator.runtime.is_running:
+    def _show_permissions(self, state):
+        bound = (
+            self.target == self.tasks.target
+            and self.target.config_id == state.config_id
+        )
+        self.switch_button.setEnabled(bound and state.can_manage_configs)
+        self.run_button.setEnabled(bound and state.enabled and state.action == "start")
+        self.restart_button.setEnabled(bound and state.enabled)
+
+    def _switch(self):
+        self.controls.refresh()
+        if self.target != self.tasks.target or not self.switch_button.isEnabled():
+            return
+        keys = [c["item_id"] for c in self.configs.list_configs() if c.get("item_id")]
+        key = self.target.config_id
+        if key not in keys or len(keys) < 2:
             signalBus.info_bar_requested.emit(
-                "warning", "任务流正在运行，无法重复启动"
+                "warning", self.tr("No other configuration available.")
             )
             return
-        signalBus.info_bar_requested.emit("info", "已触发任务流测试")
-        asyncio.create_task(self.service_coordinator.runtime.run())
+        target = keys[(keys.index(key) + 1) % len(keys)]
+        if not self.select(target):
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Could not switch to {0}.").format(target)
+            )
 
-    def _test_force_start(self) -> None:
-        restart = self.service_coordinator.runtime.restart()
+    def _start(self):
+        if self.target == self.tasks.target:
+            self.controls.start(self.target)
 
-        async def _run() -> None:
-            if await restart:
-                signalBus.info_bar_requested.emit("info", "已开始强制运行")
-            else:
-                signalBus.info_bar_requested.emit("warning", "配置已变更或正在使用，无法强制运行")
+    def _restart(self):
+        if self.target == self.tasks.target:
+            self.controls.restart(self.target)
 
-        asyncio.create_task(_run())
+    def _replace_logs(self, entries):
+        self.log_view.setPlainText("\n".join(f"[{e.level}] {e.text}" for e in entries))
+        self._scroll()
 
-    def _on_log_output(self, level: str, message: str) -> None:
-        text = f"[{level}] {message}"
-        self._log_buffer.append(text)
-        self._log_view.setPlainText("\n".join(self._log_buffer))
-        scrollbar = self._log_view.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum())
+    def _append_log(self, entry):
+        self.log_view.appendPlainText(f"[{entry.level}] {entry.text}")
+        self._scroll()
+
+    def _scroll(self):
+        bar = self.log_view.verticalScrollBar()
+        bar.setValue(bar.maximum())

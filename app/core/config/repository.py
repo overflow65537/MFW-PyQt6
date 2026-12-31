@@ -159,10 +159,18 @@ class JsonConfigRepository:
                 temporary.unlink(missing_ok=True)
 
     def save_main_config(
-        self, config_data: Json, *, original: Json | None = None
+        self,
+        config_data: Json,
+        *,
+        original: Json | None = None,
+        require_unchanged: bool = False,
     ) -> bool:
+        """A prepared editor can only commit against the exact index it read."""
         with write_lock(self.main_config_path):
-            if original is not None:
+            if require_unchanged:
+                if original is None or original != self.load_main_config():
+                    return False
+            elif original is not None:
                 config_data = merge_edits(
                     original, config_data, self.load_main_config()
                 )
@@ -172,13 +180,24 @@ class JsonConfigRepository:
         return self._load_json(self.config_path(config_id))
 
     def save_config(
-        self, config_id: str, config_data: Json, *, original: Json | None = None
-    ) -> bool:
+        self,
+        config_id: str,
+        config_data: Json,
+        *,
+        original: Json | None = None,
+        return_snapshot: bool = False,
+    ) -> bool | ConfigItem:
+        """Optionally return the exact merged revision committed under this lock.
+
+        Ordinary writers keep the boolean result. Editors need their own copy
+        and must not pick up another writer's changes from a later disk read.
+        """
         path = self.config_path(config_id)
         with write_lock(path):
             if original is not None:
                 config_data = merge_edits(original, config_data, self._load_json(path))
-            return self._save_json(path, config_data)
+            result = self._decode(config_id, deepcopy(config_data)) if return_snapshot else True
+            return result if self._save_json(path, config_data) else False
 
     def delete_config(self, config_id: str) -> bool:
         path = self.config_path(config_id)

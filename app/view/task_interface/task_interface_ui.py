@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 
 from app.desktop.coordinator import ServiceCoordinator
+from app.presentation.task.run_controls import RunControlsViewModel
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.list_tool_bar_widget import (
     TaskListToolBarWidget,
@@ -26,20 +27,25 @@ from app.view.task_interface.components.start_bar_widget import StartBarWidget
 
 
 class UI_TaskInterface(object):
-    def __init__(self, service_coordinator: ServiceCoordinator, monitor_interface=None, parent=None):
+    def __init__(self, service_coordinator: ServiceCoordinator, preview_feed=None, parent=None):
         self.service_coordinator = service_coordinator
-        self.monitor_interface = monitor_interface
+        self.preview_feed = preview_feed
         self.parent = parent
 
     def setupUi(self, TaskInterface):
         TaskInterface.setObjectName("TaskInterface")
+        self.run_controls = RunControlsViewModel(
+            self.service_coordinator.runtime,
+            self.service_coordinator.view_signals,
+            TaskInterface,
+        )
         self.main_layout = QHBoxLayout()
         self.main_layout.setContentsMargins(*panel_outer_margins())
         self.main_layout.setSpacing(0)
 
         self.log_output_widget = LogoutputWidget(
             service_coordinator=self.service_coordinator,
-            monitor_interface=self.monitor_interface,
+            preview_feed=self.preview_feed,
         )
         log_policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.log_output_widget.setSizePolicy(log_policy)

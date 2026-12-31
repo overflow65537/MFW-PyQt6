@@ -1,7 +1,10 @@
-from typing import Dict, Any, Type, TYPE_CHECKING
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout
+"""Controller form. Qt owns focus and visibility, the model owns the selection."""
+
+from typing import Any
+
+from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtGui import QIntValidator
-from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CheckBox,
@@ -10,807 +13,167 @@ from qfluentwidgets import (
     SwitchButton,
     ToolTipPosition,
 )
-import jsonc
-import sys
-from app.common.fluent_tooltip import apply_fluent_tooltip
-from app.utils.gpu_cache import gpu_cache
-from app.utils.logger import logger
+
 from app.common.config import cfg
-if TYPE_CHECKING:
-    from app.desktop.coordinator import ServiceCoordinator
+from app.common.fluent_tooltip import apply_fluent_tooltip
+from app.common.signal_bus import signalBus
+from app.presentation.options.controller import ControllerViewModel
+from app.presentation.options.controller_help import describe_method
+from app.utils.gpu_cache import gpu_cache
 from app.widget.path_line_edit import PathLineEdit
-from app.view.task_interface.components.option_widget_mixin.device_finder_widget import (
-    DeviceFinderWidget,
-)
-from PySide6.QtWidgets import QWidget
-from maa.define import (
-    MaaWin32InputMethodEnum,
-    MaaWin32ScreencapMethodEnum,
-    MaaAdbInputMethodEnum,
-    MaaAdbScreencapMethodEnum,
-    MaaMacOSScreencapMethodEnum,
-    MaaMacOSInputMethodEnum,
-)
 
-
-def _build_method_options_from_enum(
-    enum_cls: Type[Any],
-    *,
-    include_default: bool,
-) -> Dict[str, int]:
-    """
-    从 maa.define 枚举自动构建下拉框选项字典。
-
-    约定：
-    - 不生成 `Null` 选项；旧配置中的 0 / "null" 在 UI 层映射为框架默认方法；
-    - `default` 采用兼容旧配置的展示键名，仅当枚举存在 `Default` 成员时生成；
-    - 其余成员按枚举定义顺序自动加入，避免硬编码维护。
-    """
-    members = getattr(enum_cls, "__members__", {})
-    options: Dict[str, int] = {}
-
-    if include_default and "Default" in members:
-        options["default"] = int(members["Default"].value)
-
-    for name, member in members.items():
-        if name in {"Null", "All", "Default"}:
-            continue
-        options[name] = int(member.value)
-
-    return options
+from .device_finder_widget import DeviceFinderWidget
 
 
 class ControllerSettingWidget(QWidget):
-    """
-    控制器设置组件 - 固定UI实现
-    """
+    description_changed = Signal(str)
 
-    resource_setting_widgets: Dict[str, Any]
-    CHILD = [300, 300]
-
-    # 这些方法由 OptionWidget 动态设置（如果未设置则使用默认实现）
-    _toggle_description: Any = None
-    _set_description: Any = None
-
-    # 映射表定义
-    WIN32_INPUT_METHOD_ALIAS_VALUES: Dict[str, int] = _build_method_options_from_enum(
-        MaaWin32InputMethodEnum,
-        include_default=False,
-    )
-    WIN32_SCREENCAP_METHOD_ALIAS_VALUES: Dict[
-        str, int
-    ] = _build_method_options_from_enum(
-        MaaWin32ScreencapMethodEnum,
-        include_default=False,
-    )
-    ADB_SCREENCAP_OPTIONS: Dict[str, int] = _build_method_options_from_enum(
-        MaaAdbScreencapMethodEnum,
-        include_default=True,
-    )
-    ADB_INPUT_OPTIONS: Dict[str, int] = _build_method_options_from_enum(
-        MaaAdbInputMethodEnum,
-        include_default=True,
-    )
-    MACOS_SCREENCAP_OPTIONS: Dict[str, int] = _build_method_options_from_enum(
-        MaaMacOSScreencapMethodEnum,
-        include_default=False,
-    )
-    MACOS_INPUT_OPTIONS: Dict[str, int] = _build_method_options_from_enum(
-        MaaMacOSInputMethodEnum,
-        include_default=False,
-    )
-    GAMEPAD_TYPE_OPTIONS: Dict[str, int] = {
-        "Xbox360": 0,
-        "DualShock4": 1,
-    }
-
-    def _resolve_gamepad_type_value(self, value: Any) -> int | None:
-        """解析 gamepad_type（兼容 int / 0|1 字符串 / Xbox360|DualShock4 字符串）"""
-        int_value = self._coerce_int(value)
-        if int_value is not None:
-            return int_value
-
-        if not isinstance(value, str):
-            return None
-
-        normalized = self._normalize_method_name(value)
-        if normalized in ("xbox360", "xbox"):
-            return 0
-        if normalized in ("dualshock4", "ds4"):
-            return 1
-        return None
-
-    def _value_to_index(self, combo: ComboBox, value: Any) -> int:
-        """将值转换为下拉框的索引，通过在下拉框中查找对应的 userData"""
-        # 确保 value 是 int 类型
-        int_value = self._coerce_int(value)
-        if int_value is None:
-            return 0
-
-        # 在下拉框中查找对应的 userData
-        for idx in range(combo.count()):
-            item_data = combo.itemData(idx)
-            # 处理可能的类型不匹配
-            item_int = self._coerce_int(item_data)
-            if item_int is not None and item_int == int_value:
-                return idx
-        return 0  # 默认返回0如果值不存在
-
-    def _value_to_index_any(self, combo: ComboBox, value: Any) -> int:
-        """将值转换为下拉框索引：兼容 int 与 string（优先按 int 比较，其次按原值比较）"""
-        # 先走 int 兼容逻辑（支持 value="1" 但 itemData=1 的情况）
-        int_value = self._coerce_int(value)
-        for idx in range(combo.count()):
-            item_data = combo.itemData(idx)
-            item_int = self._coerce_int(item_data)
-            if int_value is not None and item_int is not None and item_int == int_value:
-                return idx
-
-        # 再走原值比较（用于 gamepad_type 这类字符串）
-        for idx in range(combo.count()):
-            item_data = combo.itemData(idx)
-            if item_data == value:
-                return idx
-            if isinstance(item_data, str) and isinstance(value, str):
-                if item_data.lower() == value.lower():
-                    return idx
-
-        return 0
-
-    def _coerce_int(self, value: Any) -> int | None:
-        """尝试将值转换为整数，失败则返回 None"""
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-
-    def _persist_current_controller_meta_if_needed(self) -> None:
-        """初始化阶段由 Service 补齐当前控制器元信息。"""
-        controller_name = self.current_controller_name
-        ctrl_info = self.current_controller_info
-        if not controller_name or not isinstance(ctrl_info, dict):
-            return
-
-        if self.service_coordinator.options.update_controller_selection(
-            controller_name,
-            ctrl_info,
-        ):
-            latest = self.service_coordinator.options.get_options()
-            self.current_config.clear()
-            self.current_config.update(latest)
-
-    @staticmethod
-    def _normalize_method_name(value: str) -> str:
-        """将方法名标准化以便查找别名"""
-        return "".join(ch.lower() for ch in value if ch.isalnum())
-
-    def _is_win32_null_method_value(self, value: Any) -> bool:
-        """Win32 方法值为 Null(0) 或旧配置字符串 null。"""
-        int_value = self._coerce_int(value)
-        if int_value == 0:
-            return True
-        if isinstance(value, str) and self._normalize_method_name(value) == "null":
-            return True
-        return False
-
-    @staticmethod
-    def _win32_method_default_value(method_type: str) -> int:
-        """Win32 Null 在 UI/连接层对齐的默认方法。"""
-        if method_type.lower() == "screencap":
-            return int(MaaWin32ScreencapMethodEnum.DXGI_DesktopDup.value)
-        return int(MaaWin32InputMethodEnum.Seize.value)
-
-    def _coerce_win32_method_display_value(
-        self, config_key: str, value: Any
-    ) -> Any:
-        """将 Win32 控制方式配置值转为下拉框可匹配的有效值（跳过 Null）。"""
-        method_type = "screencap"
-        if config_key in {"mouse_input_methods", "keyboard_input_methods"}:
-            method_type = "input"
-        if self._is_win32_null_method_value(value):
-            return self._win32_method_default_value(method_type)
-        return value
-
-    def _normalize_alias_map(self, alias_map: Dict[str, int]) -> Dict[str, int]:
-        """用标准化的键创建别名映射"""
-        normalized_map: Dict[str, int] = {}
-        for name, mapped_value in alias_map.items():
-            normalized_key = self._normalize_method_name(name)
-            if normalized_key:
-                normalized_map[normalized_key] = mapped_value
-        return normalized_map
-
-    def _build_win32_method_alias_map(self) -> Dict[str, Dict[str, int]]:
-        """构建 Win32 输入/截图方法别名映射"""
-        input_aliases = self._normalize_alias_map(self.WIN32_INPUT_METHOD_ALIAS_VALUES)
-        screencap_aliases = self._normalize_alias_map(
-            self.WIN32_SCREENCAP_METHOD_ALIAS_VALUES
-        )
-
-        return {
-            "mouse": input_aliases,
-            "keyboard": input_aliases,
-            "screencap": screencap_aliases,
-        }
-
-    def _resolve_win32_setting_value(
-        self, value: Any, method_type: str | None = None
-    ) -> int | None:
-        """尝试解析 controller 配置中的输入/截图方法值"""
-        if method_type is not None and self._is_win32_null_method_value(value):
-            return self._win32_method_default_value(method_type)
-
-        int_value = self._coerce_int(value)
-        if int_value is not None:
-            return int_value
-
-        if method_type is None or not isinstance(value, str):
-            return None
-
-        normalized_value = self._normalize_method_name(value)
-        if not normalized_value:
-            return None
-
-        # 兼容旧 interface/config 的 "default" 写法：
-        # Win32 枚举本身没有 Default 成员，这里对齐当前连接层默认行为。
-        if normalized_value == "default":
-            mt = method_type.lower()
-            if mt in {"mouse", "keyboard", "input"}:
-                return int(MaaWin32InputMethodEnum.Seize.value)
-            if mt == "screencap":
-                return int(MaaWin32ScreencapMethodEnum.DXGI_DesktopDup.value)
-
-        alias_map = self.win32_method_alias_map.get(method_type.lower())
-        if not alias_map:
-            return None
-
-        # 直接查找标准化后的键名
-        if (mapped := alias_map.get(normalized_value)) is not None:
-            return mapped
-
-        # 兜底：包含关键字的情况也能命中（仅对 mouse/keyboard 生效）
-        if method_type.lower() in {"mouse", "keyboard"}:
-            fallback_rules = (
-                ("sendmessagewithcursorpos", "sendmessagewithcursorpos"),
-                ("postmessagewithcursorpos", "postmessagewithcursorpos"),
-                ("sendmessage", "sendmessage"),
-                ("postmessage", "postmessage"),
-                ("legacyevent", "legacyevent"),
-                ("postthreadmessage", "postthreadmessage"),
-                ("seize", "seize"),
-            )
-            for keyword, alias_key in fallback_rules:
-                if keyword in normalized_value and alias_key in alias_map:
-                    return alias_map[alias_key]
-
-        # 对于 screencap，如果直接查找失败，记录警告并返回 None
-        if method_type.lower() == "screencap":
-            logger.warning(
-                f"无法解析截图方法值: {value} (标准化后: {normalized_value}), "
-                f"可用的键: {sorted(alias_map.keys())}"
-            )
-
-        return None
-
-    def _find_win32_candidate_value(
-        self,
-        normalized: dict[str, Any],
-        candidates: list[str],
-        method_type: str | None = None,
-    ) -> int | None:
-        """从一组候选键中获取并转换整型值"""
-        for candidate in candidates:
-            candidate_key = candidate.lower()
-            if candidate_key in normalized:
-                value = self._resolve_win32_setting_value(
-                    normalized[candidate_key], method_type
-                )
-                if value is not None:
-                    return value
-        return None
-
-    def _build_win32_default_mapping(
-        self, controllers: list[dict[str, Any]]
-    ) -> dict[str, dict[str, Any]]:
-        """构建 Win32 控制器的默认输入/截图映射"""
-        win32_mapping: dict[str, dict[str, Any]] = {}
-        for controller in controllers:
-            if controller.get("type", "").lower() != "win32":
-                continue
-            controller_name = controller.get("name", "")
-            if not controller_name:
-                continue
-
-            win32_config = controller.get("win32")
-            if not isinstance(win32_config, dict):
-                continue
-
-            normalized = {
-                str(key).lower(): value
-                for key, value in win32_config.items()
-                if isinstance(key, str)
-            }
-
-            mouse_value = self._find_win32_candidate_value(
-                normalized, ["mouse_input", "mouse"], "mouse"
-            )
-            keyboard_value = self._find_win32_candidate_value(
-                normalized, ["keyboard_input", "keyboard"], "keyboard"
-            )
-            general_input = self._find_win32_candidate_value(
-                normalized, ["input", "input_method", "input_methods"], "input"
-            )
-            if mouse_value is None:
-                mouse_value = general_input
-            if keyboard_value is None:
-                keyboard_value = general_input
-
-            defaults: dict[str, int] = {}
-            if mouse_value is not None and not self._is_win32_null_method_value(
-                mouse_value
-            ):
-                defaults["mouse_input_methods"] = mouse_value
-            if keyboard_value is not None and not self._is_win32_null_method_value(
-                keyboard_value
-            ):
-                defaults["keyboard_input_methods"] = keyboard_value
-
-            screencap_value = self._find_win32_candidate_value(
-                normalized,
-                [
-                    "screencap",
-                    "screencap_method",
-                    "screencap_methods",
-                    "screenshot",
-                    "screen_cap",
-                ],
-                "screencap",
-            )
-            if screencap_value is not None and not self._is_win32_null_method_value(
-                screencap_value
-            ):
-                defaults["win32_screencap_methods"] = screencap_value
-
-            mapping_entry: dict[str, Any] = {"defaults": defaults}
-            class_regex = normalized.get("class_regex")
-            window_regex = normalized.get("window_regex")
-            if class_regex:
-                mapping_entry["class_regex"] = str(class_regex)
-            if window_regex:
-                mapping_entry["window_regex"] = str(window_regex)
-
-            if (
-                defaults
-                or "class_regex" in mapping_entry
-                or "window_regex" in mapping_entry
-            ):
-                win32_mapping[controller_name] = mapping_entry
-
-        return win32_mapping
-
-    def _build_gamepad_default_mapping(
-        self, controllers: list[dict[str, Any]]
-    ) -> dict[str, dict[str, Any]]:
-        """构建 Gamepad 控制器的默认映射（主要用于窗口筛选 & gamepad_type 默认值）"""
-        gamepad_mapping: dict[str, dict[str, Any]] = {}
-        for controller in controllers:
-            if controller.get("type", "").lower() != "gamepad":
-                continue
-            controller_name = controller.get("name", "")
-            if not controller_name:
-                continue
-
-            gamepad_config = controller.get("gamepad")
-            if not isinstance(gamepad_config, dict):
-                gamepad_config = {}
-
-            normalized = {
-                str(key).lower(): value
-                for key, value in gamepad_config.items()
-                if isinstance(key, str)
-            }
-
-            mapping_entry: dict[str, Any] = {}
-            class_regex = normalized.get("class_regex")
-            window_regex = normalized.get("window_regex")
-            if class_regex:
-                mapping_entry["class_regex"] = str(class_regex)
-            if window_regex:
-                mapping_entry["window_regex"] = str(window_regex)
-
-            # 兼容 interface.json 里写 "Xbox360" / 0 的两种形式
-            gt_val = self._resolve_gamepad_type_value(normalized.get("gamepad_type"))
-            if gt_val is not None:
-                mapping_entry["defaults"] = {"gamepad_type": gt_val}
-
-            if mapping_entry:
-                gamepad_mapping[controller_name] = mapping_entry
-
-        return gamepad_mapping
-
-    def _build_macos_default_mapping(
-        self, controllers: list[dict[str, Any]]
-    ) -> dict[str, dict[str, Any]]:
-        """构建 MacOS 控制器的默认映射（title_regex 过滤 & 截图/输入方式默认值）"""
-        macos_mapping: dict[str, dict[str, Any]] = {}
-        for controller in controllers:
-            if controller.get("type", "").lower() != "macos":
-                continue
-            controller_name = controller.get("name")
-            if not controller_name:
-                continue
-            macos_config = controller.get("macos")
-            if not isinstance(macos_config, dict):
-                macos_config = {}
-            mapping_entry: dict[str, Any] = {}
-            if macos_config.get("title_regex"):
-                mapping_entry["title_regex"] = macos_config["title_regex"]
-            defaults: dict[str, Any] = {}
-            screencap_value = self._resolve_macos_method_value(
-                "screencap", macos_config.get("screencap")
-            )
-            if screencap_value is not None:
-                defaults["macos_screencap_methods"] = screencap_value
-            input_value = self._resolve_macos_method_value(
-                "input", macos_config.get("input")
-            )
-            if input_value is not None:
-                defaults["macos_input_methods"] = input_value
-            if defaults:
-                mapping_entry["defaults"] = defaults
-            if mapping_entry:
-                macos_mapping[controller_name] = mapping_entry
-        return macos_mapping
-
-    def _resolve_macos_method_value(
-        self, method_type: str, value: Any
-    ) -> int | None:
-        """解析 interface.json 中 macos.screencap / macos.input 配置值"""
-        if value is None:
-            return None
-        int_value = self._coerce_int(value)
-        if int_value is not None:
-            return int_value
-        text = str(value).strip()
-        if not text:
-            return None
-        enum_cls = (
-            MaaMacOSScreencapMethodEnum
-            if method_type == "screencap"
-            else MaaMacOSInputMethodEnum
-        )
-        members = getattr(enum_cls, "__members__", {})
-        if text in members:
-            return int(members[text].value)
-        lowered = text.lower()
-        for name, member in members.items():
-            if name.lower() == lowered:
-                return int(member.value)
-        return None
-
-    def _ensure_macos_input_defaults(self, controller_cfg: dict, controller_name: str):
-        if (
-            not self.current_controller_name
-            or controller_name != self.current_controller_name
-        ):
-            return
-        macos_defaults = self.macos_default_mapping.get(controller_name, {}).get(
-            "defaults", {}
-        )
-        for key in ("macos_screencap_methods", "macos_input_methods"):
-            controller_cfg.setdefault(key, macos_defaults.get(key, 0))
-
-    def _get_macos_title_regex(self, controller_name: str) -> str | None:
-        mapping_data = self.macos_default_mapping.get(controller_name, {})
-        title_regex = mapping_data.get("title_regex")
-        return str(title_regex) if title_regex else None
-
-    def _ensure_defaults(self, controller_cfg: dict, defaults: dict):
-        """确保指定键存在于控制器配置里"""
-        for key, value in defaults.items():
-            controller_cfg.setdefault(key, value)
-
-    def _ensure_win32_input_defaults(self, controller_cfg: dict, controller_name: str):
-        """为 Win32 控制器设置输入/截图默认值"""
-        # 只有当传入的控制器名称与当前选择的控制器一致时，才从interface中读取默认值
-        if (
-            not self.current_controller_name
-            or controller_name != self.current_controller_name
-        ):
-            return
-
-        win32_defaults = self.win32_default_mapping.get(controller_name, {}).get(
-            "defaults", {}
-        )
-        for key in [
-            "mouse_input_methods",
-            "keyboard_input_methods",
-            "win32_screencap_methods",
-        ]:
-            if key not in win32_defaults:
-                continue
-            controller_cfg.setdefault(key, win32_defaults[key])
-
-    def _get_win32_regex_filters(
-        self, controller_name: str
-    ) -> tuple[str | None, str | None]:
-        """获取 Win32 控制器的 class/window regex"""
-        mapping_data = self.win32_default_mapping.get(controller_name, {})
-        return (
-            mapping_data.get("class_regex"),
-            mapping_data.get("window_regex"),
-        )
-
-    def _get_gamepad_regex_filters(
-        self, controller_name: str
-    ) -> tuple[str | None, str | None]:
-        """获取 Gamepad 控制器的 class/window regex"""
-        mapping_data = getattr(self, "gamepad_default_mapping", {}).get(
-            controller_name, {}
-        )
-        return (
-            mapping_data.get("class_regex"),
-            mapping_data.get("window_regex"),
-        )
-
-    def __init__(
-        self,
-        service_coordinator: "ServiceCoordinator",
-        parent_layout: QVBoxLayout,
-        parent=None,
-    ):
-        """初始化控制器设置组件"""
+    def __init__(self, coordinator, parent=None):
         super().__init__(parent)
-        self.service_coordinator = service_coordinator
-        self.parent_layout = parent_layout
-        self.current_config: Dict[str, Any] = {}
+        self.model = ControllerViewModel(coordinator.options)
+        self.parent_layout = QVBoxLayout(self)
+        self.parent_layout.setContentsMargins(0, 0, 0, 0)
+        self.resource_setting_widgets = {}
         self._syncing = False
         self.show_hide_option = bool(cfg.get(cfg.show_advanced_startup_options))
-        self.resource_setting_widgets = {}
+        cfg.show_advanced_startup_options.valueChanged.connect(self._advanced_changed)
 
-        # 当前控制器信息变量
-        self.current_controller_label = None
-        self.current_controller_name = None
-        self.current_controller_type = None
-        self.current_controller_info = None
+    @property
+    def current_controller_type(self):
+        return self.model.profile.kind if self.model.profile else None
 
-        # 初始化interface相关数据
-        self._rebuild_interface_data()
-        cfg.show_advanced_startup_options.valueChanged.connect(
-            self._on_advanced_startup_options_changed
-        )
-
-    def _on_advanced_startup_options_changed(self, value: bool) -> None:
-        """高级设置开关变化时，刷新预配置区中依赖该开关的控件可见性。"""
-        self.show_hide_option = bool(value)
-        self._refresh_advanced_options_visibility()
-
-    def _refresh_advanced_options_visibility(self) -> None:
-        """根据 show_hide_option 刷新 GPU/Agent/自定义路径及控制器输入截图方式等控件。"""
-        self._toggle_children_visible(["agent_timeout"], self.show_hide_option)
-        self._toggle_children_visible(["agent_embedded"], self.show_hide_option)
-        self._toggle_children_visible(["custom"], self.show_hide_option)
-        self._toggle_children_visible(["gpu_combo"], self.show_hide_option)
-
-        ctrl_type = (self.current_controller_type or "").lower()
-        if ctrl_type == "adb":
-            self._toggle_adb_children_option(True)
-        elif ctrl_type == "win32":
-            self._toggle_win32_children_option(True)
-        elif ctrl_type == "gamepad":
-            self._toggle_gamepad_children_option(True)
-        elif ctrl_type == "playcover":
-            self._toggle_playcover_children_option(True)
-        elif ctrl_type == "wlroots":
-            self._toggle_wlroots_children_option(True)
-        elif ctrl_type == "macos":
-            self._toggle_macos_children_option(True)
-        elif ctrl_type == "custom":
-            self._toggle_custom_children_option(True)
-        elif ctrl_type == "linux":
-            self._toggle_linux_children_option(True)
-
-    def _rebuild_interface_data(self):
-        """重新构建基于interface的数据结构（用于多配置模式下interface更新时）"""
-        # 获取最新的interface
-        interface = self.service_coordinator.interface_api.data
-
-        # 构建控制器类型映射，根据平台过滤控制器
-        controllers = interface.get("controller", [])
-        filtered_controllers = []
-        for ctrl in controllers:
-            ctrl_type = ctrl.get("type", "").lower()
-            # PlayCover 控制器只在 macOS 上显示
-            if ctrl_type == "playcover" and sys.platform != "darwin":
-                continue
-            # Win32 控制器只在 Windows 上显示
-            if ctrl_type == "win32" and sys.platform != "win32":
-                continue
-            # Gamepad 控制器只在 Windows 上显示
-            if ctrl_type == "gamepad" and sys.platform != "win32":
-                continue
-            # WlRoots 控制器只在 Linux 上显示
-            if ctrl_type == "wlroots" and not sys.platform.startswith("linux"):
-                continue
-            # Linux 控制器只在 Linux 上显示
-            if ctrl_type == "linux" and not sys.platform.startswith("linux"):
-                continue
-            # MacOS 控制器只在 macOS 上显示
-            if ctrl_type == "macos" and sys.platform != "darwin":
-                continue
-            # ADB 控制器在所有平台都显示（不需要过滤）
-            # Custom 控制器不按平台过滤：动态库由项目按平台提供
-            filtered_controllers.append(ctrl)
-
-        self.controller_type_mapping = {
-            ctrl.get("label", ctrl.get("name", "")): {
-                "name": ctrl.get("name", ""),
-                "type": ctrl.get("type", ""),
-                "icon": ctrl.get("icon", ""),
-                "description": ctrl.get("description", ""),
-                # 按 interface 原样保留：None/不存在表示“不需要保存/不参与判断”
-                "permission_required": ctrl.get("permission_required"),
-                "display_short_side": ctrl.get("display_short_side"),
-                "display_long_side": ctrl.get("display_long_side"),
-                "display_raw": ctrl.get("display_raw"),
-                "playcover": ctrl.get("playcover", {}),  # 保存 playcover 配置
-                "gamepad": ctrl.get("gamepad", {}),  # 保存 gamepad 配置
-                "macos": ctrl.get("macos", {}),  # 保存 macos 配置
-                "wlroots": ctrl.get("wlroots", {}),  # 保存 wlroots 配置
-                "custom": ctrl.get("custom", {}),  # 保存 custom 配置
-                "linux": ctrl.get("linux", {}),  # 保存 linux 配置
-            }
-            for ctrl in filtered_controllers
-        }
-        self.win32_method_alias_map = self._build_win32_method_alias_map()
-        self.win32_default_mapping = self._build_win32_default_mapping(
-            interface.get("controller", [])
-        )
-        self.gamepad_default_mapping = self._build_gamepad_default_mapping(
-            interface.get("controller", [])
-        )
-        self.macos_default_mapping = self._build_macos_default_mapping(
-            interface.get("controller", [])
-        )
-        agent_interface_config = interface.get("agent", {})
-        if not isinstance(agent_interface_config, dict):
-            agent_interface_config = {}
-        if "embedded" in agent_interface_config:
-            self.interface_agent_embedded_default = bool(
-                agent_interface_config["embedded"]
-            )
-        else:
-            self.interface_agent_embedded_default = False
-        interface_custom = interface.get("custom")
-        self.interface_custom_default = (
-            interface_custom if isinstance(interface_custom, str) else ""
-        )
-        self.current_config = self.service_coordinator.options.current_options
-        self.current_config.setdefault("gpu", -1)
-        agent_timeout_default = self._coerce_int(agent_interface_config.get("timeout"))
-        if agent_timeout_default is None:
-            agent_timeout_default = 30
-        self.agent_timeout_default = agent_timeout_default
-        self.current_config.setdefault("agent_timeout", self.agent_timeout_default)
-        self.current_config.setdefault("gpu", -1)
-        if not isinstance(self.current_config.get("custom"), str):
-            self.current_config["custom"] = self.interface_custom_default
-
-    def create_settings(self) -> None:
-        """创建固定的控制器设置UI"""
-        logger.info("Creating controller settings UI...")
-        # 在多配置模式下，重新构建interface相关数据以确保使用最新的interface
-        self._rebuild_interface_data()
-
+    def create_settings(self):
+        if self.resource_setting_widgets:
+            return
         self._syncing = True
         try:
-            self._clear_options()
-            self._toggle_description(False)
-            self.show_hide_option = bool(cfg.get(cfg.show_advanced_startup_options))
-
-            # 创建控制器选择下拉框
             self._create_controller_combobox()
-            # 创建搜索设备下拉框
             self._create_search_option()
-            # 创建GPU加速下拉框
             self._create_gpu_option()
-            # 创建 agent 启动超时时间选项
             self._create_agent_timeout_option()
-            # 创建 Agent 内置模式开关（始终显示；仅用户切换后才写入配置并覆盖运行时）
             self._create_agent_embedded_option()
-            # 创建自定义模块路径输入（隐藏选项）
             self._create_custom_option()
-            # 创建ADB、Win32和PlayCover子选项
-            self._create_adb_children_option()
-            self._create_win32_children_option()
-            self._create_gamepad_children_option()
-            self._create_playcover_children_option()
-            self._create_wlroots_children_option()
-            self._create_macos_children_option()
-            self._create_custom_children_option()
-            self._create_linux_children_option()
-            # 默认隐藏所有子选项
-            self._toggle_win32_children_option(False)
-            self._toggle_adb_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-            # 设置初始值为当前配置中的控制器类型
-            ctrl_combo: ComboBox = self.resource_setting_widgets["ctrl_combo"]
-            controller_list = list(self.controller_type_mapping)
+            builders = {
+                "adb": self._create_adb_children_option,
+                "win32": self._create_win32_children_option,
+                "gamepad": self._create_gamepad_children_option,
+                "playcover": self._create_playcover_children_option,
+                "wlroots": self._create_wlroots_children_option,
+                "macos": self._create_macos_children_option,
+                "custom": self._create_custom_children_option,
+                "linux": self._create_linux_children_option,
+            }
+            for kind in dict.fromkeys(p.kind for p in self.model.profiles):
+                builders[kind]()
+        finally:
+            self._syncing = False
+        self._render()
 
-            if not controller_list:
-                # 如果没有可用的控制器，直接返回
-                return
+    def _advanced_changed(self, value):
+        self.show_hide_option = bool(value)
+        if self.resource_setting_widgets:
+            self._visibility()
 
-            # 尝试找到匹配的控制器类型
-            matched_label = None
-            matched_idx = 0
+    def _visibility(self):
+        self._toggle_children_visible(
+            ["agent_timeout", "agent_embedded", "custom", "gpu_combo"],
+            self.show_hide_option,
+        )
+        allowed = self.model.visible_fields(self.show_hide_option)
+        for profile in self.model.profiles:
+            for name in (*profile.fields, *profile.advanced):
+                self._toggle_children_visible((name,), name in allowed)
+        self._toggle_children_visible(
+            ("search_combo",),
+            self.current_controller_type in ("adb", "gamepad", "win32", "macos"),
+        )
 
-            target_controller_name = self.current_config.get("controller_type", "")
-            for idx, label in enumerate(controller_list):
-                if (
-                    self.controller_type_mapping[label]["name"]
-                    == target_controller_name
-                ):
-                    matched_label = label
-                    matched_idx = idx
-                    break
+    def _select(self, index):
+        if self._syncing:
+            return
+        combo = self.resource_setting_widgets["ctrl_combo"]
+        if index >= 0 and self.model.select(combo.itemData(index)):
+            self._render()
+        else:
+            with QSignalBlocker(combo):
+                combo.setCurrentIndex(combo.findData(self.model.binding.controller))
 
-            # 如果找不到匹配的，使用第一个可用的控制器
-            if matched_label is None:
-                matched_label = controller_list[0]
-                matched_idx = 0
-                # 更新配置为第一个控制器
-                self.current_config["controller_type"] = self.controller_type_mapping[
-                    matched_label
-                ]["name"]
-
-            # 更新当前控制器信息变量
-            self.current_controller_label = matched_label
-            self.current_controller_info = self.controller_type_mapping[matched_label]
-            self.current_controller_name = self.current_controller_info["name"]
-            self.current_controller_type = self.current_controller_info["type"].lower()
-
-            # 先阻塞信号，设置索引，然后强制调用刷新函数（即使索引相同也要刷新）
-            ctrl_combo.blockSignals(True)
-            ctrl_combo.setCurrentIndex(matched_idx)
-            ctrl_combo.blockSignals(False)
-
-            # 设置控制器描述到公告页面
-            if hasattr(self, "_set_description") and self._set_description:
-                description = self.current_controller_info.get("description", "")
-                self._set_description(description, has_options=True)
-                # 如果有描述，显示描述区域
-                if (
-                    description
-                    and hasattr(self, "_toggle_description")
-                    and self._toggle_description
-                ):
-                    self._toggle_description(True)
-
-            # 强制调用刷新函数，确保界面更新（即使索引没有变化）
-            self._on_controller_type_changed(matched_label)
+    def _render(self):
+        if not self.model.current:
+            return
+        profile = self.model.profile
+        fields = self.resource_setting_widgets
+        self._syncing = True
+        try:
+            self._visibility()
+            combo = fields["ctrl_combo"]
+            combo.setCurrentIndex(combo.findData(self.model.binding.controller))
+            fields["ctrl_admin_hint"].setVisible(
+                bool(profile and profile.requires_admin and not cfg.get(cfg.is_admin))
+            )
+            description = profile.description if profile else ""
+            apply_fluent_tooltip(combo, description)
+            self.description_changed.emit(description)
+            values = self.model.values()
+            device = values.pop("device_name", None) or self.tr("Unknown Device")
+            for key, value in values.items():
+                widget = fields.get("gpu_combo" if key == "gpu" else key)
+                if isinstance(widget, (LineEdit, PathLineEdit)):
+                    widget.setText(str(value) if value is not None else "")
+                elif isinstance(widget, (CheckBox, SwitchButton)):
+                    widget.setChecked(bool(value))
+                elif isinstance(widget, ComboBox):
+                    try:
+                        index = widget.findData(int(value))
+                    except (TypeError, ValueError):
+                        index = widget.findData(value)
+                    widget.setCurrentIndex(max(0, index))
+            if profile:
+                search = fields["search_combo"]
+                search.bind(self.model.binding, profile, device)
         finally:
             self._syncing = False
 
-        # 初始化期间不会自动保存（_syncing=True 会短路 _auto_save_options），这里延迟补偿一次
-        try:
-            QTimer.singleShot(
-                0,
-                self._persist_current_controller_meta_if_needed,
+    def _on_child_option_changed(self, key, value):
+        if self._syncing:
+            return
+        ok = self.model.change(key, value)
+        if not ok and not isinstance(value, str):
+            self._render()
+        if ok and key.endswith("_wait_time"):
+            edit = self.resource_setting_widgets[key]
+            with QSignalBlocker(edit):
+                edit.setText(str(int(value)))
+
+    def _on_gpu_option_changed(self, index):
+        if not self._syncing:
+            self._on_child_option_changed(
+                "gpu", self.resource_setting_widgets["gpu_combo"].itemData(index)
             )
-        except Exception:
-            # 兜底：若定时器不可用，直接尝试一次（此时 _syncing 已为 False）
-            self._persist_current_controller_meta_if_needed()
+
+    def _on_search_combo_changed(self, name, device):
+        if not self._syncing and self.model.current:
+            self.model.choose_device(name, device)
+            self._render()
+
+    def _on_no_device_found(self, controller_type):
+        if not self.model.current:
+            return
+        message = (
+            self.tr(
+                "No ADB devices were found. Please check emulator or device connection."
+            )
+            if controller_type == "adb"
+            else self.tr("No desktop windows were found that match the filter.")
+        )
+        signalBus.info_bar_requested.emit("warning", message)
 
     def _create_controller_combobox(self):
         """创建控制器类型下拉框"""
         ctrl_label = BodyLabel(self.tr("Controller Type"))
-        admin_hint = BodyLabel(self.tr("this controller requires admin permission to run"))
+        admin_hint = BodyLabel(
+            self.tr("this controller requires admin permission to run")
+        )
         admin_hint.setStyleSheet("color: rgb(255, 0, 0); font-weight: bold;")
         admin_hint.setVisible(False)
         self.resource_setting_widgets["ctrl_admin_hint"] = admin_hint
@@ -823,46 +186,11 @@ class ControllerSettingWidget(QWidget):
 
         ctrl_combo = ComboBox()
         self.resource_setting_widgets["ctrl_combo"] = ctrl_combo
-        controller_list = list(self.controller_type_mapping)
-        for label in controller_list:
-            icon = ""
-            if self.controller_type_mapping[label]["icon"]:
-                icon = self.controller_type_mapping[label]["icon"]
 
-            ctrl_combo.addItem(label, icon)
-
+        for profile in self.model.profiles:
+            ctrl_combo.addItem(profile.label, profile.icon, userData=profile.name)
         self.parent_layout.addWidget(ctrl_combo)
-        ctrl_combo.currentTextChanged.connect(self._on_controller_type_changed)
-
-    def _update_admin_permission_hint(
-        self, controller_info: dict[str, Any] | None
-    ) -> None:
-        """根据 interface.permission_required 与当前权限，更新红色提示文案"""
-        hint: BodyLabel | None = self.resource_setting_widgets.get("ctrl_admin_hint")
-        if hint is None:
-            return
-
-        required = bool((controller_info or {}).get("permission_required", False))
-        # 通过 cfg 读取运行时管理员标记（由主窗口在启动时刷新）
-        try:
-            is_admin = bool(cfg.get(cfg.is_admin))
-        except Exception:
-            is_admin = False
-
-        # 兜底：若主窗口尚未刷新 cfg.is_admin，尝试在此处实时检测（Windows）
-        if (not is_admin) and sys.platform.startswith("win32"):
-            try:
-                import ctypes
-
-                is_admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
-                try:
-                    cfg.set(cfg.is_admin, is_admin)
-                except Exception:
-                    pass
-            except Exception:
-                is_admin = False
-
-        hint.setVisible(required and (not is_admin))
+        ctrl_combo.currentIndexChanged.connect(self._select)
 
     def _create_search_option(self):
         """创建搜索设备下拉框"""
@@ -870,13 +198,12 @@ class ControllerSettingWidget(QWidget):
         self.parent_layout.addWidget(search_label)
         self.resource_setting_widgets["search_combo_label"] = search_label
 
-        search_combo = DeviceFinderWidget()
+        search_combo = DeviceFinderWidget(self.model.options.device_search())
         self.resource_setting_widgets["search_combo"] = search_combo
 
-        search_combo.combo_box.addItems(list(self.controller_type_mapping))
-
+        search_combo.no_device_found.connect(self._on_no_device_found)
         self.parent_layout.addWidget(search_combo)
-        search_combo.combo_box.currentTextChanged.connect(self._on_search_combo_changed)
+        search_combo.selected.connect(self._on_search_combo_changed)
 
     def _create_agent_timeout_option(self):
         """创建 Agent 启动超时时间输入"""
@@ -894,15 +221,11 @@ class ControllerSettingWidget(QWidget):
 
         self.resource_setting_widgets["agent_timeout_label"] = timeout_label
         self.resource_setting_widgets["agent_timeout"] = timeout_edit
-        timeout_edit.textChanged.connect(self._on_agent_timeout_changed)
+        timeout_edit.textChanged.connect(
+            lambda text: self._on_child_option_changed("agent_timeout", text)
+        )
 
         self._toggle_children_visible(["agent_timeout"], self.show_hide_option)
-
-    def _get_agent_embedded_display_value(self) -> bool:
-        """开关展示值：用户已保存的配置优先，否则仅反映 interface（不写回配置）。"""
-        if "agent_embedded" in self.current_config:
-            return bool(self.current_config["agent_embedded"])
-        return bool(getattr(self, "interface_agent_embedded_default", False))
 
     def _create_agent_embedded_option(self):
         """创建 Agent 内置模式开关（展示 interface 默认值，不自动改写 interface）"""
@@ -919,7 +242,9 @@ class ControllerSettingWidget(QWidget):
 
         self.resource_setting_widgets["agent_embedded_label"] = embedded_label
         self.resource_setting_widgets["agent_embedded"] = embedded_switch
-        embedded_switch.checkedChanged.connect(self._on_agent_embedded_changed)
+        embedded_switch.checkedChanged.connect(
+            lambda value: self._on_child_option_changed("agent_embedded", bool(value))
+        )
 
         self._toggle_children_visible(["agent_embedded"], self.show_hide_option)
 
@@ -928,7 +253,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_line_edit(
             self.tr("Custom Module Path"),
             "custom",
-            self._on_custom_path_changed,
+            lambda text: self._on_child_option_changed("custom", text),
             True,
         )
         self._toggle_children_visible(["custom"], self.show_hide_option)
@@ -1029,9 +354,7 @@ class ControllerSettingWidget(QWidget):
                 method_key = self._method_key_for_combo_value(
                     options, combo.itemData(index)
                 )
-                tip = self._controller_method_detail_text(
-                    method_detail_category, method_key
-                )
+                tip = describe_method(method_detail_category, method_key)
                 self._apply_controller_method_tooltips(label, combo, tip)
                 change_callback(config_key, combo.itemData(index))
 
@@ -1073,334 +396,6 @@ class ControllerSettingWidget(QWidget):
             position=ToolTipPosition.BOTTOM,
         )
 
-    def _controller_method_detail_text(self, category: str, method_key: str) -> str:
-        """Localized help for controller capture/input methods (UI source strings are English)."""
-        if not method_key:
-            return self.tr("(No description for this method.)")
-
-        if category == "win32_input":
-            return self._controller_method_detail_text_win32_input(method_key)
-        if category == "win32_screencap":
-            return self._controller_method_detail_text_win32_screencap(method_key)
-        if category == "adb_screencap":
-            return self._controller_method_detail_text_adb_screencap(method_key)
-        if category == "adb_input":
-            return self._controller_method_detail_text_adb_input(method_key)
-        return self.tr("(No description for this category.)")
-
-    def _controller_method_detail_text_win32_input(self, k: str) -> str:
-        if k == "Seize":
-            return self.tr(
-                "Description: Injects input on the target window thread; closest to real mouse/keyboard.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: Yes (continuous capture of the window input queue).\n"
-                + "Compatibility: High.\n"
-                + "Admin rights: Usually not required; match elevation if the target runs elevated."
-            )
-        if k == "SendMessage":
-            return self.tr(
-                "Description: Synchronously posts window messages via SendMessage.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium; some games/anti-cheat ignore synthetic messages.\n"
-                + "Admin rights: Often depends on the target process (elevated targets need an elevated client)."
-            )
-        if k == "PostMessage":
-            return self.tr(
-                "Description: Asynchronously posts window messages via PostMessage.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium; some games/anti-cheat ignore synthetic messages.\n"
-                + "Admin rights: Often depends on the target process (elevated targets need an elevated client)."
-            )
-        if k == "LegacyEvent":
-            return self.tr(
-                "Description: Legacy event-injection path.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: Yes.\n"
-                + "Compatibility: Low.\n"
-                + "Admin rights: Usually not required; depends on the target process."
-            )
-        if k == "PostThreadMessage":
-            return self.tr(
-                "Description: Posts messages to the window's owning thread.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Low.\n"
-                + "Admin rights: Often depends on the target process."
-            )
-        if k == "SendMessageWithCursorPos":
-            return self.tr(
-                "Description: Briefly moves the cursor to the target point, sends the message, then restores the cursor.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: Brief cursor movement.\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Often depends on the target process."
-            )
-        if k == "PostMessageWithCursorPos":
-            return self.tr(
-                "Description: Briefly moves the cursor to the target point, sends the message, then restores the cursor.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: Brief cursor movement.\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Often depends on the target process."
-            )
-        if k == "SendMessageWithWindowPos":
-            return self.tr(
-                "Description: Briefly moves the window so the target aligns with the current cursor, sends the message, then restores the window.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: No (the window moves, not the cursor).\n"
-                + "Compatibility: Medium; may fail for fullscreen or locked-layout games.\n"
-                + "Admin rights: Often depends on the target process."
-            )
-        if k == "PostMessageWithWindowPos":
-            return self.tr(
-                "Description: Briefly moves the window so the target aligns with the current cursor, sends the message, then restores the window.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: No (the window moves, not the cursor).\n"
-                + "Compatibility: Medium; may fail for fullscreen or locked-layout games.\n"
-                + "Admin rights: Often depends on the target process."
-            )
-        return self.tr("(No description for this method.)")
-
-    def _controller_method_detail_text_win32_screencap(self, k: str) -> str:
-        if k == "GDI":
-            return self.tr(
-                "Description: GDI capture of the window client area.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Usually not required.\n"
-                + "Background: Often fails while minimized."
-            )
-        if k == "FramePool":
-            return self.tr(
-                "Description: Windows.Graphics.Capture (Windows 10 1903+).\n"
-                + "Speed: Very fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Usually not required.\n"
-                + "Background: Better for pseudo-minimized / quasi-background capture."
-            )
-        if k == "DXGI_DesktopDup":
-            return self.tr(
-                "Description: DXGI desktop duplication (full screen) then crop.\n"
-                + "Speed: Very fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Lower (drivers / multi-GPU sensitive).\n"
-                + "Admin rights: Usually not required.\n"
-                + "Background: Full-screen duplication; not window-exclusive."
-            )
-        if k == "DXGI_DesktopDup_Window":
-            return self.tr(
-                "Description: Desktop duplication cropped to the window region.\n"
-                + "Speed: Very fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Lower.\n"
-                + "Admin rights: Usually not required."
-            )
-        if k == "PrintWindow":
-            return self.tr(
-                "Description: Capture via PrintWindow and related paths.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Usually not required.\n"
-                + "Background: Friendlier to pseudo-minimized scenarios."
-            )
-        if k == "ScreenDC":
-            return self.tr(
-                "Description: Screen DC and other compatible paths.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: High.\n"
-                + "Admin rights: Usually not required.\n"
-                + "Background: Mostly foreground-oriented."
-            )
-        if k == "Foreground":
-            return self.tr(
-                "Description: Foreground preset (DXGI_DesktopDup_Window | ScreenDC).\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium to low.\n"
-                + "Admin rights: Usually not required."
-            )
-        if k == "Background":
-            return self.tr(
-                "Description: Background preset (FramePool | PrintWindow).\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Usually not required."
-            )
-        if k == "All":
-            return self.tr(
-                "Description: Bitwise OR of all Win32 capture flags.\n"
-                + "Speed: Framework picks the fastest available method.\n"
-                + "Mouse capture: No.\n"
-                + "Compatibility: Varies by combination.\n"
-                + "Admin rights: Usually not required."
-            )
-        return self.tr("(No description for this method.)")
-
-    def _controller_method_detail_text_adb_screencap(self, k: str) -> str:
-        if k == "EncodeToFileAndPull":
-            return self.tr(
-                "Description: Encodes to a file on the device, then adb pull.\n"
-                + "Speed: Slow.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: High.\n"
-                + "Admin rights: Not required on PC; USB debugging authorization on the device.\n"
-                + "Encoding: Lossless."
-            )
-        if k == "Encode":
-            return self.tr(
-                "Description: Encoded stream pulled over the adb pipe.\n"
-                + "Speed: Slow.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: High.\n"
-                + "Admin rights: Not required.\n"
-                + "Encoding: Lossless."
-            )
-        if k == "RawWithGzip":
-            return self.tr(
-                "Description: Raw frames with gzip compression.\n"
-                + "Speed: Medium.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: High.\n"
-                + "Admin rights: Not required.\n"
-                + "Encoding: Lossless."
-            )
-        if k == "RawByNetcat":
-            return self.tr(
-                "Description: Raw frames over netcat.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Low (environment-dependent).\n"
-                + "Admin rights: Not required."
-            )
-        if k == "MinicapDirect":
-            return self.tr(
-                "Description: Minicap direct connection.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Low.\n"
-                + "Admin rights: Not required.\n"
-                + "Encoding: Lossy JPEG; may hurt template matching — not recommended."
-            )
-        if k == "MinicapStream":
-            return self.tr(
-                "Description: Minicap streaming.\n"
-                + "Speed: Very fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Low.\n"
-                + "Admin rights: Not required.\n"
-                + "Encoding: Lossy JPEG — not recommended."
-            )
-        if k == "EmulatorExtras":
-            return self.tr(
-                "Description: Emulator-specific fast path (e.g. MuMu 12, LDPlayer 9).\n"
-                + "Speed: Very fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Low (specific emulators).\n"
-                + "Admin rights: Not required.\n"
-                + "Encoding: Lossless."
-            )
-        if k == "All":
-            return self.tr(
-                "Description: All ADB capture flags enabled; framework benchmarks and picks one.\n"
-                + "Speed: Fastest available on the device.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Device-dependent.\n"
-                + "Admin rights: Not required."
-            )
-        if k == "Default":
-            return self.tr(
-                "Description: Framework default flag set (typically excludes netcat and lossy Minicap).\n"
-                + "Speed: Best within the default set.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Medium to high.\n"
-                + "Admin rights: Not required."
-            )
-        return self.tr("(No description for this method.)")
-
-    def _controller_method_detail_text_adb_input(self, k: str) -> str:
-        if k == "AdbShell":
-            return self.tr(
-                "Description: Standard adb shell input commands.\n"
-                + "Speed: Slow.\n"
-                + "Mouse capture: N/A (injected on the device).\n"
-                + "Compatibility: High.\n"
-                + "Admin rights: Not required."
-            )
-        if k == "MinitouchAndAdbKey":
-            return self.tr(
-                "Description: Minitouch with adb key fallback.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Not required."
-            )
-        if k == "Maatouch":
-            return self.tr(
-                "Description: Maatouch protocol for touch injection.\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Medium.\n"
-                + "Admin rights: Not required."
-            )
-        if k == "EmulatorExtras":
-            return self.tr(
-                "Description: Emulator extras (e.g. MuMu 12).\n"
-                + "Speed: Fast.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Low (specific emulators).\n"
-                + "Admin rights: Not required."
-            )
-        if k == "All":
-            return self.tr(
-                "Description: All ADB input flags; order EmulatorExtras > Maatouch > MinitouchAndAdbKey > AdbShell.\n"
-                + "Speed: First available wins.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Device-dependent.\n"
-                + "Admin rights: Not required."
-            )
-        if k == "Default":
-            return self.tr(
-                "Description: Default set with EmulatorExtras disabled; remaining methods by priority.\n"
-                + "Speed: Device-dependent.\n"
-                + "Mouse capture: N/A (device-side).\n"
-                + "Compatibility: Medium to high.\n"
-                + "Admin rights: Not required."
-            )
-        return self.tr("(No description for this method.)")
-
-    def _sync_controller_method_detail_labels(self) -> None:
-        """在填充配置后刷新各「方式说明」在标签与下拉框上的 tooltip。"""
-        specs: list[tuple[str, str, dict[str, Any]]] = [
-            ("mouse_input_methods", "win32_input", self.WIN32_INPUT_METHOD_ALIAS_VALUES),
-            (
-                "keyboard_input_methods",
-                "win32_input",
-                self.WIN32_INPUT_METHOD_ALIAS_VALUES,
-            ),
-            (
-                "win32_screencap_methods",
-                "win32_screencap",
-                self.WIN32_SCREENCAP_METHOD_ALIAS_VALUES,
-            ),
-            ("screencap_methods", "adb_screencap", self.ADB_SCREENCAP_OPTIONS),
-            ("input_methods", "adb_input", self.ADB_INPUT_OPTIONS),
-        ]
-        for combo_key, category, options in specs:
-            combo = self.resource_setting_widgets.get(combo_key)
-            label = self.resource_setting_widgets.get(f"{combo_key}_label")
-            if not isinstance(combo, ComboBox) or not isinstance(label, BodyLabel):
-                continue
-            mk = self._method_key_for_combo_value(options, combo.itemData(combo.currentIndex()))
-            tip = self._controller_method_detail_text(category, mk)
-            self._apply_controller_method_tooltips(label, combo, tip)
-
     def _create_adb_children_option(self):
         """创建ADB子选项"""
         # ADB路径
@@ -1417,14 +412,10 @@ class ControllerSettingWidget(QWidget):
             lambda text: self._on_child_option_changed("address", text),
         )
         # 自动填充模拟器启动数据
-        auto_fill_checkbox = CheckBox(
-            self.tr("Auto Fill Emulator Launch Data")
-        )
+        auto_fill_checkbox = CheckBox(self.tr("Auto Fill Emulator Launch Data"))
         self.parent_layout.addWidget(auto_fill_checkbox)
         self.resource_setting_widgets["auto_fill_emulator_launch"] = auto_fill_checkbox
-        auto_fill_checkbox.toggled.connect(
-            self._on_auto_fill_emulator_launch_changed
-        )
+        auto_fill_checkbox.toggled.connect(self._on_auto_fill_emulator_launch_changed)
         # 模拟器路径
         self._create_resource_line_edit(
             self.tr("Emulator Path"),
@@ -1454,7 +445,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Screencap Method"),
             "screencap_methods",
-            self.ADB_SCREENCAP_OPTIONS,
+            self.model.methods["screencap_methods"],
             self._on_child_option_changed,
             method_detail_category="adb_screencap",
         )
@@ -1463,7 +454,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Input Method"),
             "input_methods",
-            self.ADB_INPUT_OPTIONS,
+            self.model.methods["input_methods"],
             self._on_child_option_changed,
             method_detail_category="adb_input",
         )
@@ -1530,7 +521,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Mouse Input Method"),
             "mouse_input_methods",
-            self.WIN32_INPUT_METHOD_ALIAS_VALUES,
+            self.model.methods["mouse_input_methods"],
             self._on_child_option_changed,
             method_detail_category="win32_input",
         )
@@ -1538,7 +529,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Keyboard Input Method"),
             "keyboard_input_methods",
-            self.WIN32_INPUT_METHOD_ALIAS_VALUES,
+            self.model.methods["mouse_input_methods"],
             self._on_child_option_changed,
             method_detail_category="win32_input",
         )
@@ -1547,7 +538,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Screencap Method"),
             "win32_screencap_methods",
-            self.WIN32_SCREENCAP_METHOD_ALIAS_VALUES,
+            self.model.methods["win32_screencap_methods"],
             self._on_child_option_changed,
             method_detail_category="win32_screencap",
         )
@@ -1588,7 +579,7 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Gamepad Type"),
             "gamepad_type",
-            self.GAMEPAD_TYPE_OPTIONS,
+            self.model.methods["gamepad_type"],
             self._on_child_option_changed,
         )
 
@@ -1613,9 +604,7 @@ class ControllerSettingWidget(QWidget):
 
     def _create_custom_children_option(self):
         """创建 Custom 控制器子选项（信任闸门）"""
-        trust_label = BodyLabel(
-            self.tr("Trust and load custom controller library")
-        )
+        trust_label = BodyLabel(self.tr("Trust and load custom controller library"))
         trust_switch = SwitchButton(self)
         trust_switch.setOnText(self.tr("On"))
         trust_switch.setOffText(self.tr("Off"))
@@ -1695,13 +684,13 @@ class ControllerSettingWidget(QWidget):
         self._create_resource_combobox(
             self.tr("Screencap Method"),
             "macos_screencap_methods",
-            self.MACOS_SCREENCAP_OPTIONS,
+            self.model.methods["macos_screencap_methods"],
             self._on_child_option_changed,
         )
         self._create_resource_combobox(
             self.tr("Input Method"),
             "macos_input_methods",
-            self.MACOS_INPUT_OPTIONS,
+            self.model.methods["macos_input_methods"],
             self._on_child_option_changed,
         )
 
@@ -1710,878 +699,10 @@ class ControllerSettingWidget(QWidget):
             return
         self._on_child_option_changed("auto_fill_emulator_launch", bool(checked))
 
-    def _on_child_option_changed(self, key: str, value: Any):
-        """子选项变化处理"""
-        if self._syncing:
-            return
-        # 确保当前控制器信息已初始化
-        if not self.current_controller_name or not self.current_controller_type:
-            # 从配置中重新获取控制器信息作为 fallback
-            controller_name = self.current_config.get("controller_type", "")
-            for key_ctrl, ctrl_info in self.controller_type_mapping.items():
-                if ctrl_info["name"] == controller_name:
-                    # 更新当前控制器信息变量
-                    self.current_controller_label = key_ctrl
-                    self.current_controller_info = ctrl_info
-                    self.current_controller_name = ctrl_info["name"]
-                    self.current_controller_type = ctrl_info["type"].lower()
-                    break
-            else:
-                # 如果没有找到匹配的控制器，返回
-                return
-
-        current_controller_name = self.current_controller_name
-        current_controller_type = self.current_controller_type
-        ok = self.service_coordinator.options.update_controller_field(
-            current_controller_name,
-            current_controller_type,
-            key,
-            value,
-        )
-        if not ok:
-            logger.warning("控制器子字段保存失败: %s", key)
-            return
-
-        latest = self.service_coordinator.options.get_options()
-        self.current_config.clear()
-        self.current_config.update(latest)
-
-        if key in (
-            "adb_wait_time",
-            "win32_wait_time",
-            "gamepad_wait_time",
-            "macos_wait_time",
-        ):
-            controller_options = self.current_config.get(current_controller_name, {})
-            wait_time = (
-                controller_options.get("wait_time", 0)
-                if isinstance(controller_options, dict)
-                else 0
-            )
-            edit = self.resource_setting_widgets.get(key)
-            if isinstance(edit, (LineEdit, PathLineEdit)):
-                canonical = str(wait_time)
-                if edit.text() != canonical:
-                    self._syncing = True
-                    try:
-                        edit.setText(canonical)
-                    finally:
-                        self._syncing = False
-
-    def _auto_save_options(self, changed_options: dict[str, Any] | None = None):
-        """向 OptionFacade 提交控制器表单值。"""
-        if self._syncing:
-            return
-        try:
-            options_to_save = changed_options or self.current_config
-            ok = self.service_coordinator.options.update_controller_options(
-                options_to_save
-            )
-            if not ok:
-                logger.warning("控制器设置保存返回 False")
-        except Exception as e:
-            logger.error(f"自动保存选项失败: {e}")
-
-    def _toggle_adb_children_option(self, visible: bool):
-        """控制ADB子选项的隐藏和显示"""
-        adb_widgets = [
-            "adb_path",
-            "address",
-            "auto_fill_emulator_launch",
-            "emulator_path",
-            "emulator_params",
-            "adb_wait_time",
-        ]
-        adb_hide_widgets = [
-            "screencap_methods",
-            "input_methods",
-            "config",
-        ]
-        self._toggle_children_visible(adb_widgets, visible)
-        self._toggle_children_visible(
-            adb_hide_widgets, (visible and self.show_hide_option)
-        )
-
-    # 填充新的子选项信息
-    def _fill_children_option(self, controller_name: str) -> None:
-        """回填控制器子选项，并把补齐的默认值写回配置。
-
-        回填控件会触发 textChanged/currentIndexChanged。这里必须屏蔽这些回调，
-        否则隐藏的其他控制器控件（例如共用 wait_time 的 gamepad_wait_time）
-        会在回填时把当前控制器的 wait_time 覆盖成 0。
-        """
-        previous_syncing = self._syncing
-        self._syncing = True
-        try:
-            self._fill_children_option_impl(controller_name)
-            controller_cfg = self.current_config.get(controller_name)
-            if isinstance(controller_cfg, dict) and controller_cfg:
-                if self.service_coordinator.options.update_controller_options(
-                    {controller_name: controller_cfg}
-                ):
-                    latest = self.service_coordinator.options.get_options()
-                    self.current_config.clear()
-                    self.current_config.update(latest)
-        finally:
-            self._syncing = previous_syncing
-
-    def _fill_children_option_impl(self, controller_name: str) -> None:
-        """填充新的子选项信息"""
-        controller_type: str | None = None
-        self.current_config.setdefault("gpu", -1)
-        for controller_info in self.controller_type_mapping.values():
-            if controller_info["name"] == controller_name:
-                controller_type = controller_info["type"].lower()
-                break
-        # 如果仍然没有找到对应的控制器类型，则直接返回，避免传入 None
-        if controller_type is None:
-            logger.warning(f"未能为控制器 {controller_name!r} 找到对应的类型配置")
-            return
-        # 使用控制器名称作为键
-        controller_cfg = self.current_config.setdefault(controller_name, {})
-        if controller_type == "adb":
-            adb_defaults = {
-                "adb_path": "",
-                "address": "",
-                "auto_fill_emulator_launch": False,
-                "emulator_path": "",
-                "emulator_params": "",
-                "wait_time": 30,  # 默认等待模拟器启动 30s
-                "screencap_methods": 0,
-                "input_methods": 0,
-                "config": "{}",
-            }
-            self._ensure_defaults(controller_cfg, adb_defaults)
-        elif controller_type == "win32":
-            win32_defaults = {
-                "hwnd": "",
-                "program_path": "",
-                "program_params": "",
-                "wait_time": 30,  # 默认等待程序启动 30s
-                "win32_deferred_bind": False,
-            }
-            self._ensure_defaults(controller_cfg, win32_defaults)
-            self._ensure_win32_input_defaults(controller_cfg, controller_name)
-        elif controller_type == "gamepad":
-            gamepad_defaults = {
-                "hwnd": "",
-                "program_path": "",
-                "program_params": "",
-                "wait_time": 30,  # 默认等待程序启动 30s
-                "gamepad_type": 0,
-            }
-            self._ensure_defaults(controller_cfg, gamepad_defaults)
-            # 兼容旧配置 / interface.json: "Xbox360"/"DualShock4" -> 0/1
-            resolved = self._resolve_gamepad_type_value(
-                controller_cfg.get("gamepad_type")
-            )
-            if resolved is None:
-                resolved = (
-                    getattr(self, "gamepad_default_mapping", {})
-                    .get(controller_name, {})
-                    .get("defaults", {})
-                    .get("gamepad_type", 0)
-                )
-            controller_cfg["gamepad_type"] = resolved
-        elif controller_type == "playcover":
-            # 清理掉旧的 playcover_uuid 字段（如果存在）
-            if "playcover_uuid" in controller_cfg:
-                del controller_cfg["playcover_uuid"]
-            # 获取默认 UUID（从 interface 配置中）
-            default_uuid = "maa.playcover"
-            controller_info = None
-            for ctrl_info in self.controller_type_mapping.values():
-                if ctrl_info["name"] == controller_name:
-                    controller_info = ctrl_info
-                    break
-            if controller_info and "playcover" in controller_info:
-                playcover_config = controller_info.get("playcover", {})
-                default_uuid = playcover_config.get("uuid", "maa.playcover")
-
-            playcover_defaults = {
-                "uuid": default_uuid,
-                "address": "",
-            }
-            self._ensure_defaults(controller_cfg, playcover_defaults)
-        elif controller_type == "wlroots":
-            wlroots_defaults = {
-                "wlr_socket_path": "",
-            }
-            self._ensure_defaults(controller_cfg, wlroots_defaults)
-        elif controller_type == "macos":
-            macos_defaults = {
-                "window_id": "",
-                "program_path": "",
-                "program_params": "",
-                "wait_time": 30,
-            }
-            self._ensure_defaults(controller_cfg, macos_defaults)
-            self._ensure_macos_input_defaults(controller_cfg, controller_name)
-        elif controller_type == "custom":
-            self._ensure_defaults(
-                controller_cfg, {"trust_custom_controller": False}
-            )
-        elif controller_type == "linux":
-            linux_info = {}
-            for ctrl_info in self.controller_type_mapping.values():
-                if ctrl_info["name"] == controller_name:
-                    linux_info = ctrl_info.get("linux", {}) or {}
-                    break
-            linux_defaults = {
-                "wlr_socket_path": str(linux_info.get("wlr_socket_path", "") or ""),
-                "weston_socket_path": str(
-                    linux_info.get("weston_socket_path", "") or ""
-                ),
-                "use_win32_vk_code": bool(
-                    linux_info.get("use_win32_vk_code", False)
-                ),
-            }
-            self._ensure_defaults(controller_cfg, linux_defaults)
-        else:
-            logger.warning(f"未识别的控制器类型: {controller_type}")
-            return
-        for name, widget in self.resource_setting_widgets.items():
-            if name.endswith("_label"):
-                continue
-            elif isinstance(widget, (LineEdit, PathLineEdit)):
-                # 特殊：UI 上的 adb_wait_time/win32_wait_time 映射到配置里的 wait_time
-                if name in ("adb_wait_time", "win32_wait_time", "gamepad_wait_time", "macos_wait_time"):
-                    value = self.current_config[controller_name].get("wait_time", 0)
-                    try:
-                        v = int(value)
-                    except (TypeError, ValueError):
-                        v = 0
-                    if v < 0:
-                        v = 0
-                    self.current_config[controller_name]["wait_time"] = v
-                    widget.setText(str(v))
-                elif name == "gamepad_hwnd":
-                    widget.setText(
-                        str(self.current_config[controller_name].get("hwnd", ""))
-                    )
-                elif name == "gamepad_program_path":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get("program_path", "")
-                        )
-                    )
-                elif name == "gamepad_program_params":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get(
-                                "program_params", ""
-                            )
-                        )
-                    )
-                elif name == "macos_window_id":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get("window_id", "")
-                            or self.current_config[controller_name].get("hwnd", "")
-                        )
-                    )
-                elif name == "macos_program_path":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get("program_path", "")
-                        )
-                    )
-                elif name == "macos_program_params":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get(
-                                "program_params", ""
-                            )
-                        )
-                    )
-                elif name == "wlroots_socket_path":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get(
-                                "wlr_socket_path", ""
-                            )
-                        )
-                    )
-                elif name == "linux_wlr_socket_path":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get(
-                                "wlr_socket_path", ""
-                            )
-                        )
-                    )
-                elif name == "linux_weston_socket_path":
-                    widget.setText(
-                        str(
-                            self.current_config[controller_name].get(
-                                "weston_socket_path", ""
-                            )
-                        )
-                    )
-                elif name in self.current_config[controller_name]:
-                    value = self.current_config[controller_name][name]
-                    widget.setText(
-                        jsonc.dumps(value) if isinstance(value, dict) else str(value)
-                    )
-            elif isinstance(widget, CheckBox) and name in self.current_config[
-                controller_name
-            ]:
-                widget.blockSignals(True)
-                widget.setChecked(
-                    bool(self.current_config[controller_name][name])
-                )
-                widget.blockSignals(False)
-            elif isinstance(widget, SwitchButton) and name in self.current_config[
-                controller_name
-            ]:
-                widget.blockSignals(True)
-                widget.setChecked(
-                    bool(self.current_config[controller_name][name])
-                )
-                widget.blockSignals(False)
-            elif (
-                isinstance(widget, ComboBox)
-                and name in self.current_config[controller_name]
-            ):
-                target = self.current_config[controller_name][name]
-                if name in (
-                    "mouse_input_methods",
-                    "keyboard_input_methods",
-                    "win32_screencap_methods",
-                ):
-                    target = self._coerce_win32_method_display_value(name, target)
-                widget.setCurrentIndex(self._value_to_index_any(widget, target))
-            elif name == "playcover_address" and controller_type == "playcover":
-                # 对于 playcover，将 address 的值填充到 playcover_address 输入框
-                if isinstance(widget, (LineEdit, PathLineEdit)):
-                    value = self.current_config[controller_name].get("address", "")
-                    widget.setText(str(value))
-        self._fill_custom_option()
-        self._fill_gpu_option()
-        self._fill_agent_timeout_option()
-        self._fill_agent_embedded_option()
-        # 填充设备名称
-        device_name = self.current_config[controller_name].get(
-            "device_name", self.tr("Unknown Device")
-        )
-        # 阻断下拉框信号发送
-        search_option: DeviceFinderWidget = self.resource_setting_widgets[
-            "search_combo"
-        ]
-        # 确保 no_device_found 信号连接到 InfoBar 提示槽
-        # 使用更安全的方式断开信号连接，避免 RuntimeWarning
-        if search_option:
-            try:
-                # 先尝试断开旧连接（若未连接会抛 RuntimeError，忽略即可）
-                # 使用 warnings 来抑制 PySide6 的 RuntimeWarning
-                import warnings
-
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", RuntimeWarning)
-                    search_option.no_device_found.disconnect(self._on_no_device_found)
-            except (RuntimeError, TypeError):
-                # 如果断开失败（连接不存在或对象已销毁），忽略错误
-                pass
-            except Exception:
-                # 捕获其他所有异常，确保不会影响后续连接
-                pass
-
-            # 连接信号
-            try:
-                search_option.no_device_found.connect(self._on_no_device_found)
-            except (AttributeError, RuntimeError) as e:
-                logger.warning(f"连接 no_device_found 信号失败: {e}")
-
-        # 确保 search_option 有效后再访问 combo_box
-        if not search_option:
-            logger.warning("search_option 为 None，无法设置设备名称")
-            return
-
-        combo_box = search_option.combo_box
-        combo_box.blockSignals(True)
-        # 先尝试定位已有的设备项，避免重复添加
-        target_index = next(
-            (
-                i
-                for i in range(combo_box.count())
-                if combo_box.itemText(i) == device_name
-            ),
-            -1,
-        )
-        if target_index == -1:
-            combo_box.addItem(device_name)
-            target_index = combo_box.count() - 1
-        combo_box.setCurrentIndex(target_index)
-        combo_box.blockSignals(False)
-
-        self._sync_controller_method_detail_labels()
-
-    def _on_no_device_found(self, controller_type: str) -> None:
-        """当未找到任何设备时，通过信号总线弹出 InfoBar 提示"""
-        try:
-            # 检查对象是否仍然有效
-            if not hasattr(self, "service_coordinator"):
-                return
-
-            # 检查 controller_type 是否为有效字符串
-            if not isinstance(controller_type, str):
-                controller_type = str(controller_type) if controller_type else "unknown"
-
-            # InfoBar 信号定义: info_bar_requested = Signal(str, str)  # (level, message)
-            level = "warning"
-            if controller_type.lower() == "adb":
-                message = self.tr(
-                    "No ADB devices were found. Please check emulator or device connection."
-                )
-            elif controller_type.lower() in ("win32", "gamepad", "macos"):
-                message = self.tr(
-                    "No desktop windows were found that match the filter."
-                )
-            else:
-                message = self.tr("No devices were found for current controller type.")
-
-            from app.common.signal_bus import signalBus
-
-            # 确保 signalBus 对象有效后再发送信号
-            if signalBus and hasattr(signalBus, "info_bar_requested"):
-                try:
-                    # 使用 QTimer 延迟发送信号，确保在界面更新完成后再显示 InfoBar
-                    # 这样可以避免在清理选项组件时 InfoBar 被立即关闭
-                    # 延迟时间需要足够长，确保界面切换和动画完成
-                    def delayed_emit():
-                        try:
-                            # 再次检查对象有效性（防止在延迟期间对象被销毁）
-                            if signalBus and hasattr(signalBus, "info_bar_requested"):
-                                signalBus.info_bar_requested.emit(level, message)
-                        except Exception as e:
-                            logger.warning(f"延迟发送 InfoBar 提示失败: {e}")
-
-                    # 延迟 300ms 发送，确保界面更新和动画完成后再显示 InfoBar
-                    # 如果是在清理选项时触发的信号，这个延迟可以确保界面已经稳定
-                    QTimer.singleShot(300, delayed_emit)
-                except (RuntimeError, AttributeError) as e:
-                    # 如果对象已销毁或信号不存在，记录警告但不崩溃
-                    logger.warning(f"发送 InfoBar 提示失败（对象可能已销毁）: {e}")
-        except Exception as e:
-            # 捕获所有其他异常，防止回调崩溃
-            logger.warning(f"处理 no_device_found 信号时发生错误: {e}")
-
-    def _fill_custom_option(self):
-        custom_edit = self.resource_setting_widgets.get("custom")
-        if isinstance(custom_edit, (LineEdit, PathLineEdit)):
-            custom_edit.blockSignals(True)
-            default_value = self.interface_custom_default
-            current_value = self.current_config.get("custom", default_value)
-            if current_value is None:
-                current_value = default_value
-            normalized_value = str(current_value) if current_value is not None else ""
-            custom_edit.setText(normalized_value)
-            custom_edit.blockSignals(False)
-            self.current_config["custom"] = normalized_value
-
-    def _fill_gpu_option(self):
-        combo = self.resource_setting_widgets.get("gpu_combo")
-        if combo is None:
-            return
-        self._populate_gpu_combo_options()
-
-        combo.blockSignals(True)
-        value = self.current_config.get("gpu", -1)
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            value = -1
-
-        target_index = 0
-        for idx in range(combo.count()):
-            if combo.itemData(idx) == value:
-                target_index = idx
-                break
-
-        combo.setCurrentIndex(target_index)
-        combo.blockSignals(False)
-
-    def _fill_agent_timeout_option(self):
-        timeout_edit = self.resource_setting_widgets.get("agent_timeout")
-        if isinstance(timeout_edit, LineEdit):
-            timeout_edit.blockSignals(True)
-            timeout_value = self.current_config.get(
-                "agent_timeout", self.agent_timeout_default
-            )
-            timeout_int = self._coerce_int(timeout_value)
-            timeout_text = (
-                str(timeout_int)
-                if timeout_int is not None
-                else str(self.agent_timeout_default)
-            )
-            timeout_edit.setText(timeout_text)
-            timeout_edit.blockSignals(False)
-
-    def _on_custom_path_changed(self, text: str):
-        self.current_config["custom"] = text
-        # 仅提交 custom 字段，避免无关字段导致任务列表重载
-        self._auto_save_options({"custom": text})
-
-    def _on_agent_timeout_changed(self, text: str):
-        if not text:
-            return
-        try:
-            timeout_value = int(text)
-        except ValueError:
-            return
-        self.current_config["agent_timeout"] = timeout_value
-        # 仅提交 agent_timeout 字段
-        self._auto_save_options({"agent_timeout": timeout_value})
-
-    def _fill_agent_embedded_option(self):
-        embedded_switch = self.resource_setting_widgets.get("agent_embedded")
-        if not isinstance(embedded_switch, SwitchButton):
-            return
-        embedded_switch.blockSignals(True)
-        embedded_switch.setChecked(self._get_agent_embedded_display_value())
-        embedded_switch.blockSignals(False)
-
-    def _on_agent_embedded_changed(self, checked: bool):
-        if self._syncing:
-            return
-        self.current_config["agent_embedded"] = bool(checked)
-        self._auto_save_options({"agent_embedded": bool(checked)})
-
-    def _on_gpu_option_changed(self, index: int):
-        combo = self.resource_setting_widgets.get("gpu_combo")
-        if combo is None:
-            return
-
-        value = combo.itemData(index)
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            value = -1
-
-        self.current_config["gpu"] = value
-        # 仅提交 gpu 字段
-        self._auto_save_options({"gpu": value})
-
-    def _toggle_win32_children_option(self, visible: bool):
-        """控制Win32子选项的隐藏和显示"""
-        win32_widgets = [
-            "hwnd",
-            "program_path",
-            "program_params",
-            "win32_wait_time",
-            "win32_deferred_bind",
-        ]
-        win32_hide_widgets = [
-            "mouse_input_methods",
-            "keyboard_input_methods",
-            "win32_screencap_methods",
-        ]
-        self._toggle_children_visible(win32_widgets, visible)
-        self._toggle_children_visible(
-            win32_hide_widgets, (visible and self.show_hide_option)
-        )
-
-    def _toggle_gamepad_children_option(self, visible: bool):
-        """控制Gamepad子选项的隐藏和显示"""
-        gamepad_widgets = [
-            "gamepad_hwnd",
-            "gamepad_program_path",
-            "gamepad_program_params",
-            "gamepad_wait_time",
-            "gamepad_type",
-        ]
-        self._toggle_children_visible(gamepad_widgets, visible)
-
-    def _toggle_playcover_children_option(self, visible: bool):
-        """控制PlayCover子选项的隐藏和显示"""
-        playcover_widgets = [
-            "playcover_address",
-        ]
-        self._toggle_children_visible(playcover_widgets, visible)
-
-    def _toggle_wlroots_children_option(self, visible: bool):
-        wlroots_widgets = [
-            "wlroots_socket_path",
-        ]
-        self._toggle_children_visible(wlroots_widgets, visible)
-
-    def _toggle_custom_children_option(self, visible: bool):
-        """控制 Custom 控制器子选项的隐藏和显示"""
-        self._toggle_children_visible(["trust_custom_controller"], visible)
-
-    def _toggle_linux_children_option(self, visible: bool):
-        """控制 Linux 控制器子选项的隐藏和显示"""
-        linux_widgets = [
-            "linux_wlr_socket_path",
-            "linux_weston_socket_path",
-            "use_win32_vk_code",
-        ]
-        self._toggle_children_visible(linux_widgets, visible)
-
-    def _toggle_macos_children_option(self, visible: bool):
-        macos_widgets = [
-            "macos_window_id",
-            "macos_program_path",
-            "macos_program_params",
-            "macos_wait_time",
-        ]
-        macos_hide_widgets = [
-            "macos_screencap_methods",
-            "macos_input_methods",
-        ]
-        self._toggle_children_visible(macos_widgets, visible)
-        self._toggle_children_visible(
-            macos_hide_widgets, (visible and self.show_hide_option)
-        )
-
-    def _on_controller_type_changed(self, label: str):
-        """控制器类型变化时的处理函数"""
-        # 更新当前控制器信息变量
-        self.current_controller_label = label
-        self.current_controller_info = self.controller_type_mapping[label]
-        self.current_controller_name = self.current_controller_info["name"]
-        self.current_controller_type = self.current_controller_info["type"].lower()
-
-        ctrl_info = self.current_controller_info
-        new_type = self.current_controller_type
-
-        controller_name = ctrl_info["name"]
-        if not self.service_coordinator.options.update_controller_selection(
-            controller_name,
-            ctrl_info,
-        ):
-            logger.warning("控制器类型保存失败: %s", controller_name)
-            return
-        latest = self.service_coordinator.options.get_options()
-        self.current_config.clear()
-        self.current_config.update(latest)
-
-        # interface.json 新增字段：permission_required（需要管理员权限时显示红字提示）
-        self._update_admin_permission_hint(ctrl_info)
-
-        # 更换搜索设备类型（playcover 不显示搜索设备）
-        search_option: DeviceFinderWidget = self.resource_setting_widgets[
-            "search_combo"
-        ]
-        if new_type in ("playcover", "wlroots", "custom", "linux"):
-            # playcover / wlroots / custom / linux 不显示搜索设备
-            search_option.setVisible(False)
-            if "search_combo_label" in self.resource_setting_widgets:
-                self.resource_setting_widgets["search_combo_label"].setVisible(False)
-        else:
-            search_option.setVisible(True)
-            if "search_combo_label" in self.resource_setting_widgets:
-                self.resource_setting_widgets["search_combo_label"].setVisible(True)
-            # Gamepad 复用 Win32 的窗口查找逻辑，但它们仍是独立控制器（仅设备搜索复用）
-            search_option.change_controller_type(
-                "win32" if new_type == "gamepad" else new_type
-            )
-            if new_type in ("win32", "gamepad"):
-                if new_type == "win32":
-                    class_regex, window_regex = self._get_win32_regex_filters(
-                        ctrl_info["name"]
-                    )
-                else:
-                    class_regex, window_regex = self._get_gamepad_regex_filters(
-                        ctrl_info["name"]
-                    )
-                search_option.set_win32_filters(class_regex, window_regex)
-                search_option.set_macos_filters(None)
-            elif new_type == "macos":
-                search_option.set_win32_filters(None, None)
-                search_option.set_macos_filters(
-                    self._get_macos_title_regex(ctrl_info["name"])
-                )
-            else:
-                search_option.set_win32_filters(None, None)
-                search_option.set_macos_filters(None)
-
-        # 填充新的信息
-        self._fill_children_option(ctrl_info["name"])
-
-        # 更换控制器描述
-        ctrl_combox: ComboBox = self.resource_setting_widgets["ctrl_combo"]
-        apply_fluent_tooltip(ctrl_combox, ctrl_info["description"])
-
-        # 设置控制器描述到公告页面
-        if hasattr(self, "_set_description") and self._set_description:
-            description = ctrl_info.get("description", "")
-            self._set_description(description, has_options=True)
-
-        # 刷新资源下拉框（通过回调或直接调用）
-        callback = getattr(self, "_on_controller_changed_callback", None)
-        if callback:
-            # 检查是否在初始化阶段（_syncing 为 True 表示正在初始化）
-            is_initializing = self._syncing
-            # 如果回调支持 is_initializing 参数，传递它；否则只传递 label
-            import inspect
-
-            if len(inspect.signature(callback).parameters) > 1:
-                callback(label, is_initializing)
-            else:
-                callback(label)
-        elif hasattr(self, "_fill_resource_option"):
-            getattr(self, "_fill_resource_option")()
-
-        # 显示/隐藏对应的子选项
-        if new_type == "adb":
-            self._toggle_adb_children_option(True)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-        elif new_type == "win32":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(True)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-        elif new_type == "gamepad":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(True)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-        elif new_type == "playcover":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(True)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-        elif new_type == "wlroots":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(True)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-        elif new_type == "macos":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(True)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(False)
-        elif new_type == "custom":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(True)
-            self._toggle_linux_children_option(False)
-        elif new_type == "linux":
-            self._toggle_adb_children_option(False)
-            self._toggle_win32_children_option(False)
-            self._toggle_gamepad_children_option(False)
-            self._toggle_playcover_children_option(False)
-            self._toggle_wlroots_children_option(False)
-            self._toggle_macos_children_option(False)
-            self._toggle_custom_children_option(False)
-            self._toggle_linux_children_option(True)
-
-    def _on_search_combo_changed(self, device_name):
-        if self._syncing:
-            return
-        current_controller_name = self.current_config["controller_type"]
-        # 获取控制器类型
-        current_controller_type = None
-        for controller_info in self.controller_type_mapping.values():
-            if controller_info["name"] == current_controller_name:
-                current_controller_type = controller_info["type"].lower()
-                break
-        if not current_controller_type:
-            return
-        find_device_info = self.resource_setting_widgets[
-            "search_combo"
-        ].device_mapping.get(device_name)
-        if find_device_info is None:
-            return
-        device_info = dict(find_device_info)
-        controller_cfg = self.current_config.get(current_controller_name, {})
-        if not (
-            isinstance(controller_cfg, dict)
-            and controller_cfg.get("auto_fill_emulator_launch", False)
-        ):
-            device_info.pop("emulator_path", None)
-            device_info.pop("emulator_params", None)
-        if not self.service_coordinator.options.update_controller_device(
-            current_controller_name,
-            device_name,
-            device_info,
-        ):
-            logger.warning("控制器设备配置保存失败: %s", device_name)
-            return
-        latest = self.service_coordinator.options.get_options()
-        self.current_config.clear()
-        self.current_config.update(latest)
-        self._fill_children_option(current_controller_name)
-
-    def _toggle_children_visible(self, option_list: list, visible: bool):
+    def _toggle_children_visible(self, option_list, visible: bool):
         for widget_name in option_list:
             # 显示/隐藏标签和控件
             for suffix in ["_label", ""]:
                 full_name = f"{widget_name}{suffix}"
                 if full_name in self.resource_setting_widgets:
                     self.resource_setting_widgets[full_name].setVisible(visible)
-
-    def _clear_options(self):
-        """清空选项区域"""
-        # 在清理之前，先断开所有信号连接，避免在清理过程中触发信号导致 InfoBar 显示问题
-        if "search_combo" in self.resource_setting_widgets:
-            search_option = self.resource_setting_widgets.get("search_combo")
-            if search_option and hasattr(search_option, "no_device_found"):
-                try:
-                    import warnings
-
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore", RuntimeWarning)
-                        search_option.no_device_found.disconnect(
-                            self._on_no_device_found
-                        )
-                except (RuntimeError, TypeError):
-                    pass
-                except Exception:
-                    pass
-
-        # 从布局中移除所有控件
-        widgets_to_remove = list(self.resource_setting_widgets.values())
-
-        # 遍历布局，找到并移除这些控件
-        if hasattr(self, "parent_layout"):
-            items_to_remove = []
-            for i in range(self.parent_layout.count()):
-                item = self.parent_layout.itemAt(i)
-                if item and item.widget() and item.widget() in widgets_to_remove:
-                    items_to_remove.append(i)
-
-            # 从后往前移除，避免索引问题
-            for i in reversed(items_to_remove):
-                item = self.parent_layout.takeAt(i)
-                if item and item.widget():
-                    widget = item.widget()
-                    if widget:
-                        widget.hide()
-                        widget.setParent(None)
-                        widget.deleteLater()
-
-        # 清理字典
-        self.resource_setting_widgets.clear()
-        self.current_controller_type = None

@@ -5,7 +5,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_ROOT = PROJECT_ROOT / "app"
-VIEW_ROOT = PROJECT_ROOT / "app" / "view"
+UI_ROOTS = [APP_ROOT / name for name in ("view", "widget", "presentation")]
 COORDINATOR_PATH = PROJECT_ROOT / "app" / "desktop" / "coordinator.py"
 
 
@@ -30,6 +30,8 @@ class ViewCoreSignalBoundaryTests(unittest.TestCase):
         violations: list[str] = []
 
         for file_path in APP_ROOT.rglob("*.py"):
+            if file_path.name == "app_rc.py":
+                continue
             source = file_path.read_text(encoding="utf-8-sig")
             for name in forbidden_names:
                 if name in source:
@@ -41,7 +43,7 @@ class ViewCoreSignalBoundaryTests(unittest.TestCase):
     def test_view_does_not_access_core_signal_bus(self):
         violations: list[str] = []
 
-        for file_path in VIEW_ROOT.rglob("*.py"):
+        for file_path in (path for root in UI_ROOTS for path in root.rglob("*.py")):
             source = file_path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(file_path))
             relative_path = file_path.relative_to(PROJECT_ROOT).as_posix()
@@ -125,7 +127,7 @@ class ViewCoreSignalBoundaryTests(unittest.TestCase):
                 if owner.endswith((".task_option", ".current_options")):
                     violations.append(f"{relative_path}:{target.lineno}: {owner}[...]")
 
-        for file_path in VIEW_ROOT.rglob("*.py"):
+        for file_path in (path for root in UI_ROOTS for path in root.rglob("*.py")):
             source = file_path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(file_path))
             relative_path = file_path.relative_to(PROJECT_ROOT).as_posix()

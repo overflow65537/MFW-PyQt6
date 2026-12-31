@@ -1,12 +1,9 @@
-import inspect
-import re
 import unittest
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_, _RESOURCE_, POST_ACTION
-from app.desktop.coordinator import _CoreUiSignalBridge, ServiceCoordinator
+from app.desktop.coordinator import _CoreUiSignalBridge
 from app.core.item import TaskItem
 from app.desktop.signals import EditorSignals, ViewSignalBus
 from app.desktop.option_service import OptionService
@@ -20,23 +17,20 @@ class CoreUiSignalBridgeTests(unittest.TestCase):
     def setUp(self):
         self.core_signals = EditorSignals()
         self.view_signals = ViewSignalBus()
-        self.bridge = _CoreUiSignalBridge(self.view_signals)
+        self.current = (1, "first")
+        self.bridge = _CoreUiSignalBridge(self.view_signals, lambda: self.current)
 
         self.core_signals.config_changed.connect(
             self.bridge.forward_config_changed,
-            Qt.ConnectionType.QueuedConnection,
         )
         self.core_signals.options_loaded.connect(
             self.bridge.forward_options_loaded,
-            Qt.ConnectionType.QueuedConnection,
         )
         self.core_signals.option_updated.connect(
             self.bridge.forward_option_updated,
-            Qt.ConnectionType.QueuedConnection,
         )
         self.core_signals.task_updated.connect(
             self.bridge.forward_task_updated,
-            Qt.ConnectionType.QueuedConnection,
         )
 
     def test_domain_events_are_forwarded_once_with_payload_unchanged(self):
@@ -62,20 +56,18 @@ class CoreUiSignalBridgeTests(unittest.TestCase):
         self.assertEqual([payload], option_payloads)
         self.assertEqual([task], modified_tasks)
 
-    def test_coordinator_wires_each_core_event_with_queued_connection(self):
-        source = inspect.getsource(ServiceCoordinator._connect_signals)
-        forwarders = {
-            "config_changed": "forward_config_changed",
-            "options_loaded": "forward_options_loaded",
-            "option_updated": "forward_option_updated",
-            "task_updated": "forward_task_updated",
-        }
-        for signal_name, forwarder_name in forwarders.items():
-            pattern = (
-                rf"_core_signals\.{signal_name}\.connect\("
-                rf".*?{forwarder_name}.*?Qt\.ConnectionType\.QueuedConnection"
-            )
-            self.assertRegex(source, re.compile(pattern, re.DOTALL))
+    def test_binding_is_captured_before_queued_delivery(self):
+        received = []
+        self.view_signals.config_changed.connect(received.append)
+        self.view_signals.options_loaded.connect(lambda: received.append("form"))
+        self.core_signals.config_changed.emit("A")
+        self.assertEqual([], received)
+        self.current = (2, "first")
+        self.core_signals.config_changed.emit("B")
+        self.core_signals.options_loaded.emit()
+        self.current = (2, "second")
+        self.app.processEvents()
+        self.assertEqual(["B"], received)
 
 
 class _FakeTaskService:
@@ -120,8 +112,8 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
         self.assertEqual(1, task_service.update_calls)
         self.assertEqual(1, task_service.refresh_calls)
-        self.assertEqual("demo", resource_task.task_option["resource"])
-        self.assertNotIn("gpu", resource_task.task_option)
+        self.assertEqual("demo", task_service.resource_task.task_option["resource"])
+        self.assertNotIn("gpu", task_service.resource_task.task_option)
         self.assertEqual([{"resource": "demo"}], received)
 
     def test_resource_options_preserve_inactive_values_as_hidden(self):
@@ -145,7 +137,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
         self.assertTrue(service.update_resource_options({"mode": "new"}, ["mode"]))
 
-        stored = resource_task.task_option["resource_options"]
+        stored = task_service.resource_task.task_option["resource_options"]
         self.assertEqual("new", stored["mode"])
         self.assertEqual({"value": "kept", "hidden": True}, stored["legacy"])
         self.assertEqual([{"mode": "new"}], received)
@@ -172,6 +164,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
             def update_task(self, task: TaskItem) -> bool:
                 self.update_calls += 1
+                self.saved = task
                 return True
 
             def refresh_hidden_flags(self):
@@ -196,7 +189,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
                 "gpu": 2,
                 "demo": {"address": "127.0.0.1"},
             },
-            controller_task.task_option,
+            task_service.saved.task_option,
         )
         self.assertEqual(
             [{"gpu": 2, "demo": {"address": "127.0.0.1"}}],
@@ -222,6 +215,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
             def update_task(self, task: TaskItem) -> bool:
                 self.update_calls += 1
+                self.saved = task
                 return True
 
         task_service = _ControllerTaskService()
@@ -240,7 +234,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
         )
 
         self.assertEqual(1, task_service.update_calls)
-        self.assertEqual({"wait_time": 0}, controller_task.task_option["demo"])
+        self.assertEqual({"wait_time": 0}, task_service.saved.task_option["demo"])
         self.assertEqual([{"demo": {"wait_time": 0}}], received)
 
     def test_post_action_is_normalized_and_persisted_once(self):
@@ -262,6 +256,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
 
             def update_task(self, task: TaskItem) -> bool:
                 self.update_calls += 1
+                self.saved = task
                 return True
 
         task_service = _PostTaskService()
@@ -283,7 +278,7 @@ class OptionServiceDomainEventTests(unittest.TestCase):
         )
 
         self.assertEqual(1, task_service.update_calls)
-        state = post_task.task_option["post_action"]
+        state = task_service.saved.task_option["post_action"]
         self.assertTrue(state["shutdown"])
         self.assertFalse(state["run_other"])
         self.assertEqual("", state["target_config"])

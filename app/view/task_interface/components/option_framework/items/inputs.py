@@ -5,6 +5,7 @@ Inputs 选项项
 import re
 from typing import Any, Dict, Optional
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QVBoxLayout
 from qfluentwidgets import LineEdit
 
@@ -152,25 +153,14 @@ class InputsOptionItem(OptionItemBase):
                 for input_name, input_value in lineedit_value.items():
                     if input_name in self.control_widget:
                         widget = self.control_widget[input_name]
-                        widget.blockSignals(True)
-                        try:
+                        with QSignalBlocker(widget):
                             write_option_input(widget, input_value)
                             if isinstance(self.current_value, dict):
                                 self.current_value[input_name] = str(input_value)
-                        finally:
-                            widget.blockSignals(False)
             else:
                 logger.warning(f"inputs 类型期望字典值，收到: {type(lineedit_value)}")
         else:
             logger.warning("inputs 类型的控件未准备好，无法设置值")
-
-    def get_option(self) -> Dict[str, Any]:
-        """获取当前选项的配置"""
-        return {"value": self.current_value}
-
-    def get_simple_option(self) -> Any:
-        """获取简单的选项值"""
-        return self.current_value
 
 
 __all__ = ["InputsOptionItem"]

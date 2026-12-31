@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.desktop.contracts import RuntimeSnapshot, StartResult
 from app.desktop.instances import InstanceManager
 from app.desktop.runtime_context import RuntimeContext
 from app.desktop.signals import RuntimeSignals
@@ -19,80 +20,108 @@ class Preview:
 
 class RuntimeFacade:
     def __init__(
-        self, context_provider: Callable[[], RuntimeContext], manager: InstanceManager
+        self,
+        context_provider: Callable[[], RuntimeContext],
+        manager: InstanceManager,
+        *,
+        manual_check: Callable | None = None,
     ):
         self._context_provider = context_provider
         self._manager = manager
-
-    @property
-    def context(self) -> RuntimeContext:
-        return self._context_provider()
+        self._manual_check = manual_check
 
     @property
     def config_id(self) -> str:
-        return self.context.config_id
+        return self._context_provider().config_id
 
     @property
     def events(self) -> RuntimeSignals:
-        return self.context.events
+        return self._context_provider().events
 
     @property
     def logs(self):
-        return self.context.logs
+        return self._context_provider().logs
 
     @property
     def monitor(self):
-        return self.context.monitor
+        return self._context_provider().monitor
 
     def preview(self):
-        context = self.context
+        context = self._context_provider()
         return Preview(context.subscribe, context.unsubscribe, context.core.click)
 
     def set_preview_fps(self, fps: int) -> None:
         self._manager.set_preview_fps(fps)
 
-    def clear_logs(self) -> None:
-        self.logs.clear()
-
     @property
     def is_running(self) -> bool:
-        return self.context.is_running
-
-    @property
-    def current_running_task_id(self) -> str | None:
-        return self.context.current_task
+        return self._context_provider().is_running
 
     def task_status(self, task_id: str) -> str | None:
-        return self.context.statuses.get(task_id)
+        return self._context_provider().statuses.get(task_id)
 
-    def run(
+    def snapshot(self) -> RuntimeSnapshot:
+        return self._manager.snapshot(self.config_id)
+
+    def can_change_modes(self) -> bool:
+        return self._manager.can_change_modes()
+
+    def set_multi_instance(self, enabled: bool) -> bool:
+        return self._manager.set_multi_instance(enabled)
+
+    def request_start(
         self,
+        config_id: str,
         task_id: str | None = None,
         *,
         start_task_id: str | None = None,
         clear_logs: bool = False,
+        target=None,
     ):
-        return self._manager.start(
-            self.config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
+        rejection = self._check_manual(config_id, task_id or start_task_id, target)
+        if rejection is not None:
+
+            async def rejected():
+                return rejection
+
+            return rejected()
+        return self._manager.start_result(
+            config_id, task_id, start_task_id=start_task_id, clear_logs=clear_logs
         )
 
-    def restart(self):
+    def _check_manual(self, key, task_id=None, target=None):
+        if not key or key != self.config_id:
+            return StartResult(key, False, "missing")
+        if self._manual_check:
+            return self._manual_check(key, task_id, target)
+        return None
+
+    def restart(self, target):
         """Restart only the run selected at click time, after its cleanup finishes."""
-        context = self.context
+        context = self._context_provider()
         run = context.run_task
+        rejection = self._check_manual(target.config_id, target=target)
 
         async def restart_selected():
+            if rejection is not None:
+                return rejection
+            if context.retired or self._manager.closing:
+                return StartResult(
+                    context.config_id,
+                    False,
+                    "missing" if context.retired else "closing",
+                )
             if run is not None and context.run_task is run:
                 await context.stop(manual=True)
                 await asyncio.shield(run)
-            if context.retired or context.is_running:
-                return False
-            return await self._manager.start(context.config_id)
+            if context.retired:
+                return StartResult(context.config_id, False, "missing")
+            return await self._manager.start_result(context.config_id)
 
         return restart_selected()
 
     def stop(self, *, manual: bool = True):
-        context = self.context
+        context = self._context_provider()
         run = context.run_task
 
         async def stop_selected():
@@ -111,5 +140,9 @@ class RuntimeFacade:
     @staticmethod
     def stop_notification_thread(timeout_ms: int = 5000):
         if send_thread.isRunning():
-            send_thread.wait_until_idle(timeout_ms / 1000)
-            send_thread.stop(timeout_ms)
+            while send_thread.isRunning() and not send_thread.wait_until_idle(
+                timeout_ms / 1000
+            ):
+                continue
+            while not send_thread.stop(timeout_ms):
+                continue

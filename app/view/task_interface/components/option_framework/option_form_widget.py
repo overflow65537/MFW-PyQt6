@@ -3,6 +3,11 @@
 从 form_structure 生成选项表单，包含多个选项项组件
 """
 import warnings
+from copy import deepcopy
+
+from PySide6.QtCore import QSignalBlocker
+
+from app.desktop.contracts import FormField
 from typing import Dict, Any, Optional, TYPE_CHECKING
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from app.utils.logger import logger
@@ -49,7 +54,7 @@ class OptionFormWidget(QWidget):
         self.form_structure = form_structure
         
         # 清空现有的选项项
-        self._clear_options()
+        self.clear()
         
         # 遍历表单结构，创建选项项
         for key, item_config in form_structure.items():
@@ -81,7 +86,7 @@ class OptionFormWidget(QWidget):
         if config:
             self.apply_config(config)
     
-    def _clear_options(self):
+    def clear(self):
         """清空所有选项项"""
         # 先断开所有信号连接，防止在清理过程中触发不必要的信号
         for option_item in list(self.option_items.values()):
@@ -258,28 +263,39 @@ class OptionFormWidget(QWidget):
                 elif not isinstance(payload, dict) or child.config_type in ("input", "inputs"):
                     child.set_value(payload)
 
-    def get_options(self) -> Dict[str, Any]:
-        """
-        获取当前所有选项的配置（递归获取子选项）
-        
-        :return: 选项配置字典
-        """
-        result = {}
-        
-        for key, option_item in self.option_items.items():
-            result[key] = option_item.get_option()
-        
-        return result
-    
-    def get_simple_options(self) -> Dict[str, Any]:
-        """
-        获取简单的选项值（不包含嵌套的 branches 结构）
-        
-        :return: 选项值字典
-        """
-        result = {}
-        
-        for key, option_item in self.option_items.items():
-            result[key] = option_item.get_simple_option()
-        
-        return result
+    def bind_fields(self, submit, *, area="task"):
+        """Bind after initial fill. Each signal reports only its own changed input."""
+        def bind(item, path):
+            previous = deepcopy(item.current_value)
+            kind = item.config_type
+            secrets = {v.get("name", path[-1]) for v in item.config.get("inputs", []) if v.get("password")}
+
+            def changed(_key, value):
+                nonlocal previous
+                if isinstance(value, dict):
+                    for name, text in value.items():
+                        if name in previous and previous[name] == text:
+                            continue
+                        field = FormField(path, name, kind, name in secrets, area)
+                        if submit(field, text) or kind in ("input", "inputs"):
+                            previous[name] = text
+                        else:
+                            with QSignalBlocker(item):
+                                item.set_value(deepcopy(previous))
+                    return
+                if value == previous and type(value) is type(previous):
+                    return
+                field = FormField(path, kind=kind, area=area)
+                if submit(field, value) or kind == "input":
+                    previous = deepcopy(value)
+                else:
+                    with QSignalBlocker(item):
+                        item.set_value(deepcopy(previous))
+
+            item.option_changed.connect(changed)
+            for key, child in item.child_options.items():
+                case = item.get_option_value_for_child_key(key)
+                bind(child, (*path, case, child.config["name"]))
+
+        for key, item in self.option_items.items():
+            bind(item, (key,))

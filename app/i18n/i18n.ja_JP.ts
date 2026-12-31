@@ -443,6 +443,11 @@ You downloaded the single UI, please download the resource file from the corresp
             <source>An unexpected error occurred: {}</source>
             <translation>予期しないエラーが発生しました: {}</translation>
         </message>
+        <message>
+            <location filename="../view/bundle_interface/add_bundle.py" line="125" />
+            <source>Importing...</source>
+            <translation>インポート中…</translation>
+        </message>
     </context>
     <context>
         <name>AddConfigDialog</name>
@@ -843,6 +848,11 @@ You downloaded the single UI, please download the resource file from the corresp
             <source>Test Text</source>
             <translation>テストテキスト</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/widget/notice_type.py" line="63" />
+            <source>Unable to start notification test.</source>
+            <translation>通知テストを開始できませんでした</translation>
+        </message>
     </context>
     <context>
         <name>BaseUpdate</name>
@@ -1180,6 +1190,11 @@ The following configurations using this bundle will also be deleted:
             <source>An error occurred while deleting bundle: {}</source>
             <translation>バンドル削除中にエラーが発生しました: {}</translation>
         </message>
+        <message>
+            <location filename="../view/bundle_interface/details.py" line="181" />
+            <source>The resource is in use. Please try again later.</source>
+            <translation>リソースは使用中です。後でもう一度お試しください</translation>
+        </message>
     </context>
     <context>
         <name>BundleListItem</name>
@@ -1197,6 +1212,12 @@ The following configurations using this bundle will also be deleted:
             <location filename="../view/bundle_interface/bundle_interface.py" line="153" />
             <source>Latest version: {}</source>
             <translation>最新バージョン: {}</translation>
+        </message>
+        <message>
+            <location filename="../view/bundle_interface/rows.py" line="91" />
+            <location filename="../view/bundle_interface/rows.py" line="115" />
+            <source>Update bundle</source>
+            <translation>バンドルを更新</translation>
         </message>
     </context>
     <context>
@@ -1319,6 +1340,16 @@ The following configurations using this bundle will also be deleted:
             <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="268" />
             <source>Cannot delete the last configuration!</source>
             <translation>最後の設定は削除できません！</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="239" />
+            <source>Failed to delete configuration</source>
+            <translation>設定を削除できませんでした</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="195" />
+            <source>Failed to create configuration</source>
+            <translation>設定を作成できませんでした</translation>
         </message>
     </context>
     <context>
@@ -2008,7 +2039,7 @@ Admin rights: Not required.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="691" />
-            <source>FrameWork Version</source>
+            <source>Framework Version</source>
             <translation>フレームワーク バージョン</translation>
         </message>
         <message>
@@ -2038,7 +2069,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="612" />
-            <source>Task</source>
+            <source>Tasks</source>
             <translation>タスク</translation>
         </message>
         <message>
@@ -2073,7 +2104,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/dashboard_interface/dashboard_interface.py" line="636" />
-            <source>Setting</source>
+            <source>Settings</source>
             <translation>設定</translation>
         </message>
         <message>
@@ -2458,7 +2489,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
         </message>
         <message>
             <location filename="../view/task_interface/components/logoutput_widget.py" line="317" />
-            <source>generate log zip</source>
+            <source>Export logs</source>
             <translation>ログZIPを生成</translation>
         </message>
         <message>
@@ -2801,6 +2832,16 @@ Supported controllers in the current resource: {controllers}</source>
             <source>Settings page is not ready, cannot apply update</source>
             <translation>設定ページの準備ができていないため、更新を適用できません</translation>
         </message>
+        <message>
+            <location filename="../view/main_window/main_window.py" line="167" />
+            <source>Could not register global shortcuts. Check permissions and key combinations.</source>
+            <translation>グローバルショートカットを登録できませんでした。権限とキーの組み合わせを確認してください</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/main_window.py" line="306" />
+            <source>MFW-ChainFlow Assistant</source>
+            <translation>MFW-ChainFlow アシスタント</translation>
+        </message>
     </context>
     <context>
         <name>MirrorCdkLineEditCard</name>
@@ -2994,6 +3035,12 @@ Supported controllers in the current resource: {controllers}</source>
             <source>Failed to stop monitoring: </source>
             <translation type="vanished">監視の停止に失敗しました: </translation>
         </message>
+        <message>
+            <location filename="../view/monitor_interface/monitor_interface.py" line="581" />
+            <location filename="../view/monitor_interface/monitor_interface.py" line="591" />
+            <source>FPS</source>
+            <translation>FPS</translation>
+        </message>
     </context>
     <context>
         <name>MonitorWidget</name>
@@ -3118,6 +3165,11 @@ interface.nameフィールドがmulti_config.jsonのバンドルキーと一致�
             <location filename="../widget/notice_message.py" line="84" />
             <source>Confirm</source>
             <translation>確認</translation>
+        </message>
+        <message>
+            <location filename="../widget/notice_message.py" line="118" />
+            <source>No information available</source>
+            <translation>利用可能な情報はありません</translation>
         </message>
     </context>
     <context>
@@ -3535,6 +3587,11 @@ interface.nameフィールドがmulti_config.jsonのバンドルキーと一致�
             <source>GitHub</source>
             <translation>GitHub</translation>
         </message>
+        <message>
+            <location filename="../widget/resource_run_confirm_dialog.py" line="52" />
+            <source>Configuration</source>
+            <translation>設定</translation>
+        </message>
     </context>
     <context>
         <name>ResourceSettingMixin</name>
@@ -3928,6 +3985,111 @@ interface.nameフィールドがmulti_config.jsonのバンドルキーと一致�
             <source>Schedule saved.</source>
             <translation>スケジュールを保存しました。</translation>
         </message>
+        <message>
+            <location filename="../presentation/schedule.py" line="105" />
+            <source>Please check the schedule interval.</source>
+            <translation>実行間隔を確認してください</translation>
+        </message>
+        <message>
+            <location filename="../presentation/schedule.py" line="97" />
+            <source>Please choose a valid day for this month.</source>
+            <translation>選択した月に存在する日を指定してください</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="155" />
+            <source>If MFW is open, scheduled runs are skipped by default. Reuse existing process sends the request to the open instance. Force start can stop running tasks.</source>
+            <translation>MFW が起動中の場合、既定では今回の実行をスキップします。「既存のプロセスを再利用」で起動中の MFW に実行を依頼できます。「強制開始」は実行中のタスクを停止する場合があります。</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="144" />
+            <source>Windows Task Scheduler can start MFW when it is closed.</source>
+            <translation>MFW を閉じていても、Windows タスク スケジューラが起動します。</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="148" />
+            <source>Your crontab can start MFW when it is closed.</source>
+            <translation>MFW を閉じていても、現在のユーザーの crontab が起動します。</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="152" />
+            <source>System scheduling is unavailable.</source>
+            <translation>システムのスケジューラを使用できません</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="406" />
+            <source>January</source>
+            <translation>1月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="407" />
+            <source>February</source>
+            <translation>2月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="408" />
+            <source>March</source>
+            <translation>3月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="409" />
+            <source>April</source>
+            <translation>4月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="410" />
+            <source>May</source>
+            <translation>5月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="411" />
+            <source>June</source>
+            <translation>6月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="412" />
+            <source>July</source>
+            <translation>7月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="413" />
+            <source>August</source>
+            <translation>8月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="414" />
+            <source>September</source>
+            <translation>9月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="415" />
+            <source>October</source>
+            <translation>10月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="416" />
+            <source>November</source>
+            <translation>11月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/form.py" line="417" />
+            <source>December</source>
+            <translation>12月</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/schedule_interface.py" line="53" />
+            <source>Waiting for the system scheduler…</source>
+            <translation>システムのスケジューラの応答を待っています…</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/schedule_interface.py" line="54" />
+            <source>Reload schedules</source>
+            <translation>スケジュールを再読み込み</translation>
+        </message>
+        <message>
+            <location filename="../view/schedule_interface/schedule_interface.py" line="78" />
+            <source>Please choose a valid date and time.</source>
+            <translation>有効な日時を選択してください</translation>
+        </message>
     </context>
     <context>
         <name>ScheduleService</name>
@@ -4166,6 +4328,33 @@ interface.nameフィールドがmulti_config.jsonのバンドルキーと一致�
         <message>
             <source>Schedule: {name} failed: {error}</source>
             <translation type="vanished">スケジュール: {name} が失敗しました: {error}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="283" />
+            <location filename="../desktop/schedule_service.py" line="446" />
+            <source>System scheduling is unavailable.</source>
+            <translation>システムのスケジューラを使用できません</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="450" />
+            <location filename="../desktop/schedule_service.py" line="499" />
+            <source>No future dates match this schedule.</source>
+            <translation>このスケジュールに該当する今後の実行日時がありません</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="311" />
+            <source>The system scheduler did not complete the operation.</source>
+            <translation>システムのスケジューラが操作を完了できませんでした</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="479" />
+            <source>Could not delete schedule {name}.</source>
+            <translation>スケジュール「{name}」を削除できませんでした</translation>
+        </message>
+        <message>
+            <location filename="../desktop/schedule_service.py" line="504" />
+            <source>Could not change schedule {name}.</source>
+            <translation>スケジュール「{name}」を変更できませんでした</translation>
         </message>
     </context>
     <context>
@@ -5242,6 +5431,27 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <source>Preview frames per second shared by all views of this device.</source>
             <translation>このデバイスのすべてのプレビューで同じフレームレートを使用します。</translation>
         </message>
+        <message>
+            <location filename="../view/setting_interface/compatibility.py" line="160" />
+            <location filename="../view/setting_interface/compatibility.py" line="168" />
+            <source>Please stop all tasks first.</source>
+            <translation>先にすべてのタスクを停止してください</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/shortcuts.py" line="101" />
+            <source>Shortcut unavailable or already in use. The previous shortcut was kept.</source>
+            <translation>ショートカットが無効または使用中のため、以前の設定を維持しました</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/shortcuts.py" line="105" />
+            <source>Could not save the shortcut. The previous shortcut was kept.</source>
+            <translation>ショートカットを保存できなかったため、以前の設定を維持しました</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/update_header.py" line="603" />
+            <source>User cancelled</source>
+            <translation>ユーザーがキャンセルしました</translation>
+        </message>
     </context>
     <context>
         <name>RunRuleConfigWidget</name>
@@ -5712,6 +5922,36 @@ You can copy the detailed stack trace below and report it to the developer.</sou
 
 詳細なスタックトレースを以下からコピーして、開発者に報告できます。</translation>
         </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="433" />
+            <source>Closing</source>
+            <translation>終了中</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="434" />
+            <source>Waiting for the running instance to stop its tasks...</source>
+            <translation>起動中のプロセスがタスクを停止するのを待っています…</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="559" />
+            <source>Run python main.py --help or MFW.exe --help for details.</source>
+            <translation>詳細は python main.py --help または MFW.exe --help で確認できます。</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="560" />
+            <source>In packaged builds, use --config-id instead of -c.</source>
+            <translation>パッケージ版では -c の代わりに --config-id を指定してください。</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="564" />
+            <source>Deprecated startup arguments</source>
+            <translation>廃止予定の起動引数</translation>
+        </message>
+        <message>
+            <location filename="../utils/startup_dialog.py" line="565" />
+            <source>MFW will continue starting. Use the following arguments next time.</source>
+            <translation>MFW の起動を続行します。次回からは以下の引数を使用してください。</translation>
+        </message>
     </context>
     <context>
         <name>TaskDragListWidget</name>
@@ -5719,6 +5959,16 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../view/task_interface/components/list_widget.py" line="720" />
             <source>Base tasks (Resource, Post-Task) cannot be deleted (ID: {id})</source>
             <translation>ベースタスク（リソース、ポストタスク）は削除できません（ID: {id}）</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="625" />
+            <source>Failed to delete task</source>
+            <translation>タスクを削除できませんでした</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="860" />
+            <source>Failed to save task selection</source>
+            <translation>タスクの選択状態を保存できませんでした</translation>
         </message>
     </context>
     <context>
@@ -6606,6 +6856,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Execution aborted</source>
             <translation>実行を中止しました</translation>
         </message>
+        <message>
+            <location filename="../desktop/runtime_context.py" line="480" />
+            <source>Cleanup failed. Restart the application to use this configuration again.</source>
+            <translation>終了処理に失敗しました。この設定を再度使うにはアプリを再起動してください</translation>
+        </message>
     </context>
     <context>
         <name>TaskInterface</name>
@@ -6633,6 +6888,46 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../view/task_interface/task_interface_logic.py" line="131" />
             <source>Stop</source>
             <translation>停止</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="86" />
+            <source>Failed to start task flow</source>
+            <translation>タスクフローの開始に失敗しました</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="69" />
+            <source>Cleanup failed. Restart the application to use this configuration again.</source>
+            <translation>終了処理に失敗しました。この設定を再度使うにはアプリを再起動してください</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="73" />
+            <source>Stop the running configuration first.</source>
+            <translation>先に実行中の設定を停止してください</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="75" />
+            <source>Task not found</source>
+            <translation>タスクが見つかりません</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="77" />
+            <source>Configuration not found</source>
+            <translation>設定が見つかりません</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="79" />
+            <source>Task flow is already running</source>
+            <translation>タスクフローは既に実行中です</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="81" />
+            <source>The application is closing.</source>
+            <translation>アプリを終了しています</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/task_interface_logic.py" line="83" />
+            <source>Resources are being migrated.</source>
+            <translation>リソースを移行中です</translation>
         </message>
     </context>
     <context>
@@ -6758,6 +7053,11 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Base tasks (Resource, Post-Task) cannot be deleted (ID: {id})</source>
             <translation>基本タスク（リソース、後処理）は削除できません（ID: {id}）</translation>
         </message>
+        <message>
+            <location filename="../view/task_interface/components/list_tool_bar_widget.py" line="308" />
+            <source>Failed to add tasks</source>
+            <translation>タスクを追加できませんでした</translation>
+        </message>
     </context>
     <context>
         <name>Update</name>
@@ -6839,6 +7139,26 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../utils/update.py" line="2461" />
             <source>GitHub update check failed</source>
             <translation>GitHub アップデートチェックに失敗しました</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1973" />
+            <source>User cancelled</source>
+            <translation>ユーザーがキャンセルしました</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1035" />
+            <source>Local update package ready</source>
+            <translation>ローカル更新パッケージの準備が完了しました</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1994" />
+            <source>Recovery incomplete. Original files saved in {path}</source>
+            <translation>復元が完了していません。元のファイルは {path} に保存されています</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="1016" />
+            <source>Failed to prepare local update package: {}</source>
+            <translation>ローカル更新パッケージの準備に失敗しました：{}</translation>
         </message>
     </context>
     <context>
@@ -7033,6 +7353,746 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../view/task_interface/components/option_framework/items/switch.py" line="57" />
             <source>No</source>
             <translation>いいえ</translation>
+        </message>
+    </context>
+    <context>
+        <name>BundleCatalog</name>
+        <message>
+            <location filename="../desktop/bundles.py" line="140" />
+            <source>Enable multi-resource adaptation first.</source>
+            <translation>先にマルチリソース適応を有効にしてください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="146" />
+            <location filename="../desktop/bundles.py" line="231" />
+            <source>The resource is in use. Please try again later.</source>
+            <translation>リソースは使用中です。後でもう一度お試しください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="197" />
+            <source>Please select interface.json or interface.jsonc file</source>
+            <translation>interface.jsonまたはinterface.jsoncファイルを選択してください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="201" />
+            <source>Select interface.jsonc when both Interface files are present.</source>
+            <translation>両方の Interface ファイルがある場合は interface.jsonc を選択してください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="207" />
+            <source>A resource import is already in progress.</source>
+            <translation>別のバンドルをインポート中です</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="245" />
+            <location filename="../desktop/bundles.py" line="262" />
+            <source>Import cancelled.</source>
+            <translation>インポートをキャンセルしました</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="155" />
+            <location filename="../desktop/bundles.py" line="247" />
+            <source>The configuration list has changed.</source>
+            <translation>設定の一覧が変更されました</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="281" />
+            <source>The resource and destination folders overlap.</source>
+            <translation>リソースと保存先のフォルダーが重複しています</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="161" />
+            <source>Unable to check the configurations for this bundle.</source>
+            <translation>このバンドルに関連する設定を確認できませんでした</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="177" />
+            <source>The bundle or its configurations have changed. Please confirm again.</source>
+            <translation>バンドルまたは関連する設定が変更されました。もう一度確認してください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="183" />
+            <source>Cannot remove this bundle. Keep at least one valid configuration.</source>
+            <translation>このバンドルは削除できません。有効な設定を少なくとも 1 件残してください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="250" />
+            <source>Bundle name already exists</source>
+            <translation>バンドル名は既に存在します</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="253" />
+            <source>This directory is already registered.</source>
+            <translation>このフォルダーは登録済みです</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="297" />
+            <source>The resource changed during import.</source>
+            <translation>インポート中にリソースが変更されました</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="256" />
+            <source>Bundle destination already exists: {}</source>
+            <translation>バンドルの保存先 {} は既に存在します</translation>
+        </message>
+        <message>
+            <location filename="../desktop/bundles.py" line="304" />
+            <source>Failed to update bundle path</source>
+            <translation>バンドルパスの更新に失敗しました</translation>
+        </message>
+    </context>
+    <context>
+        <name>ConfigService</name>
+        <message>
+            <location filename="../desktop/config_service.py" line="309" />
+            <source>An unused configuration file remains at {0}</source>
+            <translation>未使用の設定ファイルが {0} に残っています</translation>
+        </message>
+        <message>
+            <location filename="../desktop/config_service.py" line="249" />
+            <source>Could not restore the configuration index. Editing has been disabled. Restart the application.</source>
+            <translation>設定の一覧を復元できなかったため、編集を無効にしました。アプリを再起動してください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/coordinator.py" line="305" />
+            <source>Stop all tasks, previews and updates before migrating resources.</source>
+            <translation>リソースの移行前にすべてのタスク、プレビュー、更新を停止してください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/coordinator.py" line="555" />
+            <source>Could not activate the new configuration.</source>
+            <translation>新しい設定に切り替えられませんでした</translation>
+        </message>
+        <message>
+            <location filename="../desktop/coordinator.py" line="315" />
+            <source>Resource migration failed: {}</source>
+            <translation>リソースを移行できませんでした（{}）</translation>
+        </message>
+    </context>
+    <context>
+        <name>FormEdits</name>
+        <message>
+            <location filename="../desktop/form_edits.py" line="207" />
+            <source>Could not save {0}. Check this field before starting.</source>
+            <translation>「{0}」を保存できませんでした。開始前にこの項目を確認してください</translation>
+        </message>
+    </context>
+    <context>
+        <name>StartupFlow</name>
+        <message>
+            <location filename="../desktop/startup.py" line="186" />
+            <source>Update is already running</source>
+            <translation>更新は既に実行中です</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="176" />
+            <location filename="../desktop/startup.py" line="193" />
+            <source>Update package not found, please try updating again.</source>
+            <translation>更新パッケージが見つかりません。再度更新をお試しください。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="114" />
+            <source>Unable to activate configuration: {}</source>
+            <translation>設定「{}」を有効にできませんでした</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="227" />
+            <source>The pending update package has changed. Please try again.</source>
+            <translation>インストール待ちの更新パッケージが変更されました。もう一度お試しください</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="235" />
+            <source>Failed to start updater: {}</source>
+            <translation>アップデータの起動に失敗しました: {}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/startup.py" line="278" />
+            <source>Could not start {}: {}</source>
+            <translation>「{}」を開始できませんでした（{}）</translation>
+        </message>
+    </context>
+    <context>
+        <name>_Operation</name>
+        <message>
+            <location filename="../desktop/updates.py" line="112" />
+            <source>Update ended without a result</source>
+            <translation>更新が終了しましたが、結果を取得できませんでした</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateService</name>
+        <message>
+            <location filename="../desktop/updates.py" line="242" />
+            <source>Update is already running</source>
+            <translation>更新は既に実行中です</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="173" />
+            <source>Update failed too many times, local update package has been cleared.</source>
+            <translation>更新失敗が多すぎるため、ローカルの更新パッケージがクリアされました。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="473" />
+            <source>All bundles are up to date</source>
+            <translation>すべてのバンドルは最新です</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="421" />
+            <source>Update applied successfully</source>
+            <translation>アップデートが正常に適用されました</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="477" />
+            <source>All updates completed</source>
+            <translation>すべての更新が完了しました</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="427" />
+            <source>Unable to reload {path}: {error}</source>
+            <translation>{path} を再読み込みできませんでした（{error}）</translation>
+        </message>
+    </context>
+    <context>
+        <name>BundleViewModel</name>
+        <message>
+            <location filename="../presentation/bundles.py" line="110" />
+            <source>Restart required for bundle: {}</source>
+            <translation>バンドル {} の再起動が必要です</translation>
+        </message>
+        <message>
+            <location filename="../presentation/bundles.py" line="114" />
+            <source>Update cancelled: {}</source>
+            <translation>更新がキャンセルされました: {}</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateViewModel</name>
+        <message>
+            <location filename="../presentation/updates.py" line="50" />
+            <source>Cancelling...</source>
+            <translation>キャンセル中…</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="52" />
+            <source>Queued</source>
+            <translation>待機中</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="58" />
+            <source>Stop update</source>
+            <translation>更新を停止</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="56" />
+            <source>Updating...</source>
+            <translation>更新中…</translation>
+        </message>
+    </context>
+    <context>
+        <name>Announcements</name>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="52" />
+            <source>Welcome</source>
+            <translation>ようこそ</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="73" />
+            <source>Close</source>
+            <translation>閉じる</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="61" />
+            <source>There is no announcement at the moment.</source>
+            <translation>現在、お知らせはありません。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/announcements.py" line="67" />
+            <source>Announcement</source>
+            <translation>お知らせ</translation>
+        </message>
+    </context>
+    <context>
+        <name>ArchiveDialogController</name>
+        <message>
+            <location filename="../view/main_window/archive.py" line="150" />
+            <source>Packaging completed, but some files were skipped.</source>
+            <translation>パッケージ化は完了しましたが、一部のファイルはスキップされました。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="151" />
+            <source>Packaging completed:</source>
+            <translation>パッケージ化完了:</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="76" />
+            <source>Preparing files...</source>
+            <translation>ファイルを準備中...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="143" />
+            <source>Log has been packaged:</source>
+            <translation>ログはパッケージ化されました:</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="36" />
+            <source>Log is being packaged, please wait...</source>
+            <translation>ログをパッケージ化中です。お待ちください...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="109" />
+            <source>Log packaging failed:</source>
+            <translation>ログのパッケージ化に失敗しました:</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="132" />
+            <source> files not added</source>
+            <translation> 個のファイルが追加されていません</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="101" />
+            <source>Debug directory not found, cannot package logs.</source>
+            <translation>デバッグディレクトリが見つかりません。ログをパッケージ化できません。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="105" />
+            <source>No matching files were found for the selected options.</source>
+            <translation>選択されたオプションに一致するファイルが見つかりませんでした。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="107" />
+            <source>Log packaging cancelled.</source>
+            <translation>ログのパッケージ化がキャンセルされました。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="130" />
+            <source>, there are </source>
+            <translation>、</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="136" />
+            <source>Log has been packaged, but some files failed to read:</source>
+            <translation>ログはパッケージ化されましたが、一部のファイルの読み込みに失敗しました:</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/archive.py" line="82" />
+            <source>Packing:</source>
+            <translation>パッケージ化中:</translation>
+        </message>
+    </context>
+    <context>
+        <name>ShutdownOverlay</name>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="25" />
+            <source>Stopping task...</source>
+            <translation>タスクを停止中...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="31" />
+            <location filename="../view/main_window/exit_flow.py" line="45" />
+            <source>Please wait...</source>
+            <translation>お待ちください...</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="37" />
+            <source>Retry</source>
+            <translation>再試行</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="55" />
+            <source>Waiting for tasks and file operations to finish safely...</source>
+            <translation>タスクとファイル操作の完了を待っています…</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="60" />
+            <source>Cleanup failed. Check the logs and try again.</source>
+            <translation>終了処理に失敗しました。ログを確認して、もう一度お試しください</translation>
+        </message>
+    </context>
+    <context>
+        <name>WindowExit</name>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="107" />
+            <source>Unsaved changes</source>
+            <translation>未保存の変更</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="108" />
+            <source>Some changes have not been saved. Exit and discard them?</source>
+            <translation>保存されていない変更があります。変更を破棄して終了しますか？</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="111" />
+            <source>Discard and exit</source>
+            <translation>変更を破棄して終了</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/exit_flow.py" line="112" />
+            <source>Keep editing</source>
+            <translation>編集を続ける</translation>
+        </message>
+    </context>
+    <context>
+        <name>DesktopPages</name>
+        <message>
+            <location filename="../view/main_window/pages.py" line="29" />
+            <source>Home</source>
+            <translation>ホーム</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="33" />
+            <source>Tasks</source>
+            <translation>タスク</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="34" />
+            <source>Monitor</source>
+            <translation>モニター</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="36" />
+            <source>Schedule</source>
+            <translation>予約実行</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="54" />
+            <source>Settings</source>
+            <translation>設定</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="62" />
+            <source>Bundles</source>
+            <translation>バンドル</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="43" />
+            <source>Dev tools</source>
+            <translation>開発ツール</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/pages.py" line="49" />
+            <source>Notices</source>
+            <translation>お知らせ</translation>
+        </message>
+    </context>
+    <context>
+        <name>WindowPrompts</name>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="53" />
+            <source>Confirm</source>
+            <translation>確認</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="53" />
+            <location filename="../view/main_window/prompts.py" line="179" />
+            <location filename="../view/main_window/prompts.py" line="182" />
+            <source>Info</source>
+            <translation>情報</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="141" />
+            <source>Config load failed, automatically reset to default. Backup of corrupted config file completed.</source>
+            <translation>設定の読み込みに失敗しました。自動的にデフォルトにリセットされました。破損した設定ファイルのバックアップが完了しました。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="162" />
+            <source>Config load failed and error occurred while resetting config.</source>
+            <translation>設定ファイルの読み込みに失敗し、設定のリセット中にエラーが発生しました。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="137" />
+            <source>Config load failed, automatically reset to default. Backup of corrupted config file completed. Error details:</source>
+            <translation>設定の読み込みに失敗しました。自動的にデフォルトにリセットされました。破損した設定ファイルのバックアップが完了しました。エラーの詳細:</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="152" />
+            <source>Config load failed, automatically reset to default. Failed to backup corrupted config file.</source>
+            <translation>設定ファイルの読み込みに失敗しました。自動的にデフォルト設定にリセットします。破損した設定ファイルのバックアップに失敗しました。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="158" />
+            <source>Config load failed and error occurred while resetting config:</source>
+            <translation>設定ファイルの読み込みに失敗し、設定のリセット中にエラーが発生しました:</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="180" />
+            <source>Warning</source>
+            <translation>警告</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="181" />
+            <source>Error</source>
+            <translation>エラー</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/prompts.py" line="148" />
+            <source>Config load failed, automatically reset to default. Failed to backup corrupted config file. Error details:</source>
+            <translation>設定ファイルの読み込みに失敗しました。自動的にデフォルト設定にリセットします。破損した設定ファイルのバックアップに失敗しました。エラーの詳細:</translation>
+        </message>
+    </context>
+    <context>
+        <name>RestartDialog</name>
+        <message>
+            <location filename="../view/main_window/restart.py" line="24" />
+            <source>Update now</source>
+            <translation>今すぐ更新</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="25" />
+            <source>Later</source>
+            <translation>後で</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="26" />
+            <source>Restart required to update</source>
+            <translation>更新には再起動が必要です</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="29" />
+            <source>Found a downloaded update package. Do you want to launch the updater now?</source>
+            <translation>ダウンロード済みのアップデートパッケージが見つかりました。アップデータを今すぐ起動しますか？</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/restart.py" line="50" />
+            <source>Auto updating in %1 s</source>
+            <translation>%1 秒後に自動アップデート</translation>
+        </message>
+    </context>
+    <context>
+        <name>WindowTray</name>
+        <message>
+            <location filename="../view/main_window/tray.py" line="45" />
+            <source>Show</source>
+            <translation>表示</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tray.py" line="46" />
+            <source>Hide</source>
+            <translation>非表示</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tray.py" line="48" />
+            <source>Quit</source>
+            <translation>終了</translation>
+        </message>
+    </context>
+    <context>
+        <name>Tutorial</name>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="314" />
+            <source>(empty)</source>
+            <translation>(空)</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="326" />
+            <source>(none)</source>
+            <translation>(なし)</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="198" />
+            <source>This is the Task page. Here you can manage configurations, set up tasks, and start runs.</source>
+            <translation>ここはタスクページです。設定の管理、タスクの設定、実行の開始ができます。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="206" />
+            <source>This is the configuration area. Each configuration maps to different task sets.</source>
+            <translation>ここは設定エリアです。各設定は異なるタスクセットに対応しています。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="213" />
+            <source>This is the task area. Set the controller and resource configurations first; aside from those two, every task can be dragged to reorder before running.</source>
+            <translation>ここはタスクエリアです。まずコントローラーとリソース設定を設定してください。それら以外のすべてのタスクは、実行前にドラッグして順序を変更できます。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="220" />
+            <source>When you encounter issues while running, click this button and send the generated log zip file in the report folder to the developers.</source>
+            <translation>実行中に問題が発生した場合は、このボタンをクリックし、report フォルダ内に生成されたログ ZIP を開発者に送信してください。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="227" />
+            <source>This is the Monitor page. It displays live footage once tasks are running.</source>
+            <translation>ここはモニターページです。タスク実行時にライブ映像を表示します。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="234" />
+            <source>This is the Schedule page. Create timed triggers to run configurations automatically.</source>
+            <translation>ここはスケジュールページです。定時トリガーを作成して、設定を自動実行できます。</translation>
+        </message>
+        <message>
+            <location filename="../view/main_window/tutorial.py" line="329" />
+            <source>Controller information is missing. Verify that {controller} is the expected controller.
+Supported controllers in the current resource: {controllers}</source>
+            <translation>コントローラー情報がありません。{controller}が期待されるコントローラーであることを確認してください。
+現在のリソースでサポートされているコントローラー: {controllers}</translation>
+        </message>
+    </context>
+    <context>
+        <name>ConfigListWidget</name>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="979" />
+            <source>Config copied to clipboard.</source>
+            <translation>設定をクリップボードにコピーしました。</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="960" />
+            <source>Failed to rename configuration</source>
+            <translation>設定名を変更できませんでした</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="936" />
+            <source>Failed to switch configuration</source>
+            <translation>設定を切り替えられませんでした</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/list_widget.py" line="974" />
+            <source>Failed to encode config for sharing.</source>
+            <translation>共有用の設定のエンコードに失敗しました。</translation>
+        </message>
+    </context>
+    <context>
+        <name>PostActionPanel</name>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="103" />
+            <source>always run</source>
+            <translation>常に実行</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="104" />
+            <source>Do nothing</source>
+            <translation>何もしない</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="105" />
+            <source>Close controller</source>
+            <translation>コントローラーを閉じる</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="106" />
+            <source>Run other program</source>
+            <translation>他のプログラムを実行</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="107" />
+            <source>Run other configuration</source>
+            <translation>他の設定を実行</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="108" />
+            <source>Close software</source>
+            <translation>ソフトウェアを閉じる</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="109" />
+            <source>Shutdown</source>
+            <translation>シャットダウン</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="138" />
+            <source>Select executable path</source>
+            <translation>実行可能パスを選択</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="139" />
+            <source>Extra startup arguments</source>
+            <translation>追加起動引数</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="99" />
+            <source>Finish</source>
+            <translation>完了</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="125" />
+            <source>Select the configuration to run</source>
+            <translation>実行する設定を選択</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="142" />
+            <source>Program path</source>
+            <translation>プログラムパス</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="143" />
+            <source>Program arguments</source>
+            <translation>プログラム引数</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="119" />
+            <source>Whether to run the post-action regardless of success or failure</source>
+            <translation>成功または失敗に関わらずポストアクションを実行するかどうか</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="129" />
+            <source>Unnamed Configuration</source>
+            <translation>名前なし設定</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="174" />
+            <source>Unknown config</source>
+            <translation>不明な設定</translation>
+        </message>
+    </context>
+    <context>
+        <name>ResourcePanel</name>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="45" />
+            <source>Resource settings</source>
+            <translation>リソース設定</translation>
+        </message>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="78" />
+            <source>Setting</source>
+            <translation>設定</translation>
+        </message>
+    </context>
+    <context>
+        <name>PreTaskPanel</name>
+        <message>
+            <location filename="../view/task_interface/components/option_panels.py" line="27" />
+            <source>No pretask configured</source>
+            <translation>プリタスクが設定されていません</translation>
+        </message>
+    </context>
+    <context>
+        <name>TestInterface</name>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="43" />
+            <source>Switch configuration</source>
+            <translation>設定を切り替え</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="44" />
+            <source>Start</source>
+            <translation>開始</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="45" />
+            <source>Restart task flow</source>
+            <translation>タスクフローを再起動</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="46" />
+            <source>Replay tutorial</source>
+            <translation>チュートリアルを再生</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="59" />
+            <source>Runtime logs</source>
+            <translation>実行ログ</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="88" />
+            <source>No other configuration available.</source>
+            <translation>ほかに使用できる設定がありません</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="67" />
+            <source>Test configuration {0}</source>
+            <translation>設定「{0}」のテスト</translation>
+        </message>
+        <message>
+            <location filename="../view/test_interface/test_interface.py" line="94" />
+            <source>Could not switch to {0}.</source>
+            <translation>「{0}」に切り替えられませんでした</translation>
         </message>
     </context>
 </TS>

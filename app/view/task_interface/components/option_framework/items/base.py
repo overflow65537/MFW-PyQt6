@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
@@ -24,8 +24,7 @@ from qfluentwidgets.common.font import getFont
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
-from app.utils.logger import logger
-from app.view.task_interface.components.marquee_label import OptionLabel
+from app.widget.marquee_label import OptionLabel
 from app.view.task_interface.components.option_framework.animations import HeightAnimator
 
 if TYPE_CHECKING:
@@ -684,22 +683,6 @@ class OptionItemBase(QWidget):
         :param skip_animation: 是否跳过动画（默认跳过，用于配置应用）
         """
         raise NotImplementedError("子类必须实现 set_value 方法")
-
-    def get_option(self) -> Dict[str, Any]:
-        """
-        获取当前选项的配置（递归获取子选项）
-
-        :return: 选项配置字典
-        """
-        raise NotImplementedError("子类必须实现 get_option 方法")
-
-    def get_simple_option(self) -> Any:
-        """
-        获取简单的选项值（不包含 children 结构）
-
-        :return: 选项值
-        """
-        return self.current_value
 
 
 __all__ = ["OptionItemBase", "TooltipComboBox"]

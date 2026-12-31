@@ -29,7 +29,7 @@ from qfluentwidgets import (
 )
 
 from app.common.fluent_form import form_label
-from app.view.task_interface.components.elided_combo_box import ElidedComboBox
+from app.widget.elided_combo_box import ElidedComboBox
 from app.view.task_interface.components.readable_spin_box import ReadableSpinBox
 from app.core.run_rule import (
     CODE_INVALID_RULE,

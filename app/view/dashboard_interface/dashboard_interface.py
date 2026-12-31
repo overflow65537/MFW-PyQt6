@@ -1,427 +1,36 @@
 from __future__ import annotations
 
-from pathlib import Path
-import re
-from typing import Callable
+from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QColor,
-    QFontMetrics,
-    QImage,
-    QLinearGradient,
-    QPainter,
-    QPainterPath,
-    QPen,
-    QPixmap,
-    QRadialGradient,
-)
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsBlurEffect,
-    QGridLayout,
     QHBoxLayout,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import (
-    BodyLabel,
-    CaptionLabel,
-    FluentIcon as FIF,
-    ScrollArea,
-    IconWidget,
-    PrimaryPushButton,
-    SimpleCardWidget,
-)
+from qfluentwidgets import BodyLabel, ScrollArea
 
+from app.common import __version__ as version_meta
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
-from app.common import __version__ as version_meta
-
+from app.desktop.contracts import EditorTarget
 from app.desktop.coordinator import ServiceCoordinator
-from app.view.task_interface.components.list_item import OptionLabel
+from app.presentation.dashboard import DashboardViewModel
 from app.utils.asset_paths import load_app_logo_pixmap
-from app.utils.markdown_helper import render_markdown
-from app.utils.rich_text_helper import apply_rich_text_html
-from app.utils.release_notes import load_release_notes, resolve_project_name
-
-UI_VERSION = getattr(
-    version_meta,
-    "__version__",
-    "v0.0.1"
+from app.utils.maafw_version import framework_version_text
+from app.view.dashboard_interface.actions import DashboardActions
+from app.view.dashboard_interface.release import LatestRelease
+from app.view.dashboard_interface.surface import (
+    LiquidGlassHeroCard,
+    build_dashboard_stylesheet,
 )
+from app.widget.marquee_label import OptionLabel
 
-
-def _read_maafw_version() -> str:
-    try:
-        from maa.library import Library
-
-        return Library.version() or ""
-    except Exception:
-        return ""
-
-
-class LiquidGlassHeroCard(QFrame):
-    """Mouse-reactive liquid glass hero surface."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setMouseTracking(True)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self._hover_strength = 0.0
-        self._target_hover_strength = 0.0
-        self._glow_pos = QPointF(0.5, 0.45)
-        self._target_glow_pos = QPointF(0.5, 0.45)
-        self._base_colors = (
-            QColor("#47302d"),
-            QColor("#7f5f59"),
-            QColor("#6e544f"),
-        )
-        self._border_color = QColor("#9a7770")
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
-        self._timer.timeout.connect(self._tick_liquid_motion)
-
-    def set_palette(
-        self,
-        start: QColor,
-        middle: QColor,
-        end: QColor,
-        border: QColor,
-    ) -> None:
-        self._base_colors = (QColor(start), QColor(middle), QColor(end))
-        self._border_color = QColor(border)
-        self.update()
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        rect = self.rect()
-        if rect.width() > 0 and rect.height() > 0:
-            self._target_glow_pos = QPointF(
-                event.position().x() / rect.width(),
-                event.position().y() / rect.height(),
-            )
-        self._target_hover_strength = 1.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().mouseMoveEvent(event)
-
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self._target_hover_strength = 1.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._target_hover_strength = 0.0
-        self._target_glow_pos = QPointF(0.62, 0.36)
-        if not self._timer.isActive():
-            self._timer.start()
-        super().leaveEvent(event)
-
-    def _tick_liquid_motion(self) -> None:
-        self._glow_pos = QPointF(
-            self._glow_pos.x() + (self._target_glow_pos.x() - self._glow_pos.x()) * 0.18,
-            self._glow_pos.y() + (self._target_glow_pos.y() - self._glow_pos.y()) * 0.18,
-        )
-        self._hover_strength += (self._target_hover_strength - self._hover_strength) * 0.16
-
-        if (
-            abs(self._hover_strength - self._target_hover_strength) < 0.01
-            and abs(self._glow_pos.x() - self._target_glow_pos.x()) < 0.003
-            and abs(self._glow_pos.y() - self._target_glow_pos.y()) < 0.003
-        ):
-            self._hover_strength = self._target_hover_strength
-            self._glow_pos = QPointF(self._target_glow_pos)
-            self._timer.stop()
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        if rect.width() <= 0 or rect.height() <= 0:
-            return
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        path = QPainterPath()
-        path.addRoundedRect(rect, 18, 18)
-        painter.setClipPath(path)
-
-        start, middle, end = self._base_colors
-        base = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        base.setColorAt(0.0, self._with_alpha(start, 235))
-        base.setColorAt(0.48, self._with_alpha(middle, 220))
-        base.setColorAt(1.0, self._with_alpha(end, 235))
-        painter.fillPath(path, base)
-
-        self._paint_liquid_glow(painter, rect, path)
-        self._paint_glass_sheen(painter, rect, path)
-        self._paint_edge(painter, rect)
-
-        painter.setClipping(False)
-        painter.end()
-
-    def _paint_liquid_glow(self, painter: QPainter, rect: QRectF, path: QPainterPath) -> None:
-        cx = rect.left() + rect.width() * self._glow_pos.x()
-        cy = rect.top() + rect.height() * self._glow_pos.y()
-        radius = max(rect.width(), rect.height()) * (0.34 + self._hover_strength * 0.12)
-
-        glow = QRadialGradient(QPointF(cx, cy), radius)
-        glow.setColorAt(0.0, QColor(255, 255, 255, int(74 + self._hover_strength * 78)))
-        glow.setColorAt(0.28, QColor(255, 210, 220, int(34 + self._hover_strength * 52)))
-        glow.setColorAt(0.58, QColor(126, 164, 255, int(20 + self._hover_strength * 28)))
-        glow.setColorAt(1.0, QColor(255, 255, 255, 0))
-        painter.fillPath(path, glow)
-
-        shadow = QRadialGradient(
-            QPointF(rect.left() + rect.width() * 0.82, rect.top() + rect.height() * 0.98),
-            rect.width() * 0.58,
-        )
-        shadow.setColorAt(0.0, QColor(0, 0, 0, 52))
-        shadow.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.fillPath(path, shadow)
-
-    def _paint_glass_sheen(self, painter: QPainter, rect: QRectF, path: QPainterPath) -> None:
-        sheen = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        sheen.setColorAt(0.0, QColor(255, 255, 255, 34))
-        sheen.setColorAt(0.34, QColor(255, 255, 255, 8))
-        sheen.setColorAt(1.0, QColor(0, 0, 0, 38))
-        painter.fillPath(path, sheen)
-
-        band = QLinearGradient(
-            QPointF(rect.left(), rect.top() + rect.height() * 0.08),
-            QPointF(rect.right(), rect.top() + rect.height() * 0.58),
-        )
-        band.setColorAt(0.0, QColor(255, 255, 255, 0))
-        band.setColorAt(0.48, QColor(255, 255, 255, int(24 + self._hover_strength * 20)))
-        band.setColorAt(1.0, QColor(255, 255, 255, 0))
-        painter.fillPath(path, band)
-
-    def _paint_edge(self, painter: QPainter, rect: QRectF) -> None:
-        border_alpha = int(120 + self._hover_strength * 72)
-        painter.setPen(QPen(self._with_alpha(self._border_color, border_alpha), 1.2))
-        painter.drawRoundedRect(rect.adjusted(0.4, 0.4, -0.4, -0.4), 18, 18)
-
-        highlight = QRectF(rect).adjusted(1.8, 1.8, -1.8, -1.8)
-        painter.setPen(QPen(QColor(255, 255, 255, int(42 + self._hover_strength * 48)), 1))
-        painter.drawRoundedRect(highlight, 16, 16)
-
-    def _with_alpha(self, color: QColor, alpha: int) -> QColor:
-        adjusted = QColor(color)
-        adjusted.setAlpha(max(0, min(255, alpha)))
-        return adjusted
-
-
-def build_dashboard_stylesheet() -> str:
-    return """
-QWidget#DashboardInterface,
-QWidget#V5DashboardContent {
-    background: transparent;
-}
-
-QScrollArea#V5DashboardScroll {
-    border: none;
-    background: transparent;
-}
-
-QLabel#V5HeroTitle {
-    font-size: 44px;
-    font-weight: 700;
-}
-
-QLabel#V5HeroSubtitle {
-    font-size: 22px;
-    font-weight: 500;
-}
-
-QLabel#V5HeroVersion {
-    font-size: 14px;
-    font-weight: 600;
-}
-
-QFrame#V5HeroImageStage {
-    border-radius: 18px;
-}
-
-QLabel#V5HeroImageBackdrop {
-    border-radius: 16px;
-    background: transparent;
-}
-
-QLabel#V5HeroImage {
-    border-radius: 14px;
-}
-
-QLabel#V5SectionTitle {
-    font-size: 26px;
-    font-weight: 650;
-}
-
-QLabel#V5InfoKey {
-    font-size: 15px;
-}
-
-QLabel#V5InfoValue {
-    font-size: 18px;
-    font-weight: 600;
-}
-
-QLabel#V5ActionTitle {
-    font-size: 21px;
-    font-weight: 600;
-}
-
-QLabel#V5ActionDesc {
-    font-size: 14px;
-}
-
-QLabel#V5ActionArrow {
-    font-size: 30px;
-    font-weight: 600;
-}
-"""
-
-
-class _ActionCard(SimpleCardWidget):
-    clicked = Signal()
-
-    def __init__(
-        self,
-        *,
-        icon,
-        title: str,
-        description: str,
-        on_click: Callable[[], None] | None = None,
-        action_text: str | None = None,
-        on_action_click: Callable[[], None] | None = None,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setObjectName("V5ActionCard")
-        self.setClickEnabled(False)
-        self.setMouseTracking(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(110)
-        self._action_button: PrimaryPushButton | None = None
-        self._glow_pos = QPointF(0.5, 0.5)
-        self._hover_strength = 0.0
-        self._target_hover_strength = 0.0
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
-        self._timer.timeout.connect(self._tick_hover)
-
-        root = QHBoxLayout(self)
-        root.setContentsMargins(18, 14, 18, 14)
-        root.setSpacing(12)
-
-        icon_widget = IconWidget(icon, self)
-        icon_widget.setFixedSize(26, 26)
-        root.addWidget(icon_widget, 0, Qt.AlignmentFlag.AlignTop)
-
-        text_col = QVBoxLayout()
-        text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(4)
-
-        title_label = BodyLabel(title, self)
-        title_label.setObjectName("V5ActionTitle")
-        text_col.addWidget(title_label)
-
-        desc_label = CaptionLabel(description, self)
-        desc_label.setObjectName("V5ActionDesc")
-        desc_label.setWordWrap(True)
-        text_col.addWidget(desc_label)
-        root.addLayout(text_col, 1)
-
-        if action_text:
-            self._action_button = PrimaryPushButton(action_text, self)
-            self._action_button.setFixedHeight(34)
-            if on_action_click is not None:
-                self._action_button.clicked.connect(on_action_click)
-            root.addWidget(self._action_button, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        arrow = BodyLabel("›", self)
-        arrow.setObjectName("V5ActionArrow")
-        root.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        if on_click is not None:
-            self.clicked.connect(on_click)
-
-    def mouseMoveEvent(self, e) -> None:  # noqa: N802
-        rect = self.rect()
-        if rect.width() > 0 and rect.height() > 0:
-            self._glow_pos = QPointF(
-                e.position().x() / rect.width(),
-                e.position().y() / rect.height(),
-            )
-        self._target_hover_strength = 1.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().mouseMoveEvent(e)
-
-    def enterEvent(self, e) -> None:  # noqa: N802
-        self._target_hover_strength = 1.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().enterEvent(e)
-
-    def leaveEvent(self, e) -> None:  # noqa: N802
-        self._target_hover_strength = 0.0
-        if not self._timer.isActive():
-            self._timer.start()
-        super().leaveEvent(e)
-
-    def _tick_hover(self) -> None:
-        self._hover_strength += (self._target_hover_strength - self._hover_strength) * 0.18
-        if abs(self._hover_strength - self._target_hover_strength) < 0.01:
-            self._hover_strength = self._target_hover_strength
-            self._timer.stop()
-        self.update()
-
-    def paintEvent(self, e) -> None:  # noqa: N802
-        super().paintEvent(e)
-        if self._hover_strength <= 0.01:
-            return
-
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        path = QPainterPath()
-        path.addRoundedRect(rect, 12, 12)
-        painter.setClipPath(path)
-
-        glow = QRadialGradient(
-            QPointF(
-                rect.left() + rect.width() * self._glow_pos.x(),
-                rect.top() + rect.height() * self._glow_pos.y(),
-            ),
-            max(rect.width(), rect.height()) * 0.72,
-        )
-        glow.setColorAt(0.0, QColor(255, 255, 255, int(70 * self._hover_strength)))
-        glow.setColorAt(0.46, QColor(128, 178, 255, int(34 * self._hover_strength)))
-        glow.setColorAt(1.0, QColor(255, 255, 255, 0))
-        painter.fillPath(path, glow)
-
-        painter.setClipping(False)
-        painter.setPen(QPen(QColor(255, 255, 255, int(72 * self._hover_strength)), 1))
-        painter.drawRoundedRect(rect, 12, 12)
-        painter.end()
-
-    def mousePressEvent(self, e) -> None:  # noqa: N802
-        if e.button() == Qt.MouseButton.LeftButton:
-            if self._action_button is not None:
-                child = self.childAt(e.position().toPoint())
-                if child is self._action_button or (
-                    child is not None and self._action_button.isAncestorOf(child)
-                ):
-                    super().mousePressEvent(e)
-                    return
-            self.clicked.emit()
-            e.accept()
-            return
-        super().mousePressEvent(e)
+UI_VERSION = getattr(version_meta, "__version__", "v0.0.1")
 
 
 class DashboardInterface(QWidget):
@@ -430,7 +39,7 @@ class DashboardInterface(QWidget):
         service_coordinator: ServiceCoordinator,
         *,
         open_task: Callable[[], None] | None = None,
-        start_task: Callable[[], None] | None = None,
+        start_task: Callable[[EditorTarget], None] | None = None,
         open_monitor: Callable[[], None] | None = None,
         open_schedule: Callable[[], None] | None = None,
         open_setting: Callable[[], None] | None = None,
@@ -438,23 +47,26 @@ class DashboardInterface(QWidget):
     ) -> None:
         super().__init__(parent=parent)
         self.setObjectName("DashboardInterface")
-        self.service_coordinator = service_coordinator
-
-        self._open_task = open_task
+        self.model = DashboardViewModel(service_coordinator, self)
         self._start_task = start_task
-        self._open_monitor = open_monitor
-        self._open_schedule = open_schedule
-        self._open_setting = open_setting
+        self.actions = DashboardActions(
+            open_task=open_task,
+            start_task=self._start,
+            open_monitor=open_monitor,
+            open_schedule=open_schedule,
+            open_setting=open_setting,
+        )
         self._hero_card: QFrame | None = None
         self._hero_cover_stage: QFrame | None = None
         self._hero_cover_backdrop: BodyLabel | None = None
         self._hero_cover_label: BodyLabel | None = None
         self._hero_cover_pixmap: QPixmap | None = None
-        self._hero_title_label: OptionLabel | None = None
+        self.title_label: OptionLabel | None = None
         self._hero_cover_needs_refresh = True
 
         self._init_ui()
-        self.service_coordinator.view_signals.config_changed.connect(self._refresh_resource)
+        self.model.changed.connect(self._refresh_resource)
+        self.model.notes_changed.connect(self.release.render_note)
         signalBus.home_cover_image_changed.connect(self._on_home_cover_image_changed)
 
     def _init_ui(self) -> None:
@@ -477,8 +89,9 @@ class DashboardInterface(QWidget):
         layout.setSpacing(16)
 
         layout.addWidget(self._build_hero_card())
-        layout.addWidget(self._build_release_note_card())
-        layout.addLayout(self._build_action_grid())
+        self.release = LatestRelease(self.model.state.note, self)
+        layout.addWidget(self.release)
+        layout.addLayout(self.actions)
         layout.addStretch(1)
 
     def _build_hero_card(self) -> QWidget:
@@ -496,7 +109,7 @@ class DashboardInterface(QWidget):
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(6)
 
-        hero_title = self._get_hero_title()
+        hero_title = self.model.state.title or self.tr("ChainFlow Assistant")
         title = OptionLabel(hero_title, card)
         title.setObjectName("V5HeroTitle")
         title.ensurePolished()
@@ -508,21 +121,24 @@ class DashboardInterface(QWidget):
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         title.setToolTip(hero_title)
         text_col.addWidget(title)
-        self._hero_title_label = title
+        self.title_label = title
 
-        subtitle = BodyLabel(self._get_hero_subtitle(), card)
+        subtitle = BodyLabel(
+            self.model.state.subtitle or self.tr("A More Modern Console Interface"),
+            card,
+        )
         subtitle.setObjectName("V5HeroSubtitle")
         subtitle.setWordWrap(True)
         subtitle.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         text_col.addWidget(subtitle)
-        self._hero_subtitle_label = subtitle
+        self.subtitle_label = subtitle
         text_col.addStretch(1)
 
         version = BodyLabel(self._format_hero_version_text(), card)
         version.setObjectName("V5HeroVersion")
         version.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         text_col.addWidget(version)
-        self._hero_version_label = version
+        self.version_label = version
         box.addLayout(text_col, 7)
 
         cover_stage = QFrame(card)
@@ -551,185 +167,38 @@ class DashboardInterface(QWidget):
         self._hero_cover_label = cover
 
         box.addStretch(1)
-        box.addWidget(cover_stage, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        box.addWidget(
+            cover_stage, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         self._apply_hero_cover(cfg.get(cfg.home_cover_image_path) or "")
 
         return card
 
-    def _build_release_note_card(self) -> QWidget:
-        card = SimpleCardWidget(self)
-        card.setObjectName("V5SystemCard")
-        card.setClickEnabled(False)
+    def _start(self):
+        self.model.start(self._start_task)
 
-        box = QVBoxLayout(card)
-        box.setContentsMargins(22, 18, 22, 18)
-        box.setSpacing(10)
-
-        header = BodyLabel(self.tr("Update Log"), card)
-        header.setObjectName("V5SectionTitle")
-        box.addWidget(header)
-
-        self._release_version = BodyLabel(card)
-        self._release_version.setObjectName("V5InfoValue")
-        self._release_version.setWordWrap(True)
-        box.addWidget(self._release_version)
-        self._release_content = BodyLabel(card)
-        self._release_content.setObjectName("V5InfoKey")
-        self._release_content.setWordWrap(True)
-        box.addWidget(self._release_content)
-        self._release_hint = BodyLabel(
-            self.tr("View full changelog in Settings > Open update log."), card
+    def _refresh_resource(self, resource):
+        title = resource.title or self.tr("ChainFlow Assistant")
+        self.title_label.setText(title)
+        self.title_label.setToolTip(title)
+        self.subtitle_label.setText(
+            resource.subtitle or self.tr("A More Modern Console Interface")
         )
-        self._release_hint.setObjectName("V5InfoKey")
-        self._release_hint.setWordWrap(True)
-        box.addWidget(self._release_hint)
-        self._refresh_release_note()
-        return card
-
-    def _refresh_release_note(self) -> None:
-        note = self._get_latest_release_note()
-        self._release_content.setVisible(note is not None)
-        self._release_hint.setVisible(note is not None)
-        if note is None:
-            self._release_content.clear()
-            self._release_version.setText(
-                self.tr(
-                    "No update log found locally.\n\n"
-                    "Please check for updates first, or visit the GitHub releases page."
-                )
-            )
-            return
-        version, content = note
-        self._release_version.setText(version)
-        apply_rich_text_html(self._release_content, render_markdown(content))
-
-    def _refresh_resource(self) -> None:
-        title = self._get_hero_title()
-        self._hero_title_label.setText(title)
-        self._hero_title_label.setToolTip(title)
-        self._hero_subtitle_label.setText(self._get_hero_subtitle())
-        self._hero_version_label.setText(self._format_hero_version_text())
-        self._refresh_release_note()
-        # Defer disk reads and resizing the cover while another page is active.
+        self.version_label.setText(self._format_hero_version_text())
+        self.release.render_note(resource.note)
         self._hero_cover_needs_refresh = True
         if self.isVisible():
             self._on_home_cover_image_changed(cfg.get(cfg.home_cover_image_path) or "")
 
-    def _build_action_grid(self):
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(14)
-
-        cards = [
-            (
-                FIF.CHECKBOX,
-                self.tr("Task"),
-                self.tr("Configure and execute automation tasks"),
-                self._open_task,
-                self.tr("Start"),
-                self._start_task,
-            ),
-            (
-                FIF.PROJECTOR,
-                self.tr("Monitor"),
-                self.tr("View real-time frames and runtime status"),
-                self._open_monitor,
-                None,
-                None,
-            ),
-            (
-                FIF.CALENDAR,
-                self.tr("Schedule"),
-                self.tr("Configure scheduled runs and force start"),
-                self._open_schedule,
-                None,
-                None,
-            ),
-            (
-                FIF.SETTING,
-                self.tr("Setting"),
-                self.tr("Theme, update, and resource management"),
-                self._open_setting,
-                None,
-                None,
-            ),
-        ]
-
-        for i, (icon, title, desc, callback, action_text, action_callback) in enumerate(
-            cards
-        ):
-            card = _ActionCard(
-                icon=icon,
-                title=title,
-                description=desc,
-                on_click=callback,
-                action_text=action_text,
-                on_action_click=action_callback,
-            )
-            grid.addWidget(card, i // 2, i % 2)
-
-        return grid
-
-    def _get_interface_metadata(self) -> dict:
-        interface_data = self.service_coordinator.tasks.interface
-        return interface_data or {}
-
-    def _get_hero_title(self) -> str:
-        return self.service_coordinator.interface_api.resolve_display_name(
-            self.tr("ChainFlow Assistant")
-        )
-
-    def _get_hero_subtitle(self) -> str:
-        metadata = self._get_interface_metadata()
-        raw_description = str(metadata.get("description", "") or "").strip()
-        if not raw_description:
-            return self.tr("A More Modern Console Interface")
-
-        lines = [line.strip() for line in raw_description.splitlines() if line.strip()]
-        if not lines:
-            return self.tr("A More Modern Console Interface")
-
-        subtitle = " ".join(lines)
-        subtitle = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", subtitle)  # Markdown links
-        subtitle = re.sub(r"[*_`~]+", "", subtitle).strip()
-        return subtitle or self.tr("A More Modern Console Interface")
-
-    def _get_hero_resource_version(self) -> str:
-        metadata = self._get_interface_metadata()
-        current_version = str(metadata.get("version", "") or "").strip()
-        return current_version or self.tr("(unknown)")
-
     def _format_hero_version_text(self) -> str:
-        maafw_version = _read_maafw_version() or self.tr("(unknown)")
+        version = self.model.state.version or self.tr("(unknown)")
+        maafw_version = framework_version_text() or self.tr("(unknown)")
         return (
-            self.tr("FrameWork Version")
+            self.tr("Framework Version")
             + f" {maafw_version}  ·  "
             + self.tr("Resource Version")
-            + f" {self._get_hero_resource_version()}  ·  UI {UI_VERSION}"
+            + f" {version}  ·  UI {UI_VERSION}"
         )
-
-    def _extract_concise_title_from_description(self, raw_description: object) -> str:
-        text = str(raw_description or "").strip()
-        if not text:
-            return ""
-
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        if not lines:
-            return ""
-
-        candidate = lines[0]
-        candidate = re.sub(r"^#+\s*", "", candidate)  # Markdown heading
-        candidate = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", candidate)  # Markdown links
-        candidate = re.sub(r"[*_`~]+", "", candidate).strip()
-        candidate = re.split(r"[。.!?；;，,\(\)\[\]【】|/\\]", candidate)[0].strip()
-
-        if not candidate:
-            return ""
-
-        # 标题保持简洁，超长时截断
-        if len(candidate) > 16:
-            return candidate[:15].rstrip() + "…"
-        return candidate
 
     def _apply_hero_cover(self, image_path: str) -> None:
         if (
@@ -740,13 +209,12 @@ class DashboardInterface(QWidget):
         ):
             return
 
-        resolved_path = self._resolve_hero_cover_path(image_path)
-        pixmap: QPixmap | None = None
-        if resolved_path:
-            image_file = Path(resolved_path)
-            if image_file.is_file():
-                pixmap = QPixmap(str(image_file))
-        if pixmap is None or pixmap.isNull():
+        for path in self.model.state.cover_candidates(image_path):
+            if path.is_file():
+                pixmap = QPixmap(str(path))
+                if not pixmap.isNull():
+                    break
+        else:
             pixmap = load_app_logo_pixmap()
         if pixmap is None or pixmap.isNull():
             self._clear_hero_cover()
@@ -769,46 +237,6 @@ class DashboardInterface(QWidget):
             self._hero_cover_stage.hide()
         self._apply_hero_palette(None)
 
-    def _resolve_hero_cover_path(self, requested_path: str) -> str:
-        path = str(requested_path or "").strip()
-        if path and Path(path).is_file():
-            return path
-
-        candidates: list[Path] = []
-        interface_path = self.service_coordinator.interface_api.path
-        if interface_path:
-            interface_dir = Path(interface_path).expanduser().resolve().parent
-            for candidate_name in (
-                "dashboard.jpg",
-                "dashboard.jpeg",
-                "dashboard.png",
-                "dashboard.webp",
-            ):
-                candidates.append(interface_dir / candidate_name)
-
-            icon_path = str(self._get_interface_metadata().get("icon", "") or "").strip()
-            if icon_path:
-                icon_candidate = Path(icon_path)
-                candidates.append(
-                    icon_candidate
-                    if icon_candidate.is_absolute()
-                    else interface_dir / icon_candidate
-                )
-
-        for candidate_name in (
-            "dashboard.jpg",
-            "dashboard.jpeg",
-            "dashboard.png",
-            "dashboard.webp",
-            "logo.png",
-        ):
-            candidates.append(Path.cwd() / candidate_name)
-
-        for candidate in candidates:
-            if candidate.is_file():
-                return str(candidate)
-        return ""
-
     def _apply_hero_palette(self, image: QImage | None) -> None:
         if self._hero_card is None or self._hero_cover_stage is None:
             return
@@ -823,9 +251,9 @@ class DashboardInterface(QWidget):
         # The cover supplies the same background in both application themes.
         background = self._mix_colors(start, middle, 0.5)
         color = "#ffffff" if background.lightness() < 128 else "#161616"
-        self._hero_title_label.setTextColor(color, color)
-        self._hero_subtitle_label.setTextColor(color, color)
-        self._hero_version_label.setTextColor(color, color)
+        self.title_label.setTextColor(color, color)
+        self.subtitle_label.setTextColor(color, color)
+        self.version_label.setTextColor(color, color)
 
         border = self._mix_colors(middle, QColor("#ffffff"), 0.18)
         stage_fill = self._mix_colors(end, QColor("#ffffff"), 0.12)
@@ -976,14 +404,14 @@ class DashboardInterface(QWidget):
 
     def _color_to_rgba(self, color: QColor, alpha: float = 1.0) -> str:
         bounded_alpha = max(0.0, min(1.0, alpha))
-        alpha_value = int(round(bounded_alpha * 255))
+        alpha_value = round(bounded_alpha * 255)
         return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha_value})"
 
     def _on_home_cover_image_changed(self, path: str) -> None:
         self._apply_hero_cover(path)
         self._hero_cover_needs_refresh = False
 
-    def showEvent(self, event) -> None:  # noqa: N802
+    def showEvent(self, event) -> None:
         super().showEvent(event)
         if self._hero_cover_needs_refresh or self._hero_cover_pixmap is None:
             self._hero_cover_needs_refresh = False
@@ -1000,27 +428,3 @@ class DashboardInterface(QWidget):
             else:
                 self._update_hero_cover_layout()
         return super().eventFilter(watched, event)
-
-    def _get_latest_release_note(self) -> tuple[str, str] | None:
-        project_name = resolve_project_name(self._get_interface_metadata())
-        notes = load_release_notes(project_name)
-        return next(iter(notes.items()), None)
-
-    def _summarize_markdown(self, text: str, max_len: int = 180) -> str:
-        lines = []
-        for raw in str(text or "").splitlines():
-            line = raw.strip()
-            if not line:
-                continue
-            if line.startswith("#"):
-                line = line.lstrip("#").strip()
-            if line.startswith("- "):
-                line = line[2:].strip()
-            lines.append(line)
-
-        summary = " ".join(lines).strip()
-        if not summary:
-            return self.tr("No summary available")
-        if len(summary) > max_len:
-            return summary[: max_len - 1].rstrip() + "…"
-        return summary

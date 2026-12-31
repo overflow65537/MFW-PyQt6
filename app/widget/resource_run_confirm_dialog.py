@@ -24,6 +24,7 @@ class ResourceRunConfirmDialog(MessageBoxBase):
         parent: QWidget | None,
         *,
         resource_name: str,
+        config_id: str = "",
         contact: str,
         github: str,
         github_owner: str = "",
@@ -47,6 +48,8 @@ class ResourceRunConfirmDialog(MessageBoxBase):
         self.viewLayout.addSpacing(6)
         self.viewLayout.addWidget(warning)
         self.viewLayout.addSpacing(12)
+        if config_id:
+            self.viewLayout.addLayout(self._info_row(self.tr("Configuration"), config_id))
         self.viewLayout.addLayout(
             self._info_row(self.tr("Resource"), resource_name or self.tr("(unknown)"))
         )
@@ -64,6 +67,7 @@ class ResourceRunConfirmDialog(MessageBoxBase):
         caption = CaptionLabel(label, self)
         caption.setFixedWidth(88)
         content = StrongBodyLabel(value, self)
+        content.setTextFormat(Qt.TextFormat.PlainText)
         content.setWordWrap(True)
         content.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse

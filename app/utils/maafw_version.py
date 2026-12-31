@@ -18,14 +18,19 @@ def parse_maafw_version(text: str | None) -> tuple[int, int, int] | None:
     return int(major), int(minor), int(patch)
 
 
-def current_maafw_version() -> tuple[int, int, int] | None:
-    """返回当前加载的 MaaFramework 原生库版本；拿不到时返回 None。"""
+def framework_version_text() -> str:
+    """The original version string, including any build suffix."""
     try:
         from maa.library import Library
 
-        return parse_maafw_version(Library.version())
-    except Exception:
-        return None
+        return Library.version() or ""
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        return ""
+
+
+def current_maafw_version() -> tuple[int, int, int] | None:
+    """返回当前加载的 MaaFramework 原生库版本；拿不到时返回 None。"""
+    return parse_maafw_version(framework_version_text())
 
 
 def maafw_manages_debug_images() -> bool:

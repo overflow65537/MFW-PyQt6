@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from app.view.task_interface.components.elided_combo_box import ElidedComboBox
+from app.widget.elided_combo_box import ElidedComboBox
 from app.view.task_interface.components.option_widget_mixin.device_finder_widget import (
     DeviceFinderWidget,
 )
@@ -42,8 +42,7 @@ def test_device_dropdown_adapts_to_row_width_and_elides_long_names(qapp):
         wide_width = finder.combo_box.width()
         assert wide_width > 260
         assert (
-            finder.combo_box.geometry().right()
-            < finder.search_button.geometry().left()
+            finder.combo_box.geometry().right() < finder.search_button.geometry().left()
         )
         assert finder.search_button.geometry().right() == finder.width() - 1
         assert finder.combo_box.text() == LONG_DEVICE_NAME
@@ -63,3 +62,97 @@ def test_device_dropdown_adapts_to_row_width_and_elides_long_names(qapp):
         finder.close()
         finder.deleteLater()
         qapp.processEvents()
+
+
+def test_reverse_and_empty_results_preserve_current_candidates(
+    editor, qapp, monkeypatch
+):
+    from app.common.constants import _CONTROLLER_
+    from app.desktop import device_discovery
+    from app.desktop.controller_fields import profile_for
+
+    c, _, _ = editor
+    a, b = [{"name": name, "type": "Adb"} for name in ("First", "Second")]
+    c._task_service.interface["controller"].extend((a, b))
+    api = c.options
+    assert api.select_task(c.tasks.target, _CONTROLLER_)
+    assert api.update_controller_selection(api.binding, a["name"])
+    scheduled = []
+    monkeypatch.setattr(device_discovery, "_submit", scheduled.append)
+    search = api.device_search()
+    widget = DeviceFinderWidget(search)
+    widget.bind(api.binding, profile_for(a), "Saved")
+    selected = []
+    widget.selected.connect(lambda name, _: selected.append(name))
+    widget.search_button.click()
+    assert len(scheduled) == 1
+    assert api.update_controller_selection(api.binding, b["name"])
+    widget.bind(api.binding, profile_for(b), "Previously selected")
+    widget.search_button.click()
+    assert len(scheduled) == 2
+    scheduled[0].deliver({"stale": {}})
+    qapp.processEvents()
+    assert not widget.search_button.isEnabled()
+    assert widget.combo_box.currentText() == "Previously selected"
+    scheduled[1].deliver({"new": {"address": "good"}})
+    qapp.processEvents()
+    assert widget.search_button.isEnabled()
+    assert list(widget.device_mapping) == ["new"]
+    assert not selected
+    widget.search_button.click()
+    scheduled[2].deliver({})
+    qapp.processEvents()
+    assert list(widget.device_mapping) == ["new"]
+    assert "Previously selected" in widget.combo_box.currentText()
+    widget.combo_box.setCurrentIndex(widget.combo_box.findText("new"))
+    assert selected == ["new"]
+    widget.deleteLater()
+
+
+def test_adb_in_worker_and_window_enumeration_on_gui_thread(qapp, monkeypatch):
+    import threading
+
+    from PySide6.QtCore import QThreadPool
+
+    from app.desktop import device_discovery
+    from app.desktop.contracts import EditorTarget, FormTarget
+    from app.desktop.controller_fields import profile_for
+
+    caller = threading.get_ident()
+    captured = []
+
+    def fake_discovery(kind, _):
+        captured.append((kind, threading.get_ident()))
+        return {
+            "match": {"window_name": "Game", "class_name": "App"},
+            "foreign": {"window_name": "Other", "class_name": "App"},
+        }
+
+    monkeypatch.setattr(device_discovery, "discover_devices", fake_discovery)
+    for kind in ("Win32", "Gamepad", "MacOS", "Adb"):
+        target = FormTarget(EditorTarget("A", 1), "Controller", 1, kind, "r")
+        info = {
+            "type": kind,
+            "name": kind,
+            kind.lower(): {
+                "window_regex": "^Game",
+                "class_regex": "App",
+                "title_regex": "^Game",
+            },
+        }
+        results = []
+        search = device_discovery.DeviceSearch(
+            lambda bound, expected=target: bound == expected
+        )
+        search.finished.connect(results.append)
+        search.start(target, profile_for(info))
+        qapp.processEvents()
+        assert QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
+        if kind == "Adb":
+            assert captured[-1][1] != caller
+            assert len(results[0]) == 2
+        else:
+            assert captured[-1][1] == caller
+            assert list(results[0]) == ["match"]
+        search.deleteLater()
