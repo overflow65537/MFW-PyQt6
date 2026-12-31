@@ -3,13 +3,14 @@
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QByteArray, QEvent, Qt
+from PySide6.QtCore import QByteArray, QEvent, QEventLoop, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QToolButton
 
 from app.common.config import cfg
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
+from app.view.task_interface.components.panel_splitter import LOG_PANEL_MIN_WIDTH
 
 
 @pytest.fixture
@@ -38,6 +39,31 @@ def history(editor, monkeypatch):
 
 def icon_color(button):
     return button.icon().pixmap(8, 8).toImage().pixelColor(4, 4)
+
+
+def test_wrapped_log_keeps_all_lines_between_task_and_time_after_resize(history):
+    _, panel, logs = history
+    panel.setMinimumWidth(LOG_PANEL_MIN_WIDTH)
+    panel.resize(346, 460)
+    panel.show()
+    QApplication.processEvents()
+    item = panel._log_items[0]
+    message = (
+        "[Agent 0] 2026-12-31 20:21:51,890 - INFO - 战斗结束: combat_ui_lost (正常)"
+    )
+    for text in (message, f"**INFO** {message} {message}", "Done"):
+        logs.append("INFO", text)
+        for width in (346, 640, LOG_PANEL_MIN_WIDTH):
+            panel.resize(width, 460)
+            # Rich text can post another layout request while the row is reused.
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+            assert panel.width() == width
+            assert panel._log_items[0] is item
+            assert item._preview_button.isVisible()
+            label = item._message_label
+            assert label.height() >= label.heightForWidth(label.width()) > 0
+            assert item._task_label.geometry().bottom() < label.y()
+            assert label.geometry().bottom() < item._time_label.y()
 
 
 def test_eviction_reuses_only_the_oldest_and_resets_image_style_and_source(history):

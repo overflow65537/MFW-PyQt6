@@ -1,15 +1,8 @@
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QVBoxLayout,
-    QWidget,
-)
-from qfluentwidgets import (
-    FluentIcon as FIF,
-)
-from qfluentwidgets import (
-    ListWidget,
-)
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QFont, QFontMetricsF, QPainter
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import BodyLabel, ListWidget
+from qfluentwidgets import FluentIcon as FIF
 
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.common.signal_bus import signalBus
@@ -24,7 +17,26 @@ from app.view.task_interface.components.list_widget import (
     TaskDragListWidget,
 )
 from app.view.task_interface.components.panel_splitter import PANEL_SECTION_SPACING
-from app.widget.visual import ActionButton, PanelCard, SectionIcon, SectionTitle
+from app.widget.visual import TEXT, ActionButton, PanelCard, SectionIcon, color
+
+
+class _ListTitle(BodyLabel):
+    """Center the visible glyphs within the fixed 22 px toolbar."""
+
+    def paintEvent(self, event):
+        rect = QRectF(self.contentsRect())
+        font = self.font()
+        font.setWeight(QFont.Weight.DemiBold)
+        metrics = QFontMetricsF(font)
+        text = metrics.elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, rect.width()
+        )
+        ink = metrics.tightBoundingRect(text)
+        baseline = rect.center().y() - ink.center().y()
+        with QPainter(self) as painter:
+            painter.setFont(font)
+            painter.setPen(color(TEXT))
+            painter.drawText(QPointF(rect.left(), baseline), text)
 
 
 class BaseListToolBarWidget(QWidget):
@@ -52,7 +64,7 @@ class BaseListToolBarWidget(QWidget):
         # 标题（图标 + 文案）
         self.selection_title_icon = SectionIcon(self._title_icon, self)
         self.selection_title_icon.setFixedSize(QSize(22, 22))
-        self.selection_title = SectionTitle()
+        self.selection_title = _ListTitle()
         self.selection_title.setStyleSheet("font-size: 20px;")
         self.selection_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.selection_title_row = QHBoxLayout()
@@ -114,6 +126,7 @@ class BaseListToolBarWidget(QWidget):
     def set_title(self, title: str):
         """设置标题"""
         self.selection_title.setText(title)
+        self.selection_title.setToolTip(title)
 
 
 class ConfigListToolBarWidget(BaseListToolBarWidget):

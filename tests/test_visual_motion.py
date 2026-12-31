@@ -1,8 +1,8 @@
 """Motion is a view concern. Exercise it without configuration writes or a real device."""
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -29,6 +29,35 @@ def surface():
 def contrast(a, b):
     lo, hi = sorted((luminance(a), luminance(b)))
     return (hi + 0.05) / (lo + 0.05)
+
+
+def test_list_titles_fit_the_toolbar_without_cutting_off_glyphs(surface):
+    from app.view.task_interface.components.list_tool_bar_widget import (
+        BaseListToolBarWidget,
+    )
+
+    bar = BaseListToolBarWidget(None, surface)
+    label = bar.selection_title
+    bar.selection_title_row.removeWidget(label)
+
+    def render(height):
+        label.resize(280, height)
+        image = QImage(label.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        label.render(image, QPoint(), renderFlags=QWidget.RenderFlag.DrawChildren)
+        return image
+
+    # Adding space on both sides must not reveal any previously clipped strokes.
+    for title in (
+        "配置选择",
+        "任务信息",
+        "Configuration Selection",
+        "Task Information",
+    ):
+        bar.set_title(title)
+        compact = render(bar.title_bar.height())
+        roomy = render(compact.height() + 24)
+        assert compact.copy(0, -12, roomy.width(), roomy.height()) == roomy, title
 
 
 @pytest.mark.parametrize("dark", [True, False])

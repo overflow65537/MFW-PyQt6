@@ -80,7 +80,6 @@ class LogItemWidget(PanelCard):
         root = QHBoxLayout(content_widget)
         root.setContentsMargins(9, 9, 9, 9)
         root.setSpacing(8)
-        root.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         # 左侧：预览图标（可选）
         self._preview_button = QToolButton(self)
@@ -99,11 +98,11 @@ class LogItemWidget(PanelCard):
             Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
         )
 
-        # 右侧：组合布局
+        # 两层布局都要用满卡片按实际宽度算出的高度。AlignTop 会把正文
+        # 限制在默认宽度下的推荐高度，导致窄栏里换行后的首尾被裁切。
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(3)
-        right.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
