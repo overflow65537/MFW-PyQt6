@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import suppress
+
 from app.ipc.protocol import (
     MAX_IPC_PAYLOAD,
     IpcCommand,
@@ -27,10 +30,12 @@ class LocalIpcClient:
         self.connect_ms = int(connect_ms)
         self.response_ms = int(response_ms)
 
-    def send_command(self, request: IpcRequest) -> IpcResponse:
+    def send_command(
+        self, request: IpcRequest, *, before_send: Callable[[], bool] | None = None
+    ) -> IpcResponse:
         try:
             from PySide6.QtNetwork import QLocalSocket
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - report Qt loading failures over IPC
             return IpcResponse(
                 status=IpcStatus.ERROR,
                 request_id=request.request_id,
@@ -39,15 +44,29 @@ class LocalIpcClient:
             )
 
         socket = QLocalSocket()
-        socket.connectToServer(self.server_name)
-        if not socket.waitForConnected(self.connect_ms):
-            return IpcResponse(
-                status=IpcStatus.ERROR,
-                request_id=request.request_id,
-                code="connect_failed",
-                message=socket.errorString(),
-            )
+        try:
+            socket.connectToServer(self.server_name)
+            if not socket.waitForConnected(self.connect_ms):
+                return IpcResponse(
+                    status=IpcStatus.ERROR,
+                    request_id=request.request_id,
+                    code="connect_failed",
+                    message=socket.errorString(),
+                )
+            # After connecting, this socket cannot be redirected to a successor.
+            # Let verification errors propagate instead of reporting a timeout.
+            if before_send is not None and not before_send():
+                return IpcResponse(
+                    status=IpcStatus.ERROR,
+                    request_id=request.request_id,
+                    code="endpoint_changed",
+                )
+            return self._exchange(socket, request)
+        finally:
+            with suppress(Exception):
+                socket.disconnectFromServer()
 
+    def _exchange(self, socket, request: IpcRequest) -> IpcResponse:
         try:
             payload = encode_request(request)
             size = socket.write(payload)
@@ -55,7 +74,8 @@ class LocalIpcClient:
             # A local server can reply before flush() returns. Waiting for
             # another write/read notification then produces a false failure.
             if size != len(payload) or (
-                socket.bytesToWrite() and not socket.waitForBytesWritten(self.connect_ms)
+                socket.bytesToWrite()
+                and not socket.waitForBytesWritten(self.connect_ms)
             ):
                 return IpcResponse(
                     status=IpcStatus.ERROR,
@@ -66,7 +86,9 @@ class LocalIpcClient:
 
             buffer = bytearray()
             while b"\n" not in buffer:
-                if not socket.bytesAvailable() and not socket.waitForReadyRead(self.response_ms):
+                if not socket.bytesAvailable() and not socket.waitForReadyRead(
+                    self.response_ms
+                ):
                     return IpcResponse(
                         status=IpcStatus.ERROR,
                         request_id=request.request_id,
@@ -98,7 +120,7 @@ class LocalIpcClient:
                 code=exc.code,
                 message=exc.message,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - convert transport errors to IPC responses
             logger.debug("IPC client error: %s", exc)
             return IpcResponse(
                 status=IpcStatus.ERROR,
@@ -106,11 +128,6 @@ class LocalIpcClient:
                 code="transport_error",
                 message=str(exc),
             )
-        finally:
-            try:
-                socket.disconnectFromServer()
-            except Exception:
-                pass
 
     def activate(self) -> IpcResponse:
         return self.send_command(IpcRequest(IpcCommand.ACTIVATE))
@@ -137,13 +154,14 @@ class LocalIpcClient:
         )
 
     def stop(self, config_id: str | None = None) -> IpcResponse:
-        return self.send_command(
-            IpcRequest(IpcCommand.STOP, {"config_id": config_id})
-        )
+        return self.send_command(IpcRequest(IpcCommand.STOP, {"config_id": config_id}))
 
-    def shutdown(self, reason: str = "user") -> IpcResponse:
+    def shutdown(
+        self, reason: str = "user", *, before_send: Callable[[], bool] | None = None
+    ) -> IpcResponse:
         return self.send_command(
-            IpcRequest(IpcCommand.SHUTDOWN, {"reason": reason})
+            IpcRequest(IpcCommand.SHUTDOWN, {"reason": reason}),
+            before_send=before_send,
         )
 
     def status(self) -> IpcResponse:

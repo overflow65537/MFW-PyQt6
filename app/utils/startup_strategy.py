@@ -1,6 +1,14 @@
 """Pure startup decisions for handling an already-running application."""
 
+import asyncio
+import logging
+import time
+from contextlib import nullcontext
 from enum import StrEnum
+
+from mfw_cli import StartupOptions
+
+logger = logging.getLogger(__name__)
 
 
 class ExistingInstanceAction(StrEnum):
@@ -48,3 +56,84 @@ def decide_reuse_existing_command(
     if config_id:
         return ReuseExistingCommand.SWITCH_CONFIG
     return ReuseExistingCommand.ACTIVATE
+
+
+def reuse_instance(client, options: StartupOptions) -> int:
+    """A rejected command must never fall through to desktop replacement."""
+    command = decide_reuse_existing_command(
+        direct_run=options.direct_run, config_id=options.config_id
+    )
+    try:
+        if command == ReuseExistingCommand.RUN:
+            response = client.run(
+                options.config_id, force_restart=options.force_restart
+            )
+        elif command == ReuseExistingCommand.SWITCH_CONFIG:
+            response = client.switch_config(options.config_id)
+        else:
+            response = client.activate()
+
+        if response.succeeded:
+            logger.info("已有实例已接收复用请求: %s", command)
+            return 0
+        if response.status == "busy":
+            logger.info("已有实例忙碌，跳过复用请求: %s", command)
+            return 2
+        logger.warning(
+            "复用请求失败: %s %s %s", command, response.status, response.code
+        )
+        return 1
+    except Exception:
+        logger.exception("复用已有实例失败")
+        return 3
+
+
+class Recovery(StrEnum):
+    ACQUIRED = "acquired"
+    ACTIVATED = "activated"
+    CHANGED = "changed"
+    FAILED = "failed"
+
+
+async def recover_instance(
+    guard,
+    owner,
+    action: ExistingInstanceAction,
+    *,
+    closing=nullcontext,
+    timeout: float = 10.0,
+    clock=time.monotonic,
+    sleep=asyncio.sleep,
+) -> Recovery:
+    """Handle one competing owner. A successful acquisition is never released here."""
+    if action == ExistingInstanceAction.ACTIVATE:
+        for attempt in range(3):
+            if attempt:
+                await sleep(0.4)
+            if await asyncio.to_thread(guard.try_activate):
+                return Recovery.ACTIVATED
+
+    async def wait_for_lock(seconds):
+        deadline = clock() + max(seconds, 0.0)
+        while True:
+            if guard.acquire():
+                return Recovery.ACQUIRED
+            if guard.owner() != owner:
+                return Recovery.CHANGED
+            remaining = deadline - clock()
+            if remaining <= 0:
+                return Recovery.FAILED
+            await sleep(min(0.25, remaining))
+
+    with closing():
+        # The old owner may already have exited during activation or a dialog.
+        if guard.acquire():
+            return Recovery.ACQUIRED
+        if not await asyncio.to_thread(guard.shutdown_owner, owner):
+            # The socket preflight may have acquired the lock itself.
+            return Recovery.ACQUIRED if guard.acquire() else Recovery.CHANGED
+        result = await wait_for_lock(timeout)
+        if result != Recovery.FAILED:
+            return result
+        terminated = await asyncio.to_thread(guard.terminate_owner, owner)
+        return await wait_for_lock(5.0 if terminated else 0.0)
