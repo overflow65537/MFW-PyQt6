@@ -22,7 +22,12 @@ from app.desktop.update_request import prepare_request
 from app.desktop.update_state import UpdateState
 from app.desktop.update_worker import UpdateWorker
 from app.update.models import UpdateRequest
-from app.utils.local_update import AttemptsExceeded, pending_update, take_updater_error
+from app.utils.local_update import (
+    AttemptsExceeded,
+    path_is_update_archive_readable,
+    pending_update,
+    take_updater_error,
+)
 from app.utils.logger import logger
 from app.utils.version_policy import version_disallows_auto_update
 
@@ -168,6 +173,7 @@ class UpdateService(QObject):
         self.migrating = False
         self.unavailable: dict[Path, Path] = {}
         self.state = UpdateState(self)
+        self._closed = False
         self._pending = None
 
     def pending(self):
@@ -246,6 +252,10 @@ class UpdateService(QObject):
             revision=self.state.revision,
         )
         return _Request(request, self.state.generation)
+
+    @staticmethod
+    def accepts_drop(package: Path) -> bool:
+        return path_is_update_archive_readable(package)
 
     def drop(self, package):
         if self._restart or any(
@@ -509,3 +519,9 @@ class UpdateService(QObject):
                 self._current.finish()
             if self._current:
                 await asyncio.sleep(0.02)
+        if not self._closed:
+            self._closed = True
+            # Disconnect the state object's global settings subscriptions while
+            # Qt is alive. No worker may refresh the coordinator after this point.
+            self.state.deleteLater()
+            self.refresh = None

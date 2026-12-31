@@ -63,7 +63,7 @@ class Block:
     @staticmethod
     def find_spec(fullname,*_):
         blocked=("PySide6","PyQt","qasync","qfluentwidgets","app.desktop","app.view",
-                 "app.utils.notice","app.utils.update","app.common.config")
+                 "app.utils.notice","app.update","app.common.config")
         if "list" in sys.argv:
             blocked+=("maa","app.core.core","sentry_sdk")
         if fullname.startswith(blocked):

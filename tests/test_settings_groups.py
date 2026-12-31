@@ -98,6 +98,28 @@ def test_creation_and_rebuild_never_persist_and_recover_values(preferences, make
         assert rebuilt.network.proxy.input.text() == "changed"
 
 
+def test_only_startup_migrates_a_plaintext_github_key(preferences, make_page):
+    from app.desktop.update_state import migrate_github_token
+    from app.utils.crypto import crypto_manager
+
+    cfg.set(cfg.github_api_key, "legacy-fixture")
+    with patch.object(cfg, "save", wraps=cfg.save) as save:
+        assert (
+            make_page().network.github_api_key_card.lineEdit.text() == "legacy-fixture"
+        )
+        save.assert_not_called()
+        migrate_github_token()
+        assert cfg.get(cfg.github_api_key) != "legacy-fixture"
+        assert (
+            crypto_manager.decrypt_text(cfg.get(cfg.github_api_key)) == "legacy-fixture"
+        )
+        migrate_github_token()
+        assert (
+            make_page().network.github_api_key_card.lineEdit.text() == "legacy-fixture"
+        )
+        save.assert_called_once()
+
+
 def test_runtime_policy_is_refreshed_on_new_page_and_after_release(
     editor, preferences, make_page
 ):
@@ -470,6 +492,46 @@ def test_expired_cdk_remains_visible_when_settings_reopen(
     assert card.bodyLabel.text() != card.tr("Expired")
 
 
+def test_long_cdk_status_keeps_input_and_about_button_separate(preferences):
+    from qfluentwidgets import FluentIcon
+
+    from app.desktop.contracts import CdkState, CdkStatus
+    from app.view.setting_interface.widget.line_edit_card import MirrorCdkLineEditCard
+
+    card = MirrorCdkLineEditCard(
+        FluentIcon.APPLICATION, "MirrorChyan CDK", content="Optional"
+    )
+    try:
+        card.resize(820, 70)
+        card.show()
+        rid = "long-resource-name-" * 8
+        card.show_status(CdkStatus(0, rid, CdkState.MISMATCH))
+        QApplication.processEvents()
+        assert rid in card.bodyLabel.toolTip()
+        assert card.bodyLabel.accessibleName() == card.bodyLabel.text()
+        assert card.bodyLabel.geometry().right() < card.lineEdit.x()
+        assert card.lineEdit.geometry().right() < card.button.x()
+        assert card.button.geometry().right() < card.width()
+    finally:
+        card.close()
+        card.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_manual_cdk_entry_without_a_rid_keeps_the_editor_open(make_page):
+    from app.utils.crypto import crypto_manager
+
+    card = make_page().network.MirrorCard
+    assert not card.lineEdit.isEnabled()
+    card.button.rightClicked.emit()
+    card.lineEdit.setText("first")
+    assert card.lineEdit.isEnabled()
+    card.lineEdit.setText("first-and-second")
+    assert crypto_manager.decrypt_text(cfg.get(cfg.Mcdk)) == "first-and-second"
+    cfg.set(cfg.force_github, True, save=False)
+    assert not card.lineEdit.isEnabled() and not card.lineEdit.text()
+
+
 def test_force_github_persists_and_rebuilding_settings_does_not_decrypt(
     editor, make_page, monkeypatch
 ):
@@ -482,6 +544,7 @@ def test_force_github_persists_and_rebuilding_settings_does_not_decrypt(
     )
     for page in (make_page(), make_page()):
         assert page.network.force_github.isChecked()
+        page.network.MirrorCard.button.rightClicked.emit()
         assert not page.network.MirrorCard.lineEdit.isEnabled()
         assert not page.network.MirrorCard.lineEdit.text()
     decrypt.assert_not_called()

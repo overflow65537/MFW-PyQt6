@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal
 from app.common.config import cfg
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
 from app.desktop.installer import install_pending
+from app.desktop.update_state import migrate_github_token
 from app.ipc.protocol import IpcCommand, IpcRequest
 from app.utils.logger import logger
 from app.utils.version_policy import is_auto_update_permitted
@@ -116,6 +117,7 @@ class StartupFlow(QObject):
                 ),
             )
             return
+        migrate_github_token()
         pending = self.updates.refresh_pending(startup=True)
         if intent.application:
             if pending:

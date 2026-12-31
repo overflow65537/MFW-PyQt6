@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from cryptography.fernet import InvalidToken
 from PySide6.QtCore import QObject, Signal, Slot
 
 from app.common.config import cfg
@@ -13,10 +14,23 @@ from app.update.models import (
     UpdateRequest,
     UpdateResult,
 )
+from app.utils.crypto import crypto_manager
 from app.utils.logger import logger
 from app.utils.release_notes import ensure_release_note, save_release_note
 
 from .update_request import query_for
+
+
+def migrate_github_token() -> None:
+    """Upgrade legacy preferences once on startup, never on settings page render."""
+    value = cfg.get(cfg.github_api_key)
+    if not isinstance(value, str) or not value.strip():
+        return
+    try:
+        if not crypto_manager.is_encrypted_text(value):
+            cfg.set(cfg.github_api_key, crypto_manager.encrypt_text(value.strip()))
+    except (OSError, ValueError, TypeError, InvalidToken, RuntimeError):
+        logger.warning("迁移 GitHub API Key 到加密存储失败")
 
 
 class UpdateState(QObject):

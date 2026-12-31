@@ -117,7 +117,6 @@ def _exercise_window():
     from app.common.config import cfg, qconfig
     from app.core.item import TaskItem
     from app.desktop.contracts import UpdateSource
-    from app.utils.hotkey_manager import GlobalHotkeyManager
     from app.view.main_window.assembly import create_window, dispose_window
     from app.view.task_interface.components.list_widget import TaskDragListWidget
     from app.view.task_interface.components.logoutput_widget import LogoutputWidget
@@ -306,7 +305,6 @@ def _exercise_window():
             assert not c.migration.embedded
             assert Path(c.interface_path).parent == Path(c.configs.get_current_bundle()["path"]).resolve()
             # A late check from A must not label B or save its changelog under B.
-            # A late check must not overwrite B. The real worker runs offline.
             finish_check.set()
             await wait_for(lambda: not c.updates.active, "A check drained")
             assert "v9.8.7" not in settings_page.version_label.text()
@@ -438,6 +436,7 @@ def _exercise_window():
                 w.close()
 
     finish_check = threading.Event()
+
     def offline_get(url, **kwargs):
         if not mode and "/repos/test/A/" in url:
             finish_check.wait(12)
@@ -452,7 +451,9 @@ def _exercise_window():
             ),
         ),
         patch("app.update.transport.requests.get", offline_get),
-        patch.object(GlobalHotkeyManager, "setup"),
+        # Mock the OS backend for the entire lifetime. Mocking only setup lets
+        # keyboard.unhook_all() start native listeners during the exit check.
+        patch("app.utils.hotkey_manager.keyboard", None),
         patch(
             "app.core.core.MaaFW",
             side_effect=[b[0], a[0]] if mode == "startup" else [a[0], b[0], fake_native()],
@@ -471,6 +472,7 @@ def _exercise_window():
             loop.create_task(run())
             loop.run_forever()
             loop.run_until_complete(w.finish_shutdown())
+            assert not w.service_coordinator.updates.active
             if mode:
                 assert dispatcher.shutting_down
                 assert not w.service_coordinator.get_running_config_ids()

@@ -30,10 +30,10 @@ class UpdateSettings(SettingCardGroup):
 
         self.MirrorCard = MirrorCdkLineEditCard(
             icon=FIF.APPLICATION,
-            title=QCoreApplication.translate("SettingInterface", "mirrorchyan CDK"),
+            title=QCoreApplication.translate("SettingInterface", "MirrorChyan CDK"),
             content=QCoreApplication.translate(
                 "SettingInterface",
-                "Optional. Use MirrorChyan for downloads and check CDK status when checking for updates.",
+                "Optional. Prefer MirrorChyan downloads and verify the CDK on update checks.",
             ),
             holderText="",
             button_text=QCoreApplication.translate("SettingInterface", "About Mirror"),
@@ -68,7 +68,7 @@ class UpdateSettings(SettingCardGroup):
 
         self.force_github = SwitchSettingCard(
             FIF.UPDATE,
-            QCoreApplication.translate("SettingInterface", "Force use GitHub"),
+            QCoreApplication.translate("SettingInterface", "Always use GitHub"),
             QCoreApplication.translate(
                 "SettingInterface",
                 "Skip MirrorChyan for all update checks and downloads.",
@@ -100,9 +100,7 @@ class UpdateSettings(SettingCardGroup):
             num_only=False,
         )
         self.github_api_key_card.lineEdit.setPlaceholderText(
-            QCoreApplication.translate(
-                "SettingInterface", "Optional token for authenticated GitHub requests"
-            )
+            QCoreApplication.translate("SettingInterface", "Optional")
         )
         self.github_api_key_card.lineEdit.setText(self._get_github_api_key_text())
         self.github_api_key_card.lineEdit.textChanged.connect(
@@ -114,13 +112,14 @@ class UpdateSettings(SettingCardGroup):
             QCoreApplication.translate("SettingInterface", "Use Proxy"),
             QCoreApplication.translate(
                 "SettingInterface",
-                "After filling in the proxy settings, all traffic except that to the Mirror will be proxied.",
+                "Use this proxy for GitHub update checks and downloads only.",
             ),
             parent=self,
         )
 
         self._initialize_proxy_controls()
         self.MirrorCard.lineEdit.textChanged.connect(self._onMirrorCardChange)
+        self.MirrorCard.button.rightClicked.connect(self._unlock_mirror_card)
         self.reset_resource_card.clicked.connect(reset)
 
         self.addSettingCard(self.MirrorCard)
@@ -138,6 +137,7 @@ class UpdateSettings(SettingCardGroup):
         self.refresh()
 
     def refresh(self):
+        self._manual_entry = False
         self.interface_data = self._service_coordinator.tasks.interface
         self.reset_resource_card.setEnabled(not cfg.get(cfg.multi_resource_adaptation))
         self._configure_mirror_card()
@@ -167,6 +167,12 @@ class UpdateSettings(SettingCardGroup):
     def _edit_proxy(self, value):
         cfg.set(self._proxy_item(), value)
 
+    def _unlock_mirror_card(self):
+        # Keep the legacy manual entry shortcut on projects without a RID.
+        if not cfg.get(cfg.force_github) and not self.MirrorCard.lineEdit.isEnabled():
+            self._manual_entry = True
+            self.MirrorCard.lineEdit.setEnabled(True)
+
     def _configure_mirror_card(self):
         metadata = self.interface_data or {}
         rid = metadata.get("mirrorchyan_rid")
@@ -176,6 +182,10 @@ class UpdateSettings(SettingCardGroup):
         forced = cfg.get(cfg.force_github)
         enabled = bool(rid) and not forced
         card = self.MirrorCard
+        if forced or rid:
+            self._manual_entry = False
+        elif self._manual_entry:
+            return
         card.lineEdit.setEnabled(enabled)
         card.bodyLabel.setVisible(enabled)
         if not enabled:
@@ -190,7 +200,7 @@ class UpdateSettings(SettingCardGroup):
                 if forced
                 else QCoreApplication.translate(
                     "SettingInterface",
-                    "Resource does not support Mirrorchyan, right-click about mirror to unlock input",
+                    "No MirrorChyan RID. Right-click About Mirror to enter a CDK.",
                 )
             )
             return
@@ -203,7 +213,7 @@ class UpdateSettings(SettingCardGroup):
         card.setContent(
             QCoreApplication.translate(
                 "SettingInterface",
-                "Optional. Use MirrorChyan for downloads and check CDK status when checking for updates.",
+                "Optional. Prefer MirrorChyan downloads and verify the CDK on update checks.",
             )
         )
         status = self._updates.cdk(rid)
@@ -251,7 +261,7 @@ class UpdateSettings(SettingCardGroup):
             )
 
     def _get_github_api_key_text(self) -> str:
-        """读取 GitHub 令牌，兼容历史明文并在可行时迁移为密文。"""
+        """读取 GitHub 令牌，启动迁移前也能显示历史明文。"""
         stored_value = cfg.get(cfg.github_api_key) or ""
         if not stored_value:
             return ""
@@ -271,13 +281,6 @@ class UpdateSettings(SettingCardGroup):
                 ),
             )
             return ""
-
-        if token_text and not crypto_manager.is_encrypted_text(stored_value):
-            try:
-                cfg.set(cfg.github_api_key, crypto_manager.encrypt_text(token_text))
-                logger.info("检测到旧版明文 GitHub API Key，已自动迁移为加密存储")
-            except (OSError, ValueError, TypeError, InvalidToken) as exc:
-                logger.warning("迁移 GitHub API Key 到加密存储失败: %s", exc)
 
         return token_text
 

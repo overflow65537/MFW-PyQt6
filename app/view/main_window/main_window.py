@@ -64,7 +64,6 @@ from app.utils.asset_paths import (
     resolve_window_icon,
 )
 from app.utils.hotkey_manager import GlobalHotkeyManager
-from app.utils.local_update import path_is_update_archive_readable
 from app.utils.logger import logger
 from app.view.main_window.announcements import Announcements
 from app.view.main_window.appearance import WindowBackground, WindowTheme
@@ -209,7 +208,7 @@ class MainWindow(MSFluentWindow):
             if not url.isLocalFile():
                 continue
             candidate = Path(url.toLocalFile())
-            if candidate.is_file() and path_is_update_archive_readable(candidate):
+            if self.service_coordinator.updates.accepts_drop(candidate):
                 return candidate
         return None
 

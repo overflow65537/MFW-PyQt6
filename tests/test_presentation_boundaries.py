@@ -1,6 +1,8 @@
 """Scan every UI layer, including nested modules and relative imports."""
 
 import ast
+import subprocess
+import sys
 from importlib.util import resolve_name
 from pathlib import Path
 
@@ -8,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-LAYERS = ("core", "desktop", "presentation", "view", "widget")
+LAYERS = ("core", "update", "desktop", "presentation", "view", "widget")
 
 # Also catch service access through an injected object without an explicit import.
 PRIVATE_DESKTOP_MEMBERS = {
@@ -57,7 +59,9 @@ def under(name, *prefixes):
 
 
 def forbidden(layer, name):
-    if layer == "core":
+    if layer == "core" and under(name, "app.update"):
+        return True
+    if layer in {"core", "update"}:
         return under(
             name,
             "app.desktop",
@@ -67,6 +71,7 @@ def forbidden(layer, name):
             "app.common.signal_bus",
             "app.common.config",
             "PySide6",
+            "PyQt6",
             "qasync",
             "qfluentwidgets",
         )
@@ -82,7 +87,9 @@ def forbidden(layer, name):
         "app.core.service",
         "app.core.device",
         "app.core.config",
-        "app.utils.update",
+        "app.update",
+        "app.utils.local_update",
+        "app.utils.archive_seven",
     ):
         return True
     if layer == "widget":
@@ -190,6 +197,14 @@ def violations(layer, package, source):
         ("desktop/facade", "from ...presentation import DashboardViewModel"),
         ("core/runner", "from ...common import signal_bus"),
         ("core", "from PySide6 import QtCore"),
+        ("core", "from ..update import engine"),
+        ("update/providers", "from ...common import config"),
+        ("update", "import app.desktop.contracts"),
+        ("update", "import qfluentwidgets"),
+        ("update", "from PySide6 import QtCore"),
+        ("view", "from ..update.engine import update"),
+        ("view", "from app.utils.local_update import pending_update"),
+        ("presentation", "import app.update.models"),
     ],
 )
 def test_forbidden_dependency_examples(package, source):
@@ -214,3 +229,33 @@ def test_dependency_direction(layer):
         ):
             errors.append(f"{relative}:{line}: {name}")
     assert not errors, errors
+
+
+def test_update_import_is_headless_and_does_not_initialize_storage(tmp_path):
+    # Import in a fresh interpreter. An earlier GUI test must not mask a
+    # transitive import of global settings, logging or Qt in the engine.
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            """
+import sys
+sys.path.insert(0, sys.argv[1])
+class Block:
+    @staticmethod
+    def find_spec(fullname, *_):
+        if fullname.startswith(("PySide6", "PyQt6", "qasync", "qfluentwidgets",
+                                "app.desktop", "app.presentation", "app.view", "app.widget",
+                                "app.common.config", "app.common.signal_bus", "app.utils.logger")):
+            raise AssertionError("unexpected desktop import: " + fullname)
+sys.meta_path.insert(0, Block)
+from app.update.engine import check, update
+""",
+            str(ROOT),
+        ],
+        cwd=tmp_path,
+        check=True,
+        timeout=30,
+    )
+    assert not list(tmp_path.iterdir())

@@ -21,7 +21,11 @@ from app.desktop.contracts import (
 from app.desktop.update_request import prepare_request
 from app.desktop.update_worker import UpdateWorker
 from app.desktop.updates import UpdateService
-from app.utils.release_notes import load_release_notes, release_note_path
+from app.utils.release_notes import (
+    latest_release_note,
+    load_release_notes,
+    release_note_path,
+)
 
 
 @pytest.fixture
@@ -47,6 +51,20 @@ def workers(monkeypatch, tmp_path):
     service.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
+
+
+def test_shutdown_releases_update_settings_while_qt_is_alive(workers):
+    from shiboken6 import isValid
+
+    service, _ = workers
+    state = service.state
+    service.refresh = Mock()
+    asyncio.run(service.close())
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(state)
+    assert service.refresh is None
+    asyncio.run(service.close())
+    assert not service.active
 
 
 def test_cancelling_twice_keeps_the_original_worker_until_files_released(
@@ -498,10 +516,12 @@ def test_application_and_project_notes_are_separate_and_read_legacy(settings):
     old = release_note_path("MFW_CFA", "v0")
     old.parent.mkdir(parents=True)
     old.write_text("legacy")
+    assert latest_release_note("MFW-PyQt6") == ("v0", "legacy")
     complete(
         created[-1], UpdateOutcome.CURRENT, version=target.version, release_note="fresh"
     )
     assert load_release_notes("MFW-PyQt6") == {target.version: "fresh", "v0": "legacy"}
+    assert latest_release_note("MFW-PyQt6") == (target.version, "fresh")
     service.application(UpdateSource.CHECK)
     complete(
         created[-1],

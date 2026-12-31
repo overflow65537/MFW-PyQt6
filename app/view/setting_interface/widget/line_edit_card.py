@@ -5,21 +5,22 @@ from PySide6.QtGui import (
     QIcon,
     QIntValidator,
 )
+from PySide6.QtWidgets import QHBoxLayout
+from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import (
-    BodyLabel,
     FluentIconBase,
     LineEdit,
     PasswordLineEdit,
     SettingCard,
     ToolButton,
 )
-from qfluentwidgets import FluentIcon as FIF
 
 from app.desktop.contracts import CdkState, CdkStatus
 from app.presentation.updates import cdk_message
 from app.view.setting_interface.widget.right_check_primary_push_button import (
     RightCheckPrimaryPushButton,
 )
+from app.widget.marquee_label import OptionLabel
 
 
 class LineEditCard(SettingCard):
@@ -60,7 +61,6 @@ class LineEditCard(SettingCard):
             self.lineEdit = LineEdit(self)
         if button_type == "primary":
             self.button = RightCheckPrimaryPushButton(button_text, self)
-            self.button.rightClicked.connect(self._on_right_clicked)
         else:
             self.toolbutton = ToolButton(FIF.FOLDER_ADD, self)
 
@@ -85,10 +85,6 @@ class LineEditCard(SettingCard):
         # 设置输入限制
         if num_only:
             self.lineEdit.setValidator(QIntValidator())
-
-    def _on_right_clicked(self):
-        """处理右键点击事件"""
-        self.lineEdit.setEnabled(True)
 
 
 class MirrorCdkLineEditCard(LineEditCard):
@@ -117,19 +113,20 @@ class MirrorCdkLineEditCard(LineEditCard):
         )
 
         self.button.setText(button_text or self.tr("About Mirror"))
-        self.bodyLabel = BodyLabel(self)
-        self.bodyLabel.setWordWrap(False)
-        self.bodyLabel.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
-        self.bodyLabel.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-
-        line_edit_index = self.hBoxLayout.indexOf(self.lineEdit)
-        if line_edit_index >= 0:
-            self.hBoxLayout.insertWidget(line_edit_index, self.bodyLabel)
-            self.hBoxLayout.insertSpacing(line_edit_index + 1, 8)
-        else:
-            self.hBoxLayout.addWidget(self.bodyLabel)
+        # A long RID must not push the password field over the About button.
+        self.bodyLabel = OptionLabel(parent=self)
+        self.vBoxLayout.removeWidget(self.titleLabel)
+        heading = QHBoxLayout()
+        heading.setSpacing(12)
+        heading.addWidget(self.titleLabel)
+        heading.addWidget(self.bodyLabel, 1)
+        self.vBoxLayout.insertLayout(0, heading)
+        self.contentLabel.setWordWrap(True)
+        self.vBoxLayout.setAlignment(self.contentLabel, Qt.AlignmentFlag.AlignVCenter)
+        self.hBoxLayout.setAlignment(Qt.AlignmentFlag(0))
+        # Give the text column the space reserved by SettingCard's trailing spacer.
+        self.hBoxLayout.setStretchFactor(self.vBoxLayout, 1)
+        self.hBoxLayout.setStretch(self.hBoxLayout.indexOf(self.lineEdit) - 1, 0)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -168,9 +165,13 @@ class MirrorCdkLineEditCard(LineEditCard):
         elif status and status.state == CdkState.VALID:
             color = "#40c057"
 
-        self.bodyLabel.setStyleSheet(f"color: {color};")
-        self.bodyLabel.setText(label_text)
-        self.bodyLabel.setToolTip(label_text)
+        style = f"color: {color};"
+        if self.bodyLabel.styleSheet() != style:
+            self.bodyLabel.setStyleSheet(style)
+        if self.bodyLabel.text() != label_text:
+            self.bodyLabel.setText(label_text)
+            self.bodyLabel.setToolTip(label_text)
+            self.bodyLabel.setAccessibleName(label_text)
 
     def _format_remaining_time(self, delta_seconds: int) -> str:
         units = (

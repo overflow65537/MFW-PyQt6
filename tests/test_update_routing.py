@@ -126,3 +126,20 @@ def test_corrupt_download_keeps_trusted_tag(scenario, tmp_path):
     assert http.hosts == ["mirrorchyan.com", "cdn.invalid", "api.github.com"]
     assert http.paths[-1].endswith("/releases/tags/v2")
     assert not list((tmp_path / "update/staging").glob("*"))
+
+
+def test_failed_download_explains_both_origins_without_exposing_links(scenario):
+    run, http, _ = scenario
+    http.replies.extend(
+        [
+            mirror(content=package(), url="https://cdn.invalid/download?token=secret"),
+            response({"code": 8009, "msg": "secret"}, 403),
+            response({}, 404),
+        ]
+    )
+    result = run(UpdateSource.MANUAL)
+    assert result.outcome == UpdateOutcome.FAILED
+    mirror_error, github_error = result.message.splitlines()
+    assert "8009" in mirror_error
+    assert "GitHub" in github_error and "v2" in github_error and "404" in github_error
+    assert "secret" not in repr(result)
