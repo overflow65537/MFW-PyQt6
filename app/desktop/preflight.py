@@ -51,16 +51,49 @@ def _repair(interface, base):
     return False
 
 
+def _task_labels(inputs) -> dict[str, str]:
+    """Resolve labels once against this run's translated interface and builtins."""
+    by_name, by_key = {}, {}
+    for spec in inputs.interface.get("task", ()):
+        if not isinstance(spec, dict) or not spec.get("label"):
+            continue
+        if key := spec.get("builtin_key"):
+            by_key[key] = spec["label"]
+        elif name := spec.get("name"):
+            by_name[name] = spec["label"]
+
+    labels = {}
+    for task in inputs.config.tasks:
+        if task.is_builtin_task():
+            key = task.builtin_key
+            # A resource task with the same name hides the builtin in the
+            # merged interface. Resolve this exceptional case once per key.
+            if key not in by_key:
+                definition = inputs.builtins.get_by_key(key)
+                by_key[key] = (
+                    inputs.builtins.i18n_service.translate_text(definition.label)
+                    if definition else None
+                )
+            name = by_key[key]
+        else:
+            name = by_name.get(task.name)
+        if name:
+            labels[task.item_id] = str(name)
+    return labels
+
+
 class DesktopInputs:
     """Called on a worker with the execution lock held. No Qt or editor selection."""
 
     def __init__(self):
         self.changed = False
         self.hint = {}
+        self.task_labels = {}
 
     def __call__(self, repo, root, config_id, mode, *, leases):
         self.changed = False
         self.hint = {}
+        self.task_labels = {}
         inputs = read_inputs(repo, root, config_id, mode, assign_ids=True, leases=leases)
         config, interface = inputs.config, inputs.interface
         base = {t.item_id: t.task_option for t in config.tasks if t.is_base_task()}
@@ -94,6 +127,7 @@ class DesktopInputs:
 
         if sync_task_options(config.tasks, interface):
             save()
+        self.task_labels = _task_labels(inputs)
         inputs.check_plan = _check_pipeline
         return inputs
 

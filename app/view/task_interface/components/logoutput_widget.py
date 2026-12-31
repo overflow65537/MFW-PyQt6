@@ -1,9 +1,5 @@
-import re
-from html import escape
-from typing import Any
-
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QSize, Qt, QTimer
-from PySide6.QtGui import QFont, QIcon, QImage, QPainter, QPen, QResizeEvent
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtGui import QFont, QIcon, QPainter, QPen, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -21,16 +17,15 @@ from qfluentwidgets import (
     qconfig,
 )
 
-from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
-from app.desktop.log_archive import LiveImage
 from app.presentation.task.logs import RuntimeLogBinding
 from app.utils.logger import logger
-from app.utils.markdown_helper import render_markdown
+from app.view.task_interface.components.log_format import display_level, format_message
 from app.view.task_interface.components.log_item_widget import (
     LogItemData,
     LogItemWidget,
+    make_thumbnail,
 )
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
@@ -93,12 +88,6 @@ class LogoutputWidget(QWidget):
     日志输出组件
     """
 
-    # 仅当整条日志以错误关键词开头，且其后只剩空白/标点时提升等级
-    _ERROR_HINT_PATTERN = re.compile(
-        r"^\s*(?:错误|錯誤|失败|失敗|error|failed|failure)\W*$",
-        re.IGNORECASE,
-    )
-
     def __init__(
         self,
         service_coordinator: ServiceCoordinator,
@@ -107,16 +96,6 @@ class LogoutputWidget(QWidget):
     ):
         super().__init__(parent)
         self.service_coordinator = service_coordinator
-        # 缩略图预览框（自动保持比例：16:9 或 9:16）
-        self._thumb_box = QSize(54, 54)
-        # 图片压缩：PNG格式，质量100，720p分辨率
-        self._thumb_png_quality = 100  # PNG质量100（无损压缩）
-        self._target_max_size_kb = 200  # 目标最大200KB
-        self._short_edge_target = 720  # 短边目标分辨率720（短边，不是固定宽或高）
-        # 图片去重：与上一张相似度 >= 阈值则复用上一张，不新增存储
-        self._image_similarity_threshold = 0.99
-        self._last_image_bytes: QByteArray | None = None
-        self._last_image_small_gray = None  # numpy.ndarray(uint8) | None
         self._placeholder_icon = QIcon()
         # 级别颜色映射（随主题自动更新）
         self._level_color: dict[str, str] = {}
@@ -193,10 +172,14 @@ class LogoutputWidget(QWidget):
             self.main_layout.setStretch(1, 1)
 
         self.logs = RuntimeLogBinding(
-            service_coordinator.runtime, service_coordinator.view_signals, self
+            service_coordinator.runtime,
+            service_coordinator.view_signals,
+            self,
+            task_panel=True,
         )
         self.logs.reset.connect(self._replace_logs)
         self.logs.added.connect(self._on_runtime_log_entry)
+        self.logs.image_changed.connect(self._on_image_changed)
         self.logs.bind()
         service_coordinator.view_signals.config_changed.connect(self._refresh_log_icon)
         signalBus.log_zip_started.connect(self._on_zip_started)
@@ -224,10 +207,7 @@ class LogoutputWidget(QWidget):
         if available_width <= 0:
             return
         height = max(int(available_width * 9 / 16), 1)
-        if (
-            self._monitor_width == available_width
-            and self._monitor_height == height
-        ):
+        if self._monitor_width == available_width and self._monitor_height == height:
             return
         self._monitor_width = available_width
         self._monitor_height = height
@@ -349,14 +329,11 @@ class LogoutputWidget(QWidget):
     def _replace_logs(self, entries) -> None:
         self._refresh_log_icon()
         self._clear_log_widgets()
-        for entry in entries[-self._visible_limit():]:
-            self._render_runtime_log_entry(entry, capture_image=False)
+        for entry in entries[-self.logs.visible_limit :]:
+            self._add_log_row(entry)
 
     def clear_log(self):
         self.logs.clear()
-
-    def _visible_limit(self) -> int:
-        return max(1, int(cfg.get(cfg.log_max_images)))
 
     def _clear_log_widgets(self):
         """Clear only rendered widgets while switching runtime contexts."""
@@ -366,50 +343,12 @@ class LogoutputWidget(QWidget):
             self.log_list_layout.removeWidget(widget)
             widget.retire()
         self._log_items.clear()
-        self._last_image_bytes = None
-        self._last_image_small_gray = None
 
-    def _on_runtime_log_entry(self, entry: Any) -> None:
-        self._render_runtime_log_entry(entry, capture_image=True)
-        self._recent.pending = can_animate(self)
-
-    def _render_runtime_log_entry(
-        self, entry: Any, *, capture_image: bool
-    ) -> None:
-        normalized_level = self._normalize_level_by_text(entry.level, entry.text)
-        if capture_image and normalized_level in {"ERROR", "CRITICAL"}:
+    def _on_runtime_log_entry(self, entry) -> None:
+        self._add_log_row(entry)
+        if self._log_items[-1].level in {"ERROR", "CRITICAL"}:
             self._start_log_zip_attention_effect()
-        self._add_log_row(
-            entry.timestamp,
-            entry.text,
-            normalized_level,
-            task_id=entry.task_id,
-            image_bytes=entry.image_bytes,
-            capture_image=capture_image,
-        )
-        if capture_image and entry.image_bytes is None and self._log_items:
-            entry.image_bytes = self._log_items[-1].data.image_bytes
-        if capture_image:
-            logger.info(f"[{entry.level}] {entry.text}")
-
-    def _normalize_level_by_text(self, level: str, text: str) -> str:
-        """根据日志级别与关键词将消息归一化到最终显示级别。
-
-        资源日志若要以关键词自动升为 ERROR，必须满足：
-        - 关键词位于文本开头（允许前置空白）
-        - 关键词之后直到结尾不能再有文字，只能是空白或标点
-        """
-        normalized = (level or "INFO").upper()
-        if normalized in {"ERROR", "CRITICAL"}:
-            return normalized
-
-        message = str(text or "")
-        if self._ERROR_HINT_PATTERN.match(message):
-            return "ERROR"
-
-        if normalized in self._level_color:
-            return normalized
-        return "INFO"
+        self._recent.pending = can_animate(self)
 
     def _start_log_zip_attention_effect(self):
         if not self.isVisible() or self._user_event_filter_installed:
@@ -442,47 +381,56 @@ class LogoutputWidget(QWidget):
         self._user_event_filter_installed = False
 
     def eventFilter(self, obj, event):
-        if self._user_event_filter_installed and event is not None:
-            if event.type() in {
+        if (
+            self._user_event_filter_installed
+            and event is not None
+            and event.type()
+            in {
                 QEvent.Type.MouseButtonPress,
                 QEvent.Type.MouseButtonDblClick,
                 QEvent.Type.Wheel,
                 QEvent.Type.KeyPress,
                 QEvent.Type.TouchBegin,
-            }:
-                self._finish_log_zip_attention_effect()
+            }
+        ):
+            self._finish_log_zip_attention_effect()
         return super().eventFilter(obj, event)
 
-    def _add_log_row(
-        self,
-        timestamp: str,
-        text: str,
-        level: str,
-        *,
-        task_id: str | None = None,
-        image_bytes: QByteArray | None = None,
-        capture_image: bool = True,
-    ):
-        """新增一条日志（LogItemWidget）"""
-        formatted_text, has_rich_content = self._format_colored_text(text)
-        task_name = self.service_coordinator.tasks.task_label(task_id) if task_id else None
-        if image_bytes is None and capture_image and task_name:
-            image_bytes = self._try_capture_cached_image_bytes()
-        if image_bytes is not None and image_bytes.isEmpty():
-            image_bytes = None
+    def _on_image_changed(self, old, png):
+        # A row can already have been recycled by the time encoding finishes.
+        thumbnail = None
+        for item in self._log_items:
+            data = item.data
+            if data.pending_image is old or data.image_bytes is old:
+                if png and thumbnail is None:
+                    thumbnail = make_thumbnail(png)
+                item.set_image(png, thumbnail)
 
+    def _add_log_row(self, entry):
+        level = display_level(entry.level, entry.text)
+        message, rich = format_message(entry.text, self._level_color["INFO"])
+        previous = self._log_items[-1].data if self._log_items else None
+        # Consecutive entries commonly share one immutable PNG. Reuse just
+        # the existing thumbnail, keeping no pixmap cache after eviction.
+        thumbnail = (
+            previous.thumbnail
+            if previous and previous.image_bytes is entry.image_bytes
+            else make_thumbnail(entry.image_bytes)
+        )
         data = LogItemData(
             level=level,
-            task_name=task_name or self.tr("System"),
-            message=formatted_text,
-            has_rich_content=has_rich_content,
-            timestamp=timestamp,
-            image_bytes=image_bytes,
+            task_name=entry.task_name or self.tr("System"),
+            message=message,
+            has_rich_content=rich,
+            timestamp=entry.timestamp,
+            image_bytes=entry.image_bytes,
+            pending_image=entry.pending_image,
+            thumbnail=thumbnail,
         )
 
         # Keep the existing rows in order. Only an evicted, idle row can be
         # reused. A pending mouse release must never open a different image.
-        limit = self._visible_limit()
+        limit = self.logs.visible_limit
         item = None
         while len(self._log_items) >= limit:
             oldest = self._log_items.pop(0)
@@ -497,7 +445,6 @@ class LogoutputWidget(QWidget):
         if item is None:
             item = LogItemWidget(
                 data,
-                thumb_box=self._thumb_box,
                 placeholder_icon=self._placeholder_icon,
                 parent=self.log_container,
             )
@@ -506,115 +453,10 @@ class LogoutputWidget(QWidget):
         self.log_list_layout.insertWidget(len(self._log_items), item)
         self._log_items.append(item)
         base = self._level_color["INFO"]
-        item.apply_theme(base_text_color=base, level_color=self._level_color.get(level, base))
+        item.apply_theme(
+            base_text_color=base, level_color=self._level_color.get(level, base)
+        )
         self._scroll_to_bottom()
-
-    def _sanitize_color(self, raw: str) -> str:
-        """过滤颜色字符串，防止注入并保留常见格式"""
-        color = (raw or "").strip()
-        if re.fullmatch(r"[#a-zA-Z0-9(),.%/\s-]{1,64}", color):
-            return color
-        return self._resolve_base_text_color()
-
-    def _format_colored_text(self, text: str) -> tuple[str, bool]:
-        """
-        解析文本内容，支持 Markdown、HTML 和 [color:xxx]...[/color] 结构
-        返回 (富文本字符串, 是否包含富文本内容)
-        """
-        # 检测是否包含颜色标记
-        color_pattern = re.compile(
-            r"\[color:([^\]]+)\](.*?)\[/color\]", re.IGNORECASE | re.DOTALL
-        )
-        has_color_markup = bool(color_pattern.search(text))
-
-        # 快速检测是否可能包含 Markdown 或 HTML 内容
-        # 检查 HTML 标签（包括自闭合标签如 <br>, <hr> 和成对标签）
-        html_tag_pattern = re.compile(
-            r"<[a-zA-Z][^>]*(?:/>|>[^<]*</[a-zA-Z]+>|>)", re.DOTALL | re.IGNORECASE
-        )
-        has_html = bool(html_tag_pattern.search(text))
-
-        # 检查常见的 Markdown 语法特征
-        md_indicators = [
-            r"#{1,6}\s",  # 标题
-            r"\*\*[^*]+\*\*",  # 粗体
-            r"(?<!\*)\*(?!\*)[^*]+\*(?!\*)",  # 斜体（避免与粗体冲突）
-            r"`[^`]+`",  # 行内代码
-            r"```",  # 代码块标记
-            r"\[[^\]]+\]\([^\)]+\)",  # 链接
-            r"^\s*[-*+]\s+",  # 无序列表（必须以行首开始）
-            r"^\s*\d+\.\s+",  # 有序列表（必须以行首开始）
-            r"^\s*>\s+",  # 引用
-        ]
-        # 使用MULTILINE模式，使^能够匹配每行的开始
-        has_markdown = any(
-            re.search(pattern, text, re.MULTILINE) for pattern in md_indicators
-        )
-
-        # 表格检测：需要包含至少两列（至少两个|）和分隔行
-        # 表格模式：包含|的行，且后面跟着包含-或=的分隔行
-        table_pattern = re.compile(
-            r"\|[^\|]+\|[^\|]+.*\n.*\|[\s\-\=:]+\|", re.MULTILINE
-        )
-        if table_pattern.search(text):
-            has_markdown = True
-
-        has_rich_content = has_color_markup or has_markdown or has_html
-
-        # 处理颜色标记：先提取颜色标记，对标记内的内容分别处理
-        if has_color_markup:
-            parts: list[str] = []
-            last_index = 0
-
-            for match in color_pattern.finditer(text):
-                # 处理前置文本（可能包含 Markdown/HTML）
-                prefix = text[last_index : match.start()]
-                if prefix:
-                    prefix_html = render_markdown(prefix)
-                    parts.append(prefix_html)
-
-                # 处理颜色标记内的内容（可能包含 Markdown/HTML）
-                color = self._sanitize_color(match.group(1))
-                content = match.group(2)
-                content_html = render_markdown(content)
-                # 在渲染后的 HTML 上应用颜色样式
-                parts.append(f'<span style="color: {color};">{content_html}</span>')
-                last_index = match.end()
-
-            # 处理剩余文本
-            if last_index < len(text):
-                suffix = text[last_index:]
-                suffix_html = render_markdown(suffix)
-                parts.append(suffix_html)
-
-            result = "".join(parts)
-            # 如果渲染后包含 HTML 标签，说明有富文本内容
-            has_rich_result = bool(re.search(r"<[a-zA-Z]", result))
-            return result, has_rich_result
-        elif has_rich_content:
-            # 有 Markdown/HTML 但没有颜色标记，直接渲染
-            html_content = render_markdown(text)
-            # 验证渲染后确实包含HTML标签（确保渲染成功）
-            if re.search(r"<[a-zA-Z]", html_content):
-                return html_content, True
-            else:
-                # 如果渲染后没有HTML标签，说明可能是纯文本，回退到纯文本处理
-                if "\n" in text:
-                    escaped_text = escape(text)
-                    escaped_text = escaped_text.replace("\n", "<br>")
-                    return escaped_text, True
-                else:
-                    return escape(text), False
-        else:
-            # 纯文本：如果有换行符，需要转换为HTML的<br>标签以正确显示
-            if "\n" in text:
-                escaped_text = escape(text)
-                # 将换行符转换为<br>标签
-                escaped_text = escaped_text.replace("\n", "<br>")
-                return escaped_text, True  # 需要RichText格式来渲染<br>
-            else:
-                # 纯文本单行，直接返回转义后的内容
-                return escape(text), False
 
     def _scroll_to_bottom(self):
         """自动滚动到底部（布局/富文本渲染完成后再滚动）。"""
@@ -655,158 +497,6 @@ class LogoutputWidget(QWidget):
         if v_bar:
             v_bar.setValue(maximum)
 
-    def _try_capture_cached_image_bytes(self) -> QByteArray | None:
-        """只读取本配置已显示的预览快照，不额外发起截图。"""
-        frame = self.service_coordinator.runtime.monitor.latest_frame
-        if frame is None:
-            return None
-        try:
-            import numpy as np
-
-            cached = np.asarray(frame.convert("RGB"))[:, :, ::-1]
-            if not isinstance(cached, np.ndarray):
-                logger.debug(f"[LogImage] cached is not numpy array, type: {type(cached)}")
-                return None
-            if cached.ndim < 2:
-                logger.debug(f"[LogImage] cached ndim < 2, ndim: {cached.ndim}")
-                return None
-            h, w = int(cached.shape[0]), int(cached.shape[1])
-            if h <= 0 or w <= 0:
-                logger.debug(f"[LogImage] Invalid dimensions: {w}x{h}")
-                return None
-            logger.debug(f"[LogImage] Got frame: {w}x{h}, ndim={cached.ndim}, dtype={cached.dtype}")
-
-            # 常见情况：HWC, 3 通道 BGR
-            if cached.ndim == 3 and cached.shape[2] >= 3:
-                # 先做相似度去重：缩小成灰度图比较
-                curr_small = self._to_small_gray(cached, size=(64, 64))
-                if (
-                    curr_small is not None
-                    and self._last_image_small_gray is not None
-                    and self._last_image_bytes is not None
-                ):
-                    similarity = self._image_similarity(curr_small, self._last_image_small_gray)
-                    #logger.info(f"[图片相似度] 当前相似度: {similarity:.2%} (阈值: {self._image_similarity_threshold:.2%})")
-                    if similarity >= self._image_similarity_threshold:
-                        #logger.info(f"[图片相似度] 检测到相同图片（相似度 {similarity:.2%} >= {self._image_similarity_threshold:.2%}），复用上一张图片，不新增存储")
-                        return self._last_image_bytes
-
-                bgr = cached[:, :, :3]
-                rgb = bgr[..., ::-1]
-                # 确保是 uint8，避免 QImage/save 因 dtype 异常导致编码失败
-                if rgb.dtype != np.uint8:
-                    rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-                
-                # 智能缩放：使用短边720（短边，不是固定宽或高）
-                short_edge = min(w, h)
-                if short_edge > self._short_edge_target:
-                    # 计算缩放比例（保持宽高比，短边缩放到目标值）
-                    scale = self._short_edge_target / short_edge
-                    new_w = int(w * scale)
-                    new_h = int(h * scale)
-                    # 使用高质量缩放（LANCZOS 插值，保持细节）
-                    from PIL import Image
-                    pil_img = Image.fromarray(rgb)
-                    pil_resized = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                    rgb = np.array(pil_resized, dtype=np.uint8)
-                    w, h = new_w, new_h
-                    #logger.debug(f"[图片压缩] 原图 {cached.shape[1]}x{cached.shape[0]} (短边{short_edge}) 缩放到 {w}x{h} (短边{min(w, h)})")
-                else:
-                    #logger.debug(f"[图片压缩] 原图 {w}x{h} (短边{short_edge}) 短边已小于等于目标{self._short_edge_target}，保持原尺寸")
-                    pass
-                
-                rgb = np.ascontiguousarray(rgb)
-                bytes_per_line = 3 * w
-                qimg = QImage(
-                    rgb.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
-                ).copy()
-            else:
-                # 其他格式不处理（避免误解码）
-                return None
-
-            # 使用 QImageWriter 保存为 PNG 格式，质量100
-            from PySide6.QtGui import QImageWriter
-            
-            ba = QByteArray()
-            buf = QBuffer(ba)
-            buf.open(QIODevice.OpenModeFlag.WriteOnly)
-            
-            writer = QImageWriter()
-            writer.setDevice(buf)
-            writer.setFormat(b"PNG")
-            writer.setQuality(self._thumb_png_quality)  # PNG质量100
-            ok = writer.write(qimg)
-            buf.close()
-            
-            if (not ok) or ba.isEmpty():
-                logger.warning(f"[LogImage] PNG save failed: {writer.errorString()}")
-                return None
-            
-            #logger.debug(f"[图片压缩] PNG 保存成功，大小: {ba.size()} bytes ({ba.size()/1024:.1f}KB), 质量: {self._thumb_png_quality}, 分辨率: {w}x{h}")
-            
-            if ba.isEmpty():
-                return None
-
-            # 更新“上一张图片”缓存（用于后续去重复用）
-            try:
-                self._last_image_bytes = ba
-                if "curr_small" not in locals() or curr_small is None:
-                    curr_small = self._to_small_gray(cached, size=(64, 64))
-                self._last_image_small_gray = curr_small
-            except Exception:
-                pass
-
-            return ba
-        except Exception as e:
-            logger.exception(f"[LogImage] Exception during image processing: {e}")
-            return None
-
-    def _to_small_gray(self, frame_bgr, *, size: tuple[int, int]):
-        """将 BGR numpy 图像缩小并转为灰度 uint8，用于相似度比较。"""
-        try:
-            import numpy as np  # type: ignore
-
-            if frame_bgr is None or not isinstance(frame_bgr, np.ndarray):
-                return None
-            if frame_bgr.ndim != 3 or frame_bgr.shape[2] < 3:
-                return None
-            h, w = int(frame_bgr.shape[0]), int(frame_bgr.shape[1])
-            th, tw = int(size[0]), int(size[1])
-            if h <= 1 or w <= 1 or th <= 0 or tw <= 0:
-                return None
-
-            ys = np.linspace(0, h - 1, th).astype(np.int32)
-            xs = np.linspace(0, w - 1, tw).astype(np.int32)
-            small = frame_bgr[np.ix_(ys, xs)]  # (th, tw, c)
-            b = small[..., 0].astype(np.float32)
-            g = small[..., 1].astype(np.float32)
-            r = small[..., 2].astype(np.float32)
-            gray = (0.114 * b + 0.587 * g + 0.299 * r).clip(0, 255).astype(np.uint8)
-            return gray
-        except Exception:
-            return None
-
-    def _image_similarity(self, a_gray, b_gray) -> float:
-        """返回 [0,1] 相似度；1 表示完全相同。"""
-        try:
-            import numpy as np  # type: ignore
-
-            if a_gray is None or b_gray is None:
-                return 0.0
-            if not isinstance(a_gray, np.ndarray) or not isinstance(b_gray, np.ndarray):
-                return 0.0
-            if a_gray.shape != b_gray.shape:
-                return 0.0
-            diff = np.abs(a_gray.astype(np.int16) - b_gray.astype(np.int16)).mean()
-            sim = 1.0 - float(diff) / 255.0
-            if sim < 0.0:
-                return 0.0
-            if sim > 1.0:
-                return 1.0
-            return sim
-        except Exception:
-            return 0.0
-
     def _refresh_log_icon(self):
         """Reload on binding or resource change, including same-path updates."""
         try:
@@ -819,12 +509,3 @@ class LogoutputWidget(QWidget):
         except (OSError, ValueError) as exc:
             logger.debug("加载日志占位图标失败: %s", exc)
         self._placeholder_icon = QApplication.windowIcon()
-
-    def snapshot_images(self) -> tuple[LiveImage, ...]:
-        """Copy Qt-owned bytes before handing the snapshot to the archive worker."""
-        offset = max(0, len(self._log_items) - self._visible_limit())
-        return tuple(
-            LiveImage(index, item.data.timestamp, item.data.task_name, bytes(item.data.image_bytes))
-            for index, item in enumerate(self._log_items[offset:], offset)
-            if item.data.image_bytes
-        )

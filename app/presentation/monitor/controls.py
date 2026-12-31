@@ -62,8 +62,11 @@ class _Binding(QObject):
 
     def capture(self, image):
         if self.active and not self.stopping:
-            self.state.update_frame(image)
-            if self.active:
+            frame = self.session.frame
+            accepted = self.state.update_frame(
+                image, connection_id=frame.connection_id if frame is not None else None
+            )
+            if accepted and self.active:
                 self.controls.image_changed.emit(image)
 
     def ended(self):
@@ -96,6 +99,7 @@ class _Binding(QObject):
                 self.controls.changed.emit()
 
     def stop(self):
+        self.state.invalidate_log_frame()
         if self.stopping or not (self.starting or self.session.monitoring_active):
             return
         self.stopping = self.controls.track(self._stop())

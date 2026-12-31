@@ -1,14 +1,20 @@
 """Bounded rows, icon invalidation, and mouse releases across log eviction."""
 
-from unittest.mock import patch
+import asyncio
+from threading import Event
+from unittest.mock import Mock, patch
 
 import pytest
-from PySide6.QtCore import QByteArray, QEvent, QEventLoop, Qt
+from PIL import Image
+from PySide6.QtCore import QEvent, QEventLoop, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QToolButton
 
 from app.common.config import cfg
+from app.desktop import runtime_logs
+from app.presentation.task.logs import RuntimeLogBinding
+from app.view.task_interface.components.log_format import display_level, format_message
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.panel_splitter import LOG_PANEL_MIN_WIDTH
 
@@ -28,9 +34,13 @@ def history(editor, monkeypatch):
     assert image.save(str(root / "blue.png"))
     interface = services._interface_manager.get_interface()
     interface.update(log="red.png", icon="blue.png")
+    context = services.get_runtime_context("A")
+    context.current_task = "T"
+    context.current_task_name = "Daily"
+    context.monitor.update_frame(Image.new("RGB", (8, 8), "blue"))
     logs = services.runtime.logs
     logs.append("INFO", "**old**")
-    logs.entries[-1].image_bytes = QByteArray((root / "blue.png").read_bytes())
+    context.monitor.clear_frame()
     panel = LogoutputWidget(services)
     yield services, panel, logs
     panel.deleteLater()
@@ -70,7 +80,7 @@ def test_eviction_reuses_only_the_oldest_and_resets_image_style_and_source(histo
     services, panel, logs = history
     original = panel._log_items[-1]
     assert original.data.has_rich_content
-    assert len(panel.snapshot_images()) == 1
+    assert len(logs.snapshot_images()) == 1
     context = services.get_runtime_context("A")
     context.current_task = "T"
     with (
@@ -84,7 +94,7 @@ def test_eviction_reuses_only_the_oldest_and_resets_image_style_and_source(histo
     assert original.data.message == "plain 9"
     assert original.level == "WARNING"
     assert not original.data.has_rich_content
-    assert not panel.snapshot_images()
+    assert not logs.snapshot_images()
     button = original.findChild(QToolButton)
     assert not button.isEnabled()
     assert icon_color(button) == QColor("red")
@@ -162,3 +172,203 @@ def test_burst_has_one_highlight_and_archive_mark_is_interruptible(history):
     finally:
         preferences().set_static(False)
         panel.hide()
+
+
+@pytest.mark.parametrize(
+    "level,text,expected",
+    [
+        ("DEBUG", "details", "INFO"),
+        ("DEBUG", " failure!! ", "ERROR"),
+        ("WARNING", "failed during processing", "WARNING"),
+        ("INFO", "错误 42", "INFO"),
+        ("INFO", "xerror", "INFO"),
+        ("INFO", "FAILED!", "ERROR"),
+        ("WARNING", " 失敗。", "ERROR"),
+        ("INFO", "錯誤", "ERROR"),
+        ("CRITICAL", "error", "CRITICAL"),
+    ],
+)
+def test_display_levels_respect_keyword_boundaries(level, text, expected):
+    assert display_level(level, text) == expected
+
+
+def test_rich_and_plain_log_messages():
+    assert format_message("x & y < 5", "black") == ("x & y < 5", False)
+    assert format_message("x & y\n< 5", "black") == ("x &amp; y<br>&lt; 5", True)
+    for text, expected in (
+        ("**done**", "<strong>done</strong>"),
+        ("<b>done</b>", "<b>done</b>"),
+        ("[color:#345678]go[/color]", "color: #345678;"),
+        ('[color:red";]go[/color]', "color: black;"),
+    ):
+        rendered, rich = format_message(text, "black")
+        assert rich and expected in rendered
+
+
+def test_two_panels_are_read_only_and_share_the_same_archive_window(editor):
+    services, _, _ = editor
+    context = services.get_runtime_context("A")
+    logs = context.logs
+    context.current_task = "T"
+    context.current_task_name = "Daily"
+    context.monitor.update_frame(Image.new("RGB", (8, 8), "blue"))
+    old_limit = cfg.get(cfg.log_max_images)
+    panels = []
+    try:
+        cfg.set(cfg.log_max_images, 3, save=False)
+        with patch("app.desktop.runtime_logs.logger") as logger:
+            logs.append("DEBUG", "**first**")
+            original = logs.entries[0]
+            for _ in range(2):
+                panels.append(LogoutputWidget(services))
+            for text in ("second", "third"):
+                logs.append("INFO", text)
+            logger.info.assert_called_with("[%s] %s", "INFO", "third")
+            assert logger.info.call_count == 2
+            assert original.level == "DEBUG" and original.text == "**first**"
+            for panel in panels:
+                rows = panel._log_items
+                assert rows[0].level == "INFO"
+                assert rows[0].data.thumbnail is rows[-1].data.thumbnail
+                assert rows[0].data.thumbnail is not None
+            cfg.set(cfg.log_max_images, 1, save=False)
+            assert all(len(panel._log_items) == 1 for panel in panels)
+            assert len(logs.snapshot_images()) == 1
+            context.monitor.update_frame(Image.new("RGB", (8, 8), "red"))
+            cfg.set(cfg.log_max_images, 3, save=False)
+            assert [image.index for image in logs.snapshot_images()] == [2]
+            assert services.select_config("B")
+            assert services.select_config("A")
+            for panel in panels:
+                rows = panel._log_items
+                assert len(rows) == 3
+                assert rows[0].data.image_bytes is rows[1].data.image_bytes is None
+                assert rows[2].data.image_bytes is original.image_bytes
+                assert icon_color(rows[2]._preview_button) == QColor("blue")
+            assert logger.info.call_count == 2
+    finally:
+        for panel in panels:
+            panel.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        cfg.set(cfg.log_max_images, old_limit, save=False)
+
+
+def test_only_active_task_panel_subscriptions_mirror_to_gui_log(editor):
+    services = editor[0]
+    logs = services.runtime.logs
+    debug = RuntimeLogBinding(services.runtime, services.view_signals)
+    observed = Mock()
+    debug.added.connect(observed)
+    debug.bind()
+    with patch.object(runtime_logs, "logger") as logger:
+        logs.append("INFO", "debug only")
+        observed.assert_called_once()
+        panel = LogoutputWidget(services)
+        assert panel._log_items[0].data.message == "debug only"
+        logger.info.assert_not_called()
+        logs.append("WARNING", "live")
+        logger.info.assert_called_once_with("[%s] %s", "WARNING", "live")
+        assert services.select_config("B")
+        logs.append("INFO", "background")
+        assert services.select_config("A")
+        assert panel._log_items[-1].data.message == "background"
+        panel.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        logs.append("INFO", "panel destroyed")
+        assert logger.info.call_count == 1
+
+
+def test_byte_budget_releases_all_shared_rows_and_pressed_thumbnail(
+    editor, monkeypatch
+):
+    services = editor[0]
+    context = services.get_runtime_context("A")
+    context.current_task = "T"
+    logs = context.logs
+    red, green, blue = (
+        Image.new("RGB", (16, 8), value) for value in ("red", "lime", "blue")
+    )
+    sizes = [len(runtime_logs._encode_png(image)) for image in (red, green, blue)]
+    limit = sizes[1] + max(sizes[0], sizes[2])
+    monkeypatch.setattr(runtime_logs, "MAX_LOG_IMAGE_BYTES", limit)
+    panels = [LogoutputWidget(services), LogoutputWidget(services)]
+    try:
+        context.monitor.update_frame(red)
+        logs.append("INFO", "red")
+        logs.append("INFO", "red again")
+        context.monitor.update_frame(green)
+        logs.append("INFO", "green")
+        previous = logs.snapshot_images()
+        assert len(previous) == 3
+        assert previous[0].pixels is previous[1].pixels
+        assert previous[2].pixels != previous[0].pixels
+        for panel in panels:
+            panel._log_items[0]._preview_button.setDown(True)
+        context.monitor.update_frame(blue)
+        logs.append("INFO", "blue")
+        assert [item.index for item in logs.snapshot_images()] == [2, 3]
+        assert previous[0].pixels == runtime_logs._encode_png(red)
+        for panel in panels:
+            assert len(panel._log_items) == 4
+            for item in panel._log_items[:2]:
+                assert item.data.thumbnail is item.data.image_bytes is None
+                assert not item._preview_button.isDown()
+                assert not item._preview_button.isEnabled()
+            assert panel._log_items[-1]._preview_button.isEnabled()
+    finally:
+        for panel in panels:
+            panel.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_slow_image_updates_only_matching_rows_after_rebind(editor):
+    services = editor[0]
+    context = services.get_runtime_context("A")
+    context.current_task = "T"
+    logs = context.logs
+    panels = [LogoutputWidget(services), LogoutputWidget(services)]
+    release = Event()
+    encode = runtime_logs._encode_png
+
+    def slow(frame):
+        assert release.wait(3)
+        return encode(frame)
+
+    async def exercise():
+        try:
+            context.monitor.update_frame(Image.new("RGB", (8, 8), "blue"))
+            logs.append("INFO", "first")
+            logs.append("INFO", "second")
+            assert services.select_config("B")
+            services.runtime.logs.append("INFO", "other configuration")
+            assert services.select_config("A")
+            context.current_task = None
+            logs.append("INFO", "no image")
+            rows = [list(panel._log_items) for panel in panels]
+            for group in rows:
+                assert [row.data.message for row in group] == [
+                    "first",
+                    "second",
+                    "no image",
+                ]
+                assert all(not row._preview_button.isEnabled() for row in group)
+        finally:
+            release.set()
+        async with asyncio.timeout(3):
+            while logs.entries[0].pending_image:
+                await asyncio.sleep(0.005)
+        for panel, group in zip(panels, rows, strict=True):
+            assert panel._log_items == group
+            assert group[0].data.thumbnail is group[1].data.thumbnail
+            assert icon_color(group[0]._preview_button) == QColor("blue")
+            assert group[1]._preview_button.isEnabled()
+            assert not group[2]._preview_button.isEnabled()
+            assert all(item.data.pending_image is None for item in group)
+
+    try:
+        with patch.object(runtime_logs, "_encode_png", side_effect=slow):
+            asyncio.run(exercise())
+    finally:
+        for panel in panels:
+            panel.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

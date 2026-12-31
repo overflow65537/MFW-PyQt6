@@ -6,7 +6,6 @@ from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTIO
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
 from app.core.builtin_task_loader import (
     TASK_SOURCE_BUILTIN,
-    BuiltinTaskDefinition,
     BuiltinTaskLoader,
     build_effective_interface,
 )
@@ -101,11 +100,6 @@ class TaskService:
             self.resource_interface, self.builtin_task_loader
         )
         self.default_option = self.gen_default_option()
-
-    def get_builtin_task_definition(self, task: TaskItem) -> BuiltinTaskDefinition | None:
-        if not task or not task.is_builtin_task():
-            return None
-        return self.builtin_task_loader.get_by_key(task.builtin_key)
 
     def update_runtime_interface(self, interface: Dict[str, Any]) -> None:
         """更新运行期 interface，同时保留 Core 外部加载的内置任务描述。"""

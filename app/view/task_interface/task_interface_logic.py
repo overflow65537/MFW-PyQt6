@@ -102,7 +102,7 @@ class TaskInterface(UI_TaskInterface, QWidget):
         super().hideEvent(event)
 
     def snapshot_log_images(self):
-        return self.log_output_widget.snapshot_images()
+        return self.service_coordinator.runtime.logs.snapshot_images()
 
     def tutorial_anchor(self, key):
         if key == "controller":
