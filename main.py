@@ -28,9 +28,7 @@ MFW-ChainFlow Assistant 启动文件
 
 import os
 import sys
-import atexit
 import traceback
-from pathlib import Path
 
 from app.utils.install_paths import (
     is_packed,
@@ -40,302 +38,41 @@ from app.utils.install_paths import (
 from app.utils.maafw_binary import configure_packed_maafw_binary_path
 
 
-_install_root = resolve_install_root()
-
-
 def _show_fatal_startup_error(exc_type, exc_value, exc_traceback) -> None:
-    """显示启动阶段致命错误，优先使用项目内 Fluent 弹窗。"""
     try:
-        from app.utils.startup_dialog import show_startup_failure_dialog
+        from app.utils.startup_dialog import StartupDialogManager
 
-        show_startup_failure_dialog(exc_type, exc_value, exc_traceback)
-    except Exception:
-        tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+        StartupDialogManager().show_exception(
+            exc_type, exc_value, exc_traceback, fatal=True
+        )
+    except Exception:  # noqa: BLE001 - Qt may be the component that failed to load
         print("程序启动失败。", file=sys.stderr)
-        print(tb_text, file=sys.stderr)
-
-
-def _run() -> int:
-    from qasync import QEventLoop, asyncio
-
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication
-
-    from app.common.__version__ import __version__
-    from app.common.config import cfg, init_language_on_first_run
-    from app.common.translations import install_translations
-    from app.common.theme_manager import apply_theme_from_config
-    from app.utils.crypto import crypto_manager
-    from app.utils.logger import logger
-    from app.utils.single_instance import SingleInstanceGuard
-    from app.utils.startup_cli import parse_startup_cli
-    from app.utils.startup_strategy import (
-        ExistingInstanceAction,
-        ReuseExistingCommand,
-        decide_existing_instance_action,
-        decide_reuse_existing_command,
-    )
-
-    # 启动参数解析（单实例检查前处理 --force-restart）
-    options, qt_extra, deprecated_cli = parse_startup_cli()
-    qt_argv = [sys.argv[0]] + qt_extra
-    deprecated_cli_shown = False
-
-    def _show_deprecated_cli_if_needed() -> None:
-        nonlocal deprecated_cli_shown
-        if deprecated_cli_shown or not deprecated_cli:
-            return
-        from app.utils.startup_dialog import show_deprecated_cli_dialog
-
-        logger.warning("检测到已弃用的启动参数: %s", ", ".join(deprecated_cli))
-        show_deprecated_cli_dialog(deprecated_cli)
-        deprecated_cli_shown = True
-
-    instance_key = str(resolve_install_anchor())
-
-    # DPI缩放配置（--force-restart 等待弹窗也需要）
-    if cfg.get(cfg.dpiScale) != "Auto":
-        os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "0"
-        os.environ["QT_SCALE_FACTOR"] = str(cfg.get(cfg.dpiScale))
-
-    def _create_gui() -> QApplication:
-        app = QApplication.instance()
-        if app is None or not isinstance(app, QApplication):
-            app = QApplication(qt_argv)
-            app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
-            apply_theme_from_config()
-        install_translations(app, cfg.get(cfg.language))
-        return app
-
-    early_app = None
-    single_instance = SingleInstanceGuard(instance_key)
-    if not single_instance.acquire():
-        existing_action = decide_existing_instance_action(
-            existing_instance=True,
-            reuse_existing=options.reuse_existing,
-            force_restart=options.force_restart,
-        )
-        if existing_action == ExistingInstanceAction.REUSE:
-            try:
-                from app.ipc.protocol import IpcStatus
-                from PySide6.QtCore import QCoreApplication
-
-                ipc_app = QCoreApplication.instance()
-                if ipc_app is None:
-                    _ = QCoreApplication([sys.argv[0]])
-                reuse_command = decide_reuse_existing_command(
-                    direct_run=options.direct_run,
-                    config_id=options.config_id,
-                )
-
-                if reuse_command == ReuseExistingCommand.RUN:
-                    response = single_instance.run(
-                        options.config_id,
-                        force_restart=options.force_restart,
-                    )
-                    success_message = "已有实例已接收复用执行请求"
-                    busy_message = "已有实例正在执行任务，跳过复用执行请求"
-                elif reuse_command == ReuseExistingCommand.SWITCH_CONFIG:
-                    response = single_instance.switch_config(
-                        options.config_id or ""
-                    )
-                    success_message = "已有实例已接收配置切换请求"
-                    busy_message = "已有实例暂时无法切换配置"
-                else:
-                    response = single_instance.activate()
-                    success_message = "已有实例已激活"
-                    busy_message = "已有实例暂时无法激活"
-
-                if response.status in {IpcStatus.OK, IpcStatus.ACCEPTED}:
-                    logger.info(success_message)
-                    return 0
-                if response.status == IpcStatus.BUSY:
-                    logger.info(busy_message)
-                    return 2
-                logger.warning(
-                    "向已有实例发送复用请求失败: command=%s status=%s code=%s",
-                    reuse_command.value,
-                    response.status.value,
-                    response.code,
-                )
-                return 1
-            except Exception:
-                logger.exception("未知错误")
-                return 3
-
-        early_app = _create_gui()
-        _show_deprecated_cli_if_needed()
-        if existing_action == ExistingInstanceAction.RESTART:
-            from app.utils.startup_dialog import run_force_restart_shutdown_flow
-
-            if not run_force_restart_shutdown_flow(instance_key):
-                return 1
-        else:
-            from app.utils.startup_dialog import run_duplicate_instance_flow
-
-            outcome = run_duplicate_instance_flow(instance_key)
-            if outcome == "activated":
-                return 0
-            if outcome == "failed":
-                return 1
-        if not single_instance.acquire():
-            return 1
-
-    atexit.register(single_instance.release)
-
-    logger.info(f"MFW 版本:{__version__}")
-    logger.info(f"当前工作目录: {os.getcwd()}")
-
-    import faulthandler
-
-    log_dir = Path("debug")
-    log_dir.mkdir(exist_ok=True)
-    crash_log = open(log_dir / "crash.log", "a", encoding="utf-8")
-    faulthandler.enable(file=crash_log, all_threads=True)
-    # 检查并加载密钥
-    crypto_manager.ensure_key_exists()
-
-    # 全局异常钩子
-    def global_except_hook(exc_type, exc_value, exc_traceback):
-        logger.exception(
-            "未捕获的全局异常:", exc_info=(exc_type, exc_value, exc_traceback)
-        )
-        # 显示异常弹窗
-        try:
-            from app.utils.startup_dialog import show_uncaught_exception_dialog
-
-            show_uncaught_exception_dialog(exc_type, exc_value, exc_traceback)
-        except Exception as dialog_err:
-            # 弹窗失败时仅记录日志，避免递归
-            logger.error(f"显示异常弹窗失败: {dialog_err}")
-
-    sys.excepthook = global_except_hook
-
-    # Only the owner may persist first-run settings. Duplicate dialogs have
-    # already installed the configured translations without writing anything.
-    init_language_on_first_run()
-    app = early_app or _create_gui()
-    _show_deprecated_cli_if_needed()
-
-    try:
-        import maa
-        from maa.context import Context
-        from maa.custom_action import CustomAction
-        from maa.custom_recognition import CustomRecognition
-        from maa.library import Library
-
-        # 在此触发 dylib/dll 加载，避免进入主窗口导入后再因缺失依赖崩溃
-        Library.version()
-    except (ImportError, OSError) as e:
-        error_msg = str(e).lower()
-        if sys.platform == "win32" and any(
-            keyword in error_msg
-            for keyword in [
-                "dll",
-                "vcruntime",
-                "msvcp",
-                "api-ms-win",
-                "找不到指定的模块",
-                "specified module could not be found",
-                "failed to load",
-                "cannot load",
-            ]
-        ):
-            from app.utils.startup_dialog import show_vcredist_missing_dialog
-
-            show_vcredist_missing_dialog()
-        else:
-            raise
-
-    loop = QEventLoop(app)
-
-    def handle_async_exception(loop, context):
-        logger.exception("异步任务异常:", exc_info=context.get("exception"))
-
-    loop.set_exception_handler(handle_async_exception)
-    asyncio.set_event_loop(loop)
-
-    from app.desktop.app_command_dispatcher import AppCommandDispatcher
-    from app.view.main_window.assembly import create_window, dispose_window
-
-    dispatcher = AppCommandDispatcher(loop)
-    single_instance.set_command_handler(dispatcher.submit)
-    if single_instance.start_activation_server(app):
-        atexit.register(single_instance.stop_activation_server)
-    else:
-        logger.warning("单实例 IPC 服务启动失败，重复启动时将无法控制已有窗口")
-
-    # 初始化 GPU 信息缓存
-    try:
-        from app.utils.gpu_cache import gpu_cache
-
-        gpu_cache.initialize()
-    except Exception as e:
-        logger.warning(f"GPU 信息缓存初始化失败，忽略: {e}")
-
-    w = create_window(loop, dispatcher, options)
-    w.show()
-
-    # 连接应用退出信号到事件循环停止
-    app.aboutToQuit.connect(loop.stop)
-
-    # 运行事件循环
-    with loop:
-        loop.run_forever()
-        logger.debug("关闭异步任务完成")
-        # A direct Qt quit may bypass closeEvent while native work is pending.
-        loop.run_until_complete(w.finish_shutdown())
-        loop.run_until_complete(dispatcher.close())
-
-        # Cancel all pending tasks before closing the loop
-        try:
-            # Get and cancel all pending tasks
-            pending = asyncio.all_tasks(loop)
-            for task in pending:
-                task.cancel()
-
-            # Wait for all tasks to be cancelled (gather handles empty list safely)
-            if pending:
-                loop.run_until_complete(
-                    asyncio.gather(*pending, return_exceptions=True)
-                )
-
-            # Double-check for any remaining tasks created during cancellation
-            remaining = asyncio.all_tasks(loop)
-            if remaining:
-                logger.warning(f"发现 {len(remaining)} 个未取消的任务，正在强制取消")
-                for task in remaining:
-                    task.cancel()
-                loop.run_until_complete(
-                    asyncio.gather(*remaining, return_exceptions=True)
-                )
-        except Exception as e:
-            logger.warning(f"取消待处理任务时出错: {e}")
-
-    dispose_window(w)
-    return 0
+        traceback.print_exception(exc_type, exc_value, exc_traceback, file=sys.stderr)
 
 
 def main() -> int:
-    # Resolve the real standalone entry before a worker replaces argv[0].
+    # Resolve the standalone entry before changing directories or replacing argv.
+    anchor = resolve_install_anchor()
+    root = resolve_install_root(anchor)
     if is_packed():
-        configure_packed_maafw_binary_path(_install_root)
+        configure_packed_maafw_binary_path(root)
     role = sys.argv[1:2]
     if role == ["--agent-worker"]:
-        # Keep the working directory supplied by the owning bundle.
         from app.agent_worker import run_worker
 
         return run_worker(sys.argv[2:])
 
-    os.chdir(_install_root)
+    os.chdir(root)
     if role == ["--cli"]:
         from app.cli import run_cli
 
-        return run_cli(_install_root, sys.argv[2:])
+        return run_cli(root, sys.argv[2:])
 
     try:
-        return _run()
-    except Exception:
+        from app.desktop_entry import run_desktop
+
+        return run_desktop(anchor)
+    except Exception:  # noqa: BLE001 - last-resort desktop startup reporting
         _show_fatal_startup_error(*sys.exc_info())
         return 1
 
