@@ -59,6 +59,7 @@ def test_first_launch_writes_complete_children_and_publishes_only_the_first(work
         assert empty.interface_task_list_materialized and not empty.know_task
         assert len(empty.tasks) == 4
         assert resolve_device(empty, repo.interface, tmp_path).resource["name"] == "Mobile"
+        assert resolve_device(repeat, repo.interface, tmp_path).resource["name"] == "Mobile"
         assert repeat.know_task == ["Daily", "Daily"]
         assert [task.is_checked for task in repeat.tasks[3:-1]] == [False, True]
         assert len({task.item_id for task in repeat.tasks}) == 6
@@ -68,13 +69,30 @@ def test_first_launch_writes_complete_children_and_publishes_only_the_first(work
 
 
 @pytest.mark.parametrize("presets", [None, [], [{"name": "default"}, {"name": "x", "controller": ["PC"]}]])
-def test_no_usable_presets_builds_a_single_default(workspace, presets):
+def test_no_usable_presets_builds_a_single_default(workspace, presets, tmp_path):
     workspace.interface["preset"] = presets
     configs, _ = open_editor_services(workspace, EditorSignals())
     assert len(configs.list_configs()) == 1
     current = configs.get_current_config()
     assert current.name == "Default Config"
     assert current.know_task == ["Daily"]
+    assert resolve_device(current, workspace.interface, tmp_path).resource["name"] == "Mobile"
+
+
+def test_first_controller_without_a_resource_does_not_hide_a_usable_pair(workspace, tmp_path):
+    workspace.interface["resource"] = [{"name": "Desktop", "controller": ["PC"]}]
+    configs, _ = open_editor_services(workspace, EditorSignals())
+    device = resolve_device(configs.get_current_config(), workspace.interface, tmp_path)
+    assert (device.controller["name"], device.resource["name"]) == ("PC", "Desktop")
+    assert [entry["name"] for entry in configs.list_configs()] == ["pc", "Daily"]
+
+
+def test_no_compatible_pair_does_not_publish_an_invalid_configuration(workspace):
+    workspace.interface["resource"] = [{"name": "Tablet", "controller": ["Other"]}]
+    with patch.object(workspace, "save_config") as save, pytest.raises(ValueError):
+        open_editor_services(workspace, EditorSignals())
+    save.assert_not_called()
+    assert not workspace.main_config_path.exists()
 
 
 def test_missing_current_id_reuses_the_existing_child_and_its_bundle(tmp_path, monkeypatch):
@@ -189,7 +207,10 @@ def test_template_detects_controller_changes_with_identical_choices(editor, tmp_
 
 
 @pytest.mark.parametrize("bundle,expected", [("A", "PC"), ("B", "Phone")])
-def test_restricted_presets_use_compatible_clean_device_settings(editor, workspace, tmp_path, bundle, expected):
+@pytest.mark.parametrize("source", ["restricted", "free", "default", "share"])
+def test_new_configs_use_compatible_clean_device_settings(
+    editor, workspace, tmp_path, bundle, expected, source,
+):
     c, repo, _ = editor
     _select_pc(c)
     spec = workspace.interface
@@ -206,12 +227,16 @@ def test_restricted_presets_use_compatible_clean_device_settings(editor, workspa
     added = []
     c.view_signals.config_added.connect(added.append)
     with patch.object(c._config_repo, "save_main_config", wraps=c._config_repo.save_main_config) as save:
-        key = c.create_config(c.tasks.target, template, "new", expected.lower(), None)
+        preset = {"restricted": expected.lower(), "free": "free"}.get(source)
+        shared = [{"name": "Daily"}] if source == "share" else None
+        key = c.create_config(c.tasks.target, template, "new", preset, shared)
         save.assert_called_once()
     assert key and c.runtime.config_id == key
     saved = repo.get(key)
     assert saved.tasks[1].task_option == {"controller_type": expected}
-    assert resolve_device(saved, spec, tmp_path).controller["name"] == expected
+    device = resolve_device(saved, spec, tmp_path)
+    assert device.controller["name"] == expected
+    assert device.resource["name"] == ("Desktop" if expected == "PC" else "Mobile")
     assert [item.item_id for item in added] == [key]
 
 
