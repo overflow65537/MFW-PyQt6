@@ -30,17 +30,6 @@ class NoticePayload:
     markdown_body: str
     image_bytes: bytes | None = None
 
-    def as_message_dict(self) -> dict[str, str | bytes]:
-        message: dict[str, str | bytes] = {
-            "title": self.title,
-            "text": self.plain_text,
-            "html": self.html_body,
-            "markdown": self.markdown_body,
-        }
-        if self.image_bytes:
-            message["image_bytes"] = self.image_bytes
-        return message
-
 
 def _timestamp_text(timestamp: datetime | str | None) -> str:
     if timestamp is None:

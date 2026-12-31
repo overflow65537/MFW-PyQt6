@@ -12,6 +12,8 @@ from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.utils.hotkey_manager import GlobalHotkeyManager
 from app.utils.notice import NoticeSendThread
+from app.utils.notice_content import build_simple_message
+from app.utils.notice_settings import CHANNELS, Destination
 from app.view.setting_interface.setting_interface import SettingInterface
 from app.view.setting_interface.widget.notice_type import BaseNoticeType
 
@@ -208,7 +210,8 @@ def test_test_notification_completes_only_for_its_own_request(preferences, monke
     monkeypatch.setattr(
         "app.view.setting_interface.widget.notice_type.send_thread", sender
     )
-    box = BaseNoticeType(parent, "DingTalk")
+    box = BaseNoticeType(parent, CHANNELS[0])
+    box.inputs["url"].setText("https://oapi.dingtalk.com/robot/mock")
     box.on_test()
     request_id = submit.call_args.kwargs["request_id"]
     assert request_id and not box.testButton.isEnabled()
@@ -248,6 +251,7 @@ def test_retired_hooks_cannot_replay_or_dispatch_after_exit(shortcuts):
 
 def test_notification_worker_reports_failures_and_releases_queue(preferences):
     import threading
+    from dataclasses import replace
 
     sender = NoticeSendThread()
     pending = threading.Event()
@@ -260,10 +264,11 @@ def test_notification_worker_reports_failures_and_releases_queue(preferences):
         release.wait(3)
         raise OSError("offline")
 
-    sender.notice_mapping["offline"] = failing_send
-    assert not sender.add_task("unknown", {}, True, request_id="invalid")
+    endpoint = Destination(replace(CHANNELS[0], send=failing_send), {})
+    payload = build_simple_message("test", "offline")
+    assert not sender.add_task("unknown", payload, request_id="invalid")
     try:
-        assert sender.add_task("offline", {}, True, request_id="first")
+        assert sender.add_task(endpoint, payload, request_id="first")
         assert pending.wait(3)
         assert not sender.is_idle()
         release.set()
@@ -273,7 +278,7 @@ def test_notification_worker_reports_failures_and_releases_queue(preferences):
         assert sender.stop(3000)
     QApplication.processEvents()
     assert completed == ["first"]
-    assert not sender.add_task("offline", {}, True, request_id="late")
+    assert not sender.add_task(endpoint, payload, request_id="late")
 
 
 def test_header_buttons_have_clear_icon_spacing_and_no_idle_frame(make_page):
