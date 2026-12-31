@@ -70,7 +70,6 @@ def test_check_does_not_download_or_create_staging(scenario, tmp_path):
     assert not (tmp_path / "update/staging").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="阶段 2 先判断开关和 RID 再读取 CDK")
 @pytest.mark.parametrize("force,rid", [(True, "demo"), (False, ""), (False, "  ")])
 def test_skip_mirror_before_credentials(scenario, force, rid):
     run, http, reads = scenario

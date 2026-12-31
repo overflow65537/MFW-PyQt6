@@ -120,8 +120,7 @@ def hotfix(tmp_path, monkeypatch, request):
             "demo",
             "v1",
         )
-        with patch.object(Update, "Mirror_ckd", return_value=""):
-            updater = request.param(target, interface)
+        updater = request.param(target, interface)
         updater.latest_update_version = "v2"
         updater.check_update = Mock(
             return_value={

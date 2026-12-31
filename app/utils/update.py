@@ -23,21 +23,20 @@ MFW-ChainFlow Assistant 更新单元
 """
 
 import os
-import platform
 import shutil
-import sys
 import tarfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from time import perf_counter
-from typing import Any, Callable, Dict, Literal, Optional
+from typing import Any, Literal
 
 import jsonc
 import requests
 from PySide6.QtCore import QThread, Signal, SignalInstance
 from requests import HTTPError, Response
 
-from app.common.config import Config, cfg
+from app.common.config import cfg
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.desktop.contracts import (
     UpdateKind,
@@ -46,6 +45,8 @@ from app.desktop.contracts import (
     UpdateSource,
     UpdateTarget,
 )
+from app.desktop.update_request import prepare_request
+from app.update.policy import allow_mirror
 from app.utils.archive_seven import (
     extract_7z_filtered_tree,
     import_py7zr,
@@ -494,24 +495,13 @@ class BaseUpdate(QThread):
         except Exception as cleanup_error:
             logger.debug(f"清理临时目录失败 {candidate_dir}: {cleanup_error}")
 
-    def Mirror_ckd(self) -> str:
-        try:
-            cdk_encrypted = cfg.get(cfg.Mcdk)
-            if not cdk_encrypted:
-                return ""
-            decrypted = crypto_manager.decrypt_payload(cdk_encrypted)
-            return decrypted.decode("utf-8")
-        except Exception:
-            logger.exception("获取ckd失败")
-            return ""
-
     def _ssl_verify(self) -> bool:
         if os.path.exists("NO_SSL"):
             logger.debug("检测到NO_SSL文件，跳过SSL验证")
             return False
         return True
 
-    def _error_dict_from_info(self, info: NetworkErrorInfo) -> Dict:
+    def _error_dict_from_info(self, info: NetworkErrorInfo) -> dict:
         return {"status": info.status, "msg": info.user_message}
 
     def _request_with_error_handling(
@@ -521,11 +511,9 @@ class BaseUpdate(QThread):
         source: Literal["github", "mirror"],
         context_label: str,
         expect_status: bool = False,
-        http_error_handler: Optional[
-            Callable[[requests.exceptions.HTTPError], Dict]
-        ] = None,
-        proxies: Optional[dict] = None,
-        headers: Optional[dict] = None,
+        http_error_handler: Callable[[requests.exceptions.HTTPError], dict] | None = None,
+        proxies: dict | None = None,
+        headers: dict | None = None,
         fallback_to_github: bool = False,
     ):
         verify = self._ssl_verify()
@@ -563,7 +551,7 @@ class BaseUpdate(QThread):
 
         return response
 
-    def _github_http_error_handler(self, error: requests.exceptions.HTTPError) -> Dict:
+    def _github_http_error_handler(self, error: requests.exceptions.HTTPError) -> dict:
         if error.response and error.response.status_code == 403:
             logger.warning("GitHub API请求被限制")
         else:
@@ -621,10 +609,10 @@ class BaseUpdate(QThread):
         res_id: str,
         cdk: str,
         version: str,
-        os_type: Optional[str] = None,
-        arch: Optional[str] = None,
-        channel: Optional[str] = "stable",
-    ) -> Dict:
+        os_type: str | None = None,
+        arch: str | None = None,
+        channel: str | None = "stable",
+    ) -> dict:
         """if multiplatform is True:
             logger.debug("检查到agent字段,使用多平台更新")
             url = f"https://mirrorchyan.com/api/resources/{res_id}/latest?current_version={version}&cdk={cdk}&os={os_type}&arch={arch}&channel={channel}&user_agent=MFW_PyQt6"
@@ -636,7 +624,7 @@ class BaseUpdate(QThread):
         response = self._mirror_response(url)
         if isinstance(response, dict):
             return response  # 返回错误信息给run方法
-        mirror_data: Dict[str, Any] = response.json()
+        mirror_data: dict[str, Any] = response.json()
         code = mirror_data.get("code")
         mirror_msg = str(mirror_data.get("msg", ""))
         if isinstance(code, int) and code not in [None, 0]:
@@ -835,7 +823,7 @@ class BaseUpdate(QThread):
 
         return local_flag == remote_flag
 
-    def _read_config(self, paths: str) -> Dict:
+    def _read_config(self, paths: str) -> dict:
         """读取指定路径的JSON配置文件。
 
         Args:
@@ -868,13 +856,14 @@ class Update(BaseUpdate):
     released = Signal()
 
     def __init__(
-        self, target: UpdateTarget, interface: dict[str, Any], *, quiet: bool = False
+        self, target: UpdateTarget, interface: dict[str, Any], *, quiet: bool = False, request=None
     ):
         super().__init__()
         self.stop_flag = False
         self.cdk_expiry = None
         self.target = target
-        self.local_package: Path | None = None
+        self.request = request or prepare_request(target, interface or {})
+        self.local_package = self.request.local_package
         self.result: UpdateResult | None = None
         self.files_released = False
         self.recovery: Path | None = None
@@ -891,21 +880,13 @@ class Update(BaseUpdate):
         self.current_version = str(self.interface.get("version") or "v1.0.0")
         if not self.current_version.startswith("v"):
             self.current_version = "v" + self.current_version
-        self.url = self.interface.get("github", self.interface.get("url", ""))
-        self.current_res_id = self.interface.get("mirrorchyan_rid", "")
-
-        # 从配置中获取 mirror_cdk
-        self.mirror_cdk = self.Mirror_ckd()
-
-        # 从配置中获取更新通道
-        channel_value = cfg.get(cfg.resource_update_channel)
-        self.current_channel_enum = self._normalize_channel(channel_value)
-        self.current_channel = self.current_channel_enum.name.lower()
-
-        # 从系统自动检测操作系统和架构
-        self.current_os_type = self._normalize_os_type(sys.platform)
-        self.current_arch = self._normalize_arch(platform.machine())
-
+        query = self.request.query
+        self.url = f"https://github.com/{query.repository}" if query.repository else ""
+        self.current_res_id = query.rid if allow_mirror(query) else ""
+        self.mirror_cdk = self.request.cdk
+        self.current_channel = query.channel
+        self.current_os_type = query.os
+        self.current_arch = query.arch
         # 其他运行时参数
         self.latest_update_version = self.current_version
         self.download_url: str | None = None
@@ -934,40 +915,6 @@ class Update(BaseUpdate):
             self._fail(self._last_check_error)
             return
         self._fail(self.tr("Download failed"))
-
-    def _normalize_channel(self, value) -> Config.UpdateChannel:
-        """Convert stored channel value into a valid UpdateChannel enum."""
-        try:
-            return cfg.UpdateChannel(int(value))
-        except (ValueError, TypeError):
-            logger.warning("配置的更新通道非法，默认降级为 stable。value=%s", value)
-            return cfg.UpdateChannel.STABLE
-
-    def _normalize_os_type(self, value: Optional[str]) -> str:
-        normalized = (value or "").lower()
-        if normalized.startswith("win"):
-            return "win"
-        if normalized.startswith("linux"):
-            return "linux"
-        if normalized.startswith("darwin") or normalized.startswith("mac"):
-            return "macos"
-        logger.warning(
-            "检测到未知操作系统标识 %s，默认归类为 linux",
-            value,
-        )
-        return "linux"
-
-    def _normalize_arch(self, value: Optional[str]) -> str:
-        normalized = (value or "").lower()
-        if normalized in {"x86_64", "amd64"}:
-            return "x86_64"
-        if normalized in {"aarch64", "arm64"}:
-            return "aarch64"
-        logger.warning(
-            "检测到未知架构标识 %s，默认归类为 x86_64",
-            value,
-        )
-        return "x86_64"
 
     def _init_run_context(self, ui_mode: bool = False) -> None:
         """
@@ -1644,9 +1591,7 @@ class Update(BaseUpdate):
         if version:
             vl = version.lower()
             ssl = version.lstrip("vV").lower()
-            if vl and vl in normalized_name:
-                score += 8
-            elif ssl and ssl in normalized_name:
+            if vl and vl in normalized_name or ssl and ssl in normalized_name:
                 score += 8
 
         os_type = self.current_os_type
@@ -1656,11 +1601,7 @@ class Update(BaseUpdate):
             or "-win" in normalized_name
             or "win64" in normalized_name
             or "win32" in normalized_name
-        ):
-            score += 5
-        elif os_type == "linux" and "linux" in normalized_name:
-            score += 5
-        elif os_type == "macos" and (
+        ) or os_type == "linux" and "linux" in normalized_name or os_type == "macos" and (
             "macos" in normalized_name or "darwin" in normalized_name
         ):
             score += 5
@@ -1668,9 +1609,7 @@ class Update(BaseUpdate):
         arch = self.current_arch
         if arch == "x86_64" and (
             "x86_64" in normalized_name or "amd64" in normalized_name
-        ):
-            score += 5
-        elif arch == "aarch64" and (
+        ) or arch == "aarch64" and (
             "aarch64" in normalized_name or "arm64" in normalized_name
         ):
             score += 5
@@ -1780,7 +1719,7 @@ class Update(BaseUpdate):
         )
 
         # 尝试 Mirror 源（强制下载模式跳过）
-        if not self.force_full_download:
+        if self.current_res_id and not self.force_full_download:
             logger.info("  [检查更新] 尝试 MirrorChyan 源...")
             mirror_result = self.mirror_check(
                 res_id=mirror_id,

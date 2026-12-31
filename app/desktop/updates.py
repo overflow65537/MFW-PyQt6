@@ -19,6 +19,8 @@ from app.desktop.contracts import (
     UpdateSource,
     UpdateTarget,
 )
+from app.desktop.update_request import prepare_request
+from app.update.models import UpdateRequest
 from app.utils.local_update import AttemptsExceeded, pending_update
 from app.utils.logger import logger
 from app.utils.release_notes import save_release_note
@@ -121,7 +123,7 @@ class _Operation(QObject):
 class _Request:
     target: UpdateTarget
     interface: dict
-    local_package: Path | None = None
+    snapshot: UpdateRequest
     cancelled: bool = False
 
 
@@ -230,7 +232,7 @@ class UpdateService(QObject):
             str(interface.get("version", "")),
             batch_id,
         )
-        return _Request(target, deepcopy(interface), local)
+        return _Request(target, deepcopy(interface), prepare_request(target, interface, local=local))
 
     def drop(self, package):
         if self._restart or any(
@@ -358,8 +360,9 @@ class UpdateService(QObject):
                     MultiResourceUpdate if target.kind == UpdateKind.BUNDLE else Update
                 )
                 try:
-                    worker = factory(target, request.interface, quiet=batch.multiple)
-                    worker.local_package = request.local_package
+                    worker = factory(
+                        target, request.interface, quiet=batch.multiple, request=request.snapshot
+                    )
                     self._current = _Operation(self, worker)
                 except Exception as exc:  # noqa: BLE001 - settle the item on construction failure
                     logger.exception("无法创建更新器")

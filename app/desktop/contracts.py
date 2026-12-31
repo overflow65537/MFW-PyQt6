@@ -4,6 +4,34 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from app.update.models import (
+    UpdateBatch,
+    UpdateKind,
+    UpdateOutcome,
+    UpdateProgress,
+    UpdateResult,
+    UpdateSource,
+    UpdateTarget,
+)
+
+__all__ = [
+    "ConfigTemplate",
+    "ControllerProfile",
+    "EditorTarget",
+    "FormField",
+    "FormTarget",
+    "RuntimeSnapshot",
+    "RuntimeState",
+    "StartResult",
+    "UpdateBatch",
+    "UpdateKind",
+    "UpdateOutcome",
+    "UpdateProgress",
+    "UpdateResult",
+    "UpdateSource",
+    "UpdateTarget",
+]
+
 
 class RuntimeState(StrEnum):
     IDLE = "idle"
@@ -93,67 +121,3 @@ class ControllerProfile:
     class_regex: str = ""
     window_regex: str = ""
     title_regex: str = ""
-
-
-class UpdateKind(StrEnum):
-    APPLICATION = "application"
-    PROJECT = "project"
-    BUNDLE = "bundle"
-
-
-class UpdateSource(StrEnum):
-    CHECK = "check"
-    MANUAL = "manual"
-    STARTUP = "startup"
-    RESET = "reset"
-    DROP = "drop"
-
-
-class UpdateOutcome(StrEnum):
-    CURRENT = "current"
-    AVAILABLE = "available"
-    APPLIED = "applied"
-    RESTART = "restart"
-    CANCELLED = "cancelled"
-    FAILED = "failed"
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateTarget:
-    operation_id: str
-    source: UpdateSource
-    kind: UpdateKind
-    config_id: str
-    name: str
-    directory: Path
-    project: str
-    version: str
-    batch_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateResult:
-    target: UpdateTarget
-    outcome: UpdateOutcome
-    message: str = ""
-    version: str = ""
-    release_note: str = ""
-    recovery: Path | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateBatch:
-    batch_id: str
-    kind: UpdateKind
-    source: UpdateSource
-    results: tuple[UpdateResult, ...]
-    skipped: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class UpdateProgress:
-    target: UpdateTarget
-    active: bool = False
-    cancelling: bool = False
-    received: int = 0
-    total: int = 0
