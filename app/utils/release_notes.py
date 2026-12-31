@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any, Dict, Mapping
+from typing import Any
 
 from app.utils.logger import logger
 
@@ -11,7 +11,7 @@ from app.utils.logger import logger
 def _safe_path_segment(value: str, fallback: str = "MFW_CFA") -> str:
     """Return a single safe path segment (no traversal / separators)."""
     text = str(value or "").strip().replace("\\", "/")
-    for ch in ('<', '>', ':', '"', "|", "?", "*"):
+    for ch in ("<", ">", ":", '"', "|", "?", "*"):
         text = text.replace(ch, "_")
 
     parts = [p for p in text.split("/") if p and p not in (".", "..")]
@@ -28,7 +28,7 @@ def _safe_version_file_stem(version: str, fallback: str = "latest") -> str:
     if not text:
         return fallback
 
-    for ch in ('<', '>', ':', '"', "|", "?", "*", '/', '\\'):
+    for ch in ("<", ">", ":", '"', "|", "?", "*", "/", "\\"):
         text = text.replace(ch, "-")
 
     text = text.strip(" .")
@@ -41,7 +41,9 @@ def _version_part_key(part: str) -> tuple[int, int | str]:
     return (0, part.lower())
 
 
-def _release_note_sort_key(version: str) -> tuple[tuple[int, ...], tuple[int, tuple[tuple[int, int | str], ...]], str]:
+def _release_note_sort_key(
+    version: str,
+) -> tuple[tuple[int, ...], tuple[int, tuple[tuple[int, int | str], ...]], str]:
     """Build a descending-friendly sort key for semantic-ish version strings."""
     raw = str(version or "").strip()
     normalized = raw.lstrip("vV")
@@ -118,12 +120,31 @@ def _release_notes(project_name: str) -> Iterator[tuple[str, str]]:
 
 def latest_release_note(project_name: str) -> tuple[str, str] | None:
     """Read only the newest readable entry for the dashboard."""
-    return next(_release_notes(project_name), None)
+    latest = next(_release_notes(project_name), None)
+    if project_name == "MFW-PyQt6":
+        legacy = next(_release_notes("MFW_CFA"), None)
+        if legacy and (
+            not latest
+            or _release_note_sort_key(legacy[0]) > _release_note_sort_key(latest[0])
+        ):
+            return legacy
+    return latest
 
 
-def load_release_notes(project_name: str) -> Dict[str, str]:
+def load_release_notes(project_name: str) -> dict[str, str]:
     """Load local notes in the same order as the dashboard."""
-    return dict(_release_notes(project_name))
+    notes = dict(_release_notes(project_name))
+    if project_name == "MFW-PyQt6":
+        for version, note in _release_notes("MFW_CFA"):
+            notes.setdefault(version, note)
+        return dict(
+            sorted(
+                notes.items(),
+                key=lambda pair: _release_note_sort_key(pair[0]),
+                reverse=True,
+            )
+        )
+    return notes
 
 
 def save_release_note(project_name: str, version: str, content: str) -> Path | None:
@@ -132,7 +153,7 @@ def save_release_note(project_name: str, version: str, content: str) -> Path | N
     try:
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         logger.error("保存更新日志失败: %s", exc)
         return None
 
@@ -152,6 +173,10 @@ def ensure_release_note(project_name: str, version: str, content: str) -> Path |
         return None
 
     file_path = release_note_path(project_name, version)
+    if project_name == "MFW-PyQt6" and not file_path.exists():
+        legacy = release_note_path("MFW_CFA", version)
+        if legacy.is_file():
+            return legacy
     if file_path.exists():
         logger.debug("更新日志已存在，跳过补写: %s", file_path)
         return file_path
@@ -159,7 +184,7 @@ def ensure_release_note(project_name: str, version: str, content: str) -> Path |
     try:
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(text, encoding="utf-8")
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         logger.error("补写更新日志失败: %s", exc)
         return None
 

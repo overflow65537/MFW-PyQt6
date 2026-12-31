@@ -21,6 +21,8 @@ class BundleViewModel(QObject):
         self.queue = UpdateViewModel(self.updates, self)
         self.queue.changed.connect(self.progress)
         self.updates.completed.connect(self._result)
+        self.updates.state.versions_changed.connect(self.progress)
+        self.updates.state.cdk_changed.connect(self.progress)
         self.catalog.changed.connect(self.reload)
         services.view_signals.bundle_refreshed.connect(self._refresh_directory)
         services.view_signals.resources_enabled.connect(self._enabled)
@@ -73,8 +75,18 @@ class BundleViewModel(QObject):
         )
 
     def latest(self, entry):
-        result = self.updates.version(entry.directory, entry.version)
-        return result.version if result else None
+        result = self.updates.state.version(
+            entry.directory, entry.version, interface=entry.interface or {}
+        )
+        return (
+            result.version
+            if result and result.outcome == UpdateOutcome.AVAILABLE
+            else None
+        )
+
+    def cdk_status(self, entry):
+        rid = (entry.interface or {}).get("mirrorchyan_rid")
+        return self.updates.state.cdk(rid) if isinstance(rid, str) else None
 
     def check(self, key):
         item = self.entries.get(key)
@@ -97,7 +109,11 @@ class BundleViewModel(QObject):
             )
 
     def _result(self, result):
-        if self.updates.closing or result.target.kind != UpdateKind.BUNDLE:
+        if (
+            self.updates.closing
+            or result.stale
+            or result.target.kind != UpdateKind.BUNDLE
+        ):
             return
         key = result.target.name
         entry = self.entries.get(key)

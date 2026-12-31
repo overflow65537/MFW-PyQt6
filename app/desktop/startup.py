@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal
 from app.common.config import cfg
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
 from app.desktop.installer import install_pending
+from app.desktop.update_state import migrate_github_token
 from app.ipc.protocol import IpcCommand, IpcRequest
 from app.utils.logger import logger
 from app.utils.version_policy import is_auto_update_permitted
@@ -116,7 +117,8 @@ class StartupFlow(QObject):
                 ),
             )
             return
-        pending = self.updates.pending()
+        migrate_github_token()
+        pending = self.updates.refresh_pending(startup=True)
         if intent.application:
             if pending:
                 self._ask(pending, startup=True, auto_accept=True)
@@ -185,7 +187,7 @@ class StartupFlow(QObject):
         if any(t.source != UpdateSource.CHECK for t in self.updates.active):
             self.notice.emit("warning", self.tr("Update is already running"))
             return
-        pending = self.updates.pending()
+        pending = self.updates.refresh_pending()
         if pending:
             self._ask(pending, startup=False, auto_accept=False)
         else:
@@ -217,7 +219,7 @@ class StartupFlow(QObject):
         prompt, self.prompt = self.prompt, None
         if accepted:
             try:
-                pending = self.updates.pending()
+                pending = self.updates.refresh_pending()
                 if (
                     not pending
                     or pending.package != prompt.package

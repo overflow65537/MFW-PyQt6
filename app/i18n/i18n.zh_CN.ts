@@ -4,212 +4,202 @@
     <context>
         <name />
         <message>
-            <location filename="../utils/network_error_helper.py" line="183" />
+            <location filename="../utils/network_error_helper.py" line="106" />
             <source>GitHub API rate limit exceeded. Please try again later or configure a GitHub Token.</source>
             <translation>GitHub API 速率限制已超，请稍后重试或配置 GitHub Token。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="187" />
+            <location filename="../utils/network_error_helper.py" line="110" />
             <source>GitHub SSL connection failed. Check system time, proxy, or certificate settings.</source>
             <translation>GitHub SSL 连接失败，请检查系统时间、代理或证书设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="191" />
+            <location filename="../utils/network_error_helper.py" line="114" />
             <source>GitHub request timed out. Check your network or proxy and try again.</source>
             <translation>GitHub 请求超时，请检查网络或代理后重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="195" />
+            <location filename="../utils/network_error_helper.py" line="118" />
             <source>GitHub domain could not be resolved. Check DNS or network settings.</source>
             <translation>GitHub 域名无法解析，请检查 DNS 或网络设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="199" />
+            <location filename="../utils/network_error_helper.py" line="120" />
             <source>GitHub connection failed. Check your network and try again.</source>
             <translation>GitHub 连接失败，请检查网络后重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="202" />
+            <location filename="../utils/network_error_helper.py" line="122" />
             <source>GitHub request was rejected. Check the project URL or permissions.</source>
             <translation>GitHub 请求被拒绝，请检查项目 URL 或权限。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="204" />
+            <location filename="../utils/network_error_helper.py" line="124" />
             <source>GitHub service is temporarily unavailable. Please try again later.</source>
             <translation>GitHub 服务暂时不可用，请稍后重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="206" />
+            <location filename="../utils/network_error_helper.py" line="125" />
             <source>GitHub returned an invalid response. Please try again later.</source>
             <translation>GitHub 返回无效响应，请稍后重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="207" />
-            <source>GitHub {action} failed. Please try again later.</source>
-            <translation>GitHub {action} 失败，请稍后重试。</translation>
-        </message>
-        <message>
-            <location filename="../utils/network_error_helper.py" line="217" />
-            <source> Will try GitHub source for update check.</source>
-            <translation>将尝试使用 GitHub 源进行更新检查。</translation>
-        </message>
-        <message>
-            <location filename="../utils/network_error_helper.py" line="224" />
+            <location filename="../utils/network_error_helper.py" line="133" />
             <source>MirrorChyan SSL connection failed. Check system time, proxy, or certificate settings.</source>
             <translation>MirrorChyan SSL 连接失败，请检查系统时间、代理或证书设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="228" />
+            <location filename="../utils/network_error_helper.py" line="137" />
             <source>MirrorChyan request timed out. Check your network or proxy.</source>
             <translation>MirrorChyan 请求超时，请检查网络或代理。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="231" />
+            <location filename="../utils/network_error_helper.py" line="139" />
             <source>MirrorChyan domain could not be resolved. Check DNS or network settings.</source>
             <translation>MirrorChyan 域名无法解析，请检查 DNS 或网络设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="234" />
+            <location filename="../utils/network_error_helper.py" line="143" />
             <source>MirrorChyan connection failed. Check your network and try again.</source>
             <translation>MirrorChyan 连接失败，请检查网络后重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="237" />
+            <location filename="../utils/network_error_helper.py" line="145" />
             <source>MirrorChyan request was rejected. Check CDK or resource settings.</source>
             <translation>MirrorChyan 请求被拒绝，请检查 CDK 或资源设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="240" />
+            <location filename="../utils/network_error_helper.py" line="147" />
             <source>MirrorChyan service is temporarily unavailable.</source>
             <translation>MirrorChyan 服务暂时不可用。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="243" />
+            <location filename="../utils/network_error_helper.py" line="149" />
             <source>MirrorChyan CDK has expired.</source>
             <translation>MirrorChyan CDK 已过期。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="245" />
+            <location filename="../utils/network_error_helper.py" line="151" />
             <source>MirrorChyan CDK is invalid. Check your CDK in settings.</source>
             <translation>MirrorChyan CDK 无效，请在设置中检查 CDK。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="247" />
+            <location filename="../utils/network_error_helper.py" line="153" />
             <source>MirrorChyan resource quota exhausted.</source>
             <translation>MirrorChyan 资源配额已用尽。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="249" />
+            <location filename="../utils/network_error_helper.py" line="155" />
             <source>MirrorChyan CDK does not match this resource.</source>
             <translation>MirrorChyan CDK 与此资源不匹配。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="251" />
+            <location filename="../utils/network_error_helper.py" line="161" />
             <source>MirrorChyan resource was not found. Check the resource ID.</source>
             <translation>MirrorChyan 资源未找到，请检查资源 ID。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="253" />
+            <location filename="../utils/network_error_helper.py" line="163" />
             <source>MirrorChyan OS parameter is invalid for this resource.</source>
             <translation>MirrorChyan 操作系统参数对此资源无效。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="255" />
+            <location filename="../utils/network_error_helper.py" line="165" />
             <source>MirrorChyan architecture parameter is invalid for this resource.</source>
             <translation>MirrorChyan 架构参数对此资源无效。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="257" />
+            <location filename="../utils/network_error_helper.py" line="167" />
             <source>MirrorChyan channel parameter is invalid for this resource.</source>
             <translation>MirrorChyan 通道参数对此资源无效。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="259" />
+            <location filename="../utils/network_error_helper.py" line="169" />
             <source>MirrorChyan request parameters are invalid.</source>
             <translation>MirrorChyan 请求参数无效。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="260" />
+            <location filename="../utils/network_error_helper.py" line="170" />
             <source>MirrorChyan update check failed.</source>
             <translation>MirrorChyan 更新检查失败。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="411" />
+            <location filename="../utils/network_error_helper.py" line="180" />
             <source>GitHub download timed out. Check your network or proxy.</source>
             <translation>GitHub 下载超时，请检查网络或代理。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="414" />
+            <location filename="../utils/network_error_helper.py" line="182" />
             <source>GitHub download SSL failed. Check certificate or proxy settings.</source>
             <translation>GitHub 下载 SSL 失败，请检查证书或代理设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="417" />
+            <location filename="../utils/network_error_helper.py" line="186" />
             <source>GitHub download connection failed. Check your network.</source>
             <translation>GitHub 下载连接失败，请检查网络。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="418" />
+            <location filename="../utils/network_error_helper.py" line="187" />
             <source>GitHub download failed. Please try again.</source>
             <translation>GitHub 下载失败，请重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="420" />
+            <location filename="../utils/network_error_helper.py" line="189" />
             <source>MirrorChyan download timed out. Check your network or proxy.</source>
             <translation>MirrorChyan 下载超时，请检查网络或代理。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="423" />
+            <location filename="../utils/network_error_helper.py" line="191" />
             <source>MirrorChyan download SSL failed. Check certificate or proxy settings.</source>
             <translation>MirrorChyan 下载 SSL 失败，请检查证书或代理设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="426" />
+            <location filename="../utils/network_error_helper.py" line="195" />
             <source>MirrorChyan download connection failed. Check your network.</source>
             <translation>MirrorChyan 下载连接失败，请检查网络。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="427" />
+            <location filename="../utils/network_error_helper.py" line="196" />
             <source>MirrorChyan download failed. Please try again.</source>
             <translation>MirrorChyan 下载失败，请重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="271" />
+            <location filename="../utils/network_error_helper.py" line="216" />
             <source>{channel} send failed: SSL error. Check certificate or proxy settings.</source>
             <translation>{channel} 发送失败：SSL 错误，请检查证书或代理设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="274" />
+            <location filename="../utils/network_error_helper.py" line="220" />
             <source>{channel} send failed: request timed out. Check your network.</source>
             <translation>{channel} 发送失败：请求超时，请检查网络。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="279" />
+            <location filename="../utils/network_error_helper.py" line="224" />
             <source>{channel} send failed: domain could not be resolved. Check DNS settings.</source>
             <translation>{channel} 发送失败：域名无法解析，请检查 DNS 设置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="283" />
+            <location filename="../utils/network_error_helper.py" line="228" />
             <source>{channel} send failed: connection error. Check server address and network.</source>
             <translation>{channel} 发送失败：连接错误，请检查服务器地址和网络。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="287" />
+            <location filename="../utils/network_error_helper.py" line="232" />
             <source>{channel} send failed: request rejected. Check URL, token, or webhook key.</source>
             <translation>{channel} 发送失败：请求被拒绝，请检查 URL、令牌或 Webhook 密钥。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="291" />
+            <location filename="../utils/network_error_helper.py" line="236" />
             <source>{channel} send failed: remote service error. Try again later.</source>
             <translation>{channel} 发送失败：远程服务错误，请稍后重试。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="295" />
+            <location filename="../utils/network_error_helper.py" line="240" />
             <source>{channel} send failed: invalid response from server. Check configuration.</source>
             <translation>{channel} 发送失败：服务器返回无效响应，请检查配置。</translation>
         </message>
         <message>
-            <location filename="../utils/network_error_helper.py" line="297" />
+            <location filename="../utils/network_error_helper.py" line="243" />
             <source>{channel} send failed due to a network error.</source>
             <translation>{channel} 因网络错误发送失败。</translation>
         </message>
@@ -255,6 +245,16 @@
 You downloaded the single UI, please download the resource file from the corresponding tool.</source>
             <translation>未找到有效的资源配置文件：{path_jsonc} 或 {path_json}
 您下载的是单一 UI，请从对应工具下载资源文件。</translation>
+        </message>
+        <message>
+            <location filename="../utils/network_error_helper.py" line="157" />
+            <source>This MirrorChyan CDK has been blocked.</source>
+            <translation>此 MirrorChyan CDK 已被封禁。</translation>
+        </message>
+        <message>
+            <location filename="../utils/network_error_helper.py" line="159" />
+            <source>MirrorChyan test CDKs cannot download files.</source>
+            <translation>MirrorChyan 测试 CDK 不支持下载文件。</translation>
         </message>
     </context>
     <context>
@@ -854,109 +854,6 @@ You downloaded the single UI, please download the resource file from the corresp
             <location filename="../view/setting_interface/widget/notice_type.py" line="63" />
             <source>Unable to start notification test.</source>
             <translation>无法启动通知测试</translation>
-        </message>
-    </context>
-    <context>
-        <name>BaseUpdate</name>
-        <message>
-            <location filename="../utils/update.py" line="240" />
-            <location filename="../utils/update.py" line="272" />
-            <source>User cancelled</source>
-            <translation>用户取消</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="274" />
-            <source>Download interrupted</source>
-            <translation>下载中断</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="856" />
-            <source>GitHub API returned an error: {message}</source>
-            <translation>GitHub API 返回错误：{message}</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="878" />
-            <source>GitHub returned an invalid response. Please try again later. (Response)</source>
-            <translation>GitHub 返回无效响应，请稍后重试。（响应）</translation>
-        </message>
-        <message>
-            <source>Update check failed HTTP error,code: </source>
-            <translation type="vanished">更新失败 HTTP错误 :</translation>
-        </message>
-        <message>
-            <source>GitHub API request limit exceeded,please try again later</source>
-            <translation type="vanished">Github API 访问次数受限,请稍后重试</translation>
-        </message>
-        <message>
-            <source>Github Update check failed HTTP error,code: </source>
-            <translation type="vanished">Github更新检查失败 HTTP代码: </translation>
-        </message>
-        <message>
-            <source>MirrorChyan Update check failed SSL error</source>
-            <translation type="vanished">Mirror酱更新检查失败 SSL错误</translation>
-        </message>
-        <message>
-            <source>switching to Github download</source>
-            <translation type="vanished">转为GitHub下载</translation>
-        </message>
-        <message>
-            <source>Github Update check failed SSL error</source>
-            <translation type="vanished">Github更新检查失败 SSL错误</translation>
-        </message>
-        <message>
-            <source>INVALID_PARAMS</source>
-            <translation type="vanished">参数不正确</translation>
-        </message>
-        <message>
-            <source>KEY_EXPIRED</source>
-            <translation type="vanished">CDK已过期</translation>
-        </message>
-        <message>
-            <source>KEY_INVALID</source>
-            <translation type="vanished">CDK错误</translation>
-        </message>
-        <message>
-            <source>RESOURCE_QUOTA_EXHAUSTED</source>
-            <translation type="vanished">CDK 今日下载次数已达上限</translation>
-        </message>
-        <message>
-            <source>KEY_MISMATCHED</source>
-            <translation type="vanished">CDK 类型和待下载的资源不匹配</translation>
-        </message>
-        <message>
-            <source>RESOURCE_NOT_FOUND</source>
-            <translation type="vanished">对应架构和系统下的资源不存在</translation>
-        </message>
-        <message>
-            <source>INVALID_OS</source>
-            <translation type="vanished">错误的系统参数</translation>
-        </message>
-        <message>
-            <source>INVALID_ARCH</source>
-            <translation type="vanished">错误的架构参数</translation>
-        </message>
-        <message>
-            <source>INVALID_CHANNEL</source>
-            <translation type="vanished">错误的更新通道参数</translation>
-        </message>
-        <message>
-            <source>Unknown error</source>
-            <translation type="vanished">未知错误</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="835" />
-            <location filename="../utils/update.py" line="866" />
-            <source>current version is latest</source>
-            <translation>已是最新版本</translation>
-        </message>
-        <message>
-            <source>GitHub API ERROR: </source>
-            <translation type="vanished">GitHub API 错误 </translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="933" />
-            <source>Failed to clean up temporary files</source>
-            <translation>清理文件失败</translation>
         </message>
     </context>
     <context>
@@ -2885,54 +2782,91 @@ Supported controllers in the current resource: {controllers}</source>
     <context>
         <name>MirrorCdkLineEditCard</name>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="123" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="115" />
             <source>About Mirror</source>
-            <translation>关于Mirror酱</translation>
+            <translation>关于 Mirror 酱</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="158" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="161" />
             <source>Remaining time: </source>
             <translation>刷新时间</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="162" />
+            <location filename="../presentation/updates.py" line="109" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="148" />
             <source>Unknown</source>
             <translation>未知</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="168" />
+            <location filename="../presentation/updates.py" line="85" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="158" />
             <source>Expired</source>
             <translation>过期</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="179" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="178" />
             <source>year</source>
             <translation>年</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="180" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="179" />
             <source>day</source>
             <translation>天</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="181" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="180" />
             <source>hour</source>
             <translation>小时</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="182" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="181" />
             <source>minute</source>
             <translation>分钟</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="183" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="182" />
             <source>second</source>
             <translation>秒</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/widget/line_edit_card.py" line="189" />
+            <location filename="../view/setting_interface/widget/line_edit_card.py" line="188" />
             <source>Less than a second</source>
             <translation>不足一秒</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="107" />
+            <source>CDK available</source>
+            <translation>CDK 可用</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="99" />
+            <source>Cannot read CDK</source>
+            <translation>无法读取 CDK</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="87" />
+            <source>Invalid CDK</source>
+            <translation>CDK 无效</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="89" />
+            <source>Daily download limit reached</source>
+            <translation>今日下载次数已达上限</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="97" />
+            <source>CDK blocked</source>
+            <translation>CDK 已被封禁</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="103" />
+            <source>No CDK configured</source>
+            <translation>未配置 CDK</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="93" />
+            <source>CDK does not cover {rid}</source>
+            <translation>CDK 与 {rid} 不匹配</translation>
         </message>
     </context>
     <context>
@@ -3148,62 +3082,6 @@ Supported controllers in the current resource: {controllers}</source>
             <location filename="../view/task_interface/components/monitor_widget.py" line="97" />
             <source>Click to open the monitor page</source>
             <translation>点击打开监控页面</translation>
-        </message>
-    </context>
-    <context>
-        <name>MultiResourceUpdate</name>
-        <message>
-            <source>Resource bundle is in use. Stop tasks and previews before updating.</source>
-            <translation>资源包正在使用中，请先停止相关任务并关闭预览再更新</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2630" />
-            <source>Checking for updates...</source>
-            <translation>检查更新中...</translation>
-        </message>
-        <message>
-            <source>Already up to date</source>
-            <translation type="vanished">已是最新版</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2665" />
-            <location filename="../utils/update.py" line="2688" />
-            <source>Download failed</source>
-            <translation>下载失败</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2659" />
-            <source>Preparing to download update...</source>
-            <translation>准备下载更新</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2696" />
-            <source>Download complete</source>
-            <translation>下载完毕</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2699" />
-            <source>Applying hotfix...</source>
-            <translation>执行热更新</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2716" />
-            <source>Unable to apply the update because bundle "{name}" was not found in the configuration.
-
-The interface.name field may not match the bundle key in multi_config.json. Please verify the bundle settings and try again.</source>
-            <translation>无法应用更新，因为在配置中未找到包 "{name}"。
-
-interface.name 字段可能与 multi_config.json 中的包键不匹配。请检查包设置后重试。</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2768" />
-            <source>Update applied successfully</source>
-            <translation>更新成功</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="2819" />
-            <source>Failed to update</source>
-            <translation>更新失败</translation>
         </message>
     </context>
     <context>
@@ -4629,9 +4507,9 @@ interface.name 字段可能与 multi_config.json 中的包键不匹配。请检�
             <translation>GitHub链接</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="550" />
-            <location filename="../view/setting_interface/setting_interface.py" line="754" />
-            <location filename="../view/setting_interface/setting_interface.py" line="1492" />
+            <location filename="../view/setting_interface/network.py" line="25" />
+            <location filename="../view/setting_interface/update_header.py" line="217" />
+            <location filename="../view/setting_interface/update_header.py" line="556" />
             <source>Update</source>
             <translation>更新</translation>
         </message>
@@ -5291,54 +5169,44 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <translation>为资源推理启用 GPU 硬件加速</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1497" />
-            <source>mirrorchyan CDK</source>
-            <translation>Mirror酱CDK</translation>
+            <location filename="../view/setting_interface/network.py" line="33" />
+            <source>MirrorChyan CDK</source>
+            <translation>Mirror 酱 CDK</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1498" />
-            <location filename="../view/setting_interface/setting_interface.py" line="1689" />
-            <source>Enter mirrorchyan CDK for stable update path</source>
-            <translation>输入Mirror酱CDK以获取稳定的更新</translation>
-        </message>
-        <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1500" />
+            <location filename="../view/setting_interface/network.py" line="39" />
             <source>About Mirror</source>
-            <translation>关于Mirror酱</translation>
+            <translation>关于 Mirror 酱</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1506" />
+            <location filename="../view/setting_interface/network.py" line="45" />
             <source>Automatically update after startup</source>
             <translation>启动后自动更新</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1507" />
+            <location filename="../view/setting_interface/network.py" line="48" />
+            <location filename="../view/setting_interface/network.py" line="319" />
             <source>Automatically download and apply updates once available</source>
             <translation>自动进行更新</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1516" />
+            <location filename="../view/setting_interface/network.py" line="59" />
             <source>select update channel for resource</source>
             <translation>选择更新渠道</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1517" />
+            <location filename="../view/setting_interface/network.py" line="62" />
             <source>select the update channel for the resource</source>
             <translation>为资源选择一个更新渠道</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1524" />
-            <source>Force use GitHub</source>
-            <translation>强制使用GitHub</translation>
+            <location filename="../view/setting_interface/network.py" line="71" />
+            <source>Always use GitHub</source>
+            <translation>强制使用 GitHub</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1525" />
-            <source>Force use GitHub for resource update</source>
-            <translation>强制使用GitHub更新资源</translation>
-        </message>
-        <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1474" />
-            <location filename="../view/setting_interface/setting_interface.py" line="1531" />
+            <location filename="../view/setting_interface/network.py" line="81" />
+            <location filename="../view/setting_interface/preferences.py" line="240" />
             <source>Reset</source>
             <translation>重置</translation>
         </message>
@@ -5353,7 +5221,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <translation>将任务、选项和日志列恢复为等宽（1:1:1）</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1533" />
+            <location filename="../view/setting_interface/network.py" line="83" />
             <source>Reset resource</source>
             <translation>重置资源</translation>
         </message>
@@ -5363,29 +5231,29 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <translation>重置资源包</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1540" />
+            <location filename="../view/setting_interface/network.py" line="93" />
             <source>GitHub API Key</source>
             <translation>GitHub API Key</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1542" />
+            <location filename="../view/setting_interface/network.py" line="94" />
             <source>Personal access tokens increase GitHub API rate limits for update checks.</source>
             <translation>个人访问令牌可提高 GitHub API 更新检查的速率限制。</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1549" />
-            <source>Optional token for authenticated GitHub requests</source>
-            <translation>用于已验证 GitHub 请求的可选令牌</translation>
+            <location filename="../view/setting_interface/network.py" line="103" />
+            <source>Optional</source>
+            <translation>选填</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1558" />
+            <location filename="../view/setting_interface/network.py" line="112" />
             <source>Use Proxy</source>
             <translation>使用代理</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1560" />
-            <source>After filling in the proxy settings, all traffic except that to the Mirror will be proxied.</source>
-            <translation>填入代理后,会自动进行除mirror酱外所有浏览的代理</translation>
+            <location filename="../view/setting_interface/network.py" line="113" />
+            <source>Use this proxy for GitHub update checks and downloads only.</source>
+            <translation>仅对 GitHub 的更新检查和下载使用此代理。</translation>
         </message>
         <message>
             <location filename="../view/setting_interface/setting_interface.py" line="1584" />
@@ -5442,27 +5310,27 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <translation>最大日志图像数</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1695" />
-            <source>Resource does not support Mirrorchyan, right-click about mirror to unlock input</source>
-            <translation>资源不支持Mirror酱,右键关于Mirror以解锁输入</translation>
+            <location filename="../view/setting_interface/network.py" line="201" />
+            <source>No MirrorChyan RID. Right-click About Mirror to enter a CDK.</source>
+            <translation>当前资源未配置 RID。右键点击「关于 Mirror 酱」可填写 CDK。</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1718" />
+            <location filename="../view/setting_interface/network.py" line="239" />
             <source>decrypt Mirror CDK failed, please fill in again and save.</source>
             <translation>解密Mirror CDK 失败，请重新填写并保存。</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1749" />
+            <location filename="../view/setting_interface/network.py" line="258" />
             <source>Failed to save Mirror CDK: {}</source>
             <translation>保存镜像 CDK 失败：{}</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1768" />
+            <location filename="../view/setting_interface/network.py" line="278" />
             <source>Failed to read GitHub token, please save it again.</source>
             <translation>无法读取 GitHub 令牌，请重新保存。</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="1793" />
+            <location filename="../view/setting_interface/network.py" line="299" />
             <source>Failed to save GitHub token: {}.</source>
             <translation>保存 GitHub 令牌失败：{}。</translation>
         </message>
@@ -5552,7 +5420,7 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <translation>配置保存,重启后生效</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="2690" />
+            <location filename="../view/setting_interface/network.py" line="313" />
             <source>Auto update is disabled for CI/Alpha resource versions. Please update manually.</source>
             <translation>CI/Alpha 资源版本已禁用自动更新，请手动更新。</translation>
         </message>
@@ -5770,6 +5638,27 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <location filename="../view/setting_interface/update_header.py" line="603" />
             <source>User cancelled</source>
             <translation>用户取消</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="72" />
+            <source>Skip MirrorChyan for all update checks and downloads.</source>
+            <translation>检查和下载更新时都跳过 MirrorChyan。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="34" />
+            <location filename="../view/setting_interface/network.py" line="214" />
+            <source>Optional. Prefer MirrorChyan downloads and verify the CDK on update checks.</source>
+            <translation>选填。下载优先使用 Mirror 酱，检查更新时查询 CDK 状态。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="84" />
+            <source>Download the full package again, even if the current version is up to date.</source>
+            <translation>重新下载全量包，已是最新版本时也会重装。</translation>
+        </message>
+        <message>
+            <location filename="../view/setting_interface/network.py" line="196" />
+            <source>MirrorChyan is disabled while GitHub is forced.</source>
+            <translation>已强制使用 GitHub，跳过 MirrorChyan。</translation>
         </message>
     </context>
     <context>
@@ -7505,103 +7394,54 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>Update</name>
         <message>
+            <location filename="../desktop/update_messages.py" line="49" />
             <source>Resource bundle is in use. Stop tasks and previews before updating.</source>
             <translation>资源包正在使用中，请先停止相关任务并关闭预览再更新</translation>
         </message>
         <message>
-            <location filename="../utils/update.py" line="1415" />
-            <location filename="../utils/update.py" line="1508" />
-            <source>Checking for updates...</source>
-            <translation>检查更新中...</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1233" />
-            <source>Already up to date</source>
-            <translation>已是最新版</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1238" />
-            <location filename="../utils/update.py" line="1446" />
-            <location filename="../utils/update.py" line="1467" />
-            <location filename="../utils/update.py" line="1581" />
-            <location filename="../utils/update.py" line="1604" />
-            <source>Download failed</source>
-            <translation>下载失败</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1440" />
-            <location filename="../utils/update.py" line="1575" />
-            <source>Preparing to download update...</source>
-            <translation>准备下载更新</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1475" />
-            <location filename="../utils/update.py" line="1612" />
-            <source>Download complete</source>
-            <translation>下载完毕</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1634" />
-            <source>Applying hotfix...</source>
-            <translation>执行热更新</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1689" />
-            <source>Update applied successfully</source>
-            <translation>更新成功</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1740" />
+            <location filename="../desktop/update_messages.py" line="63" />
             <source>Failed to update</source>
             <translation>更新失败</translation>
         </message>
         <message>
-            <location filename="../utils/update.py" line="1832" />
-            <location filename="../utils/update.py" line="1855" />
-            <location filename="../utils/update.py" line="1941" />
-            <location filename="../utils/update.py" line="1974" />
-            <location filename="../utils/update.py" line="2335" />
-            <location filename="../utils/update.py" line="2358" />
-            <location filename="../utils/update.py" line="2435" />
-            <location filename="../utils/update.py" line="2472" />
-            <source>Found update: </source>
-            <translation>找到更新:</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1885" />
-            <location filename="../utils/update.py" line="1896" />
-            <location filename="../utils/update.py" line="1908" />
-            <location filename="../utils/update.py" line="1919" />
-            <location filename="../utils/update.py" line="1956" />
-            <location filename="../utils/update.py" line="1963" />
-            <location filename="../utils/update.py" line="2381" />
-            <location filename="../utils/update.py" line="2390" />
-            <location filename="../utils/update.py" line="2402" />
-            <location filename="../utils/update.py" line="2413" />
-            <location filename="../utils/update.py" line="2454" />
-            <location filename="../utils/update.py" line="2461" />
-            <source>GitHub update check failed</source>
-            <translation>GitHub更新失败</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1973" />
-            <source>User cancelled</source>
-            <translation>用户取消</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1035" />
-            <source>Local update package ready</source>
-            <translation>本地更新包已就绪</translation>
-        </message>
-        <message>
-            <location filename="../utils/update.py" line="1994" />
+            <location filename="../desktop/update_messages.py" line="82" />
             <source>Recovery incomplete. Original files saved in {path}</source>
             <translation>恢复未完成，原文件保存在 {path}</translation>
         </message>
         <message>
-            <location filename="../utils/update.py" line="1016" />
-            <source>Failed to prepare local update package: {}</source>
-            <translation>准备本地更新包失败：{}</translation>
+            <location filename="../desktop/update_messages.py" line="21" />
+            <source>No valid GitHub repository is configured.</source>
+            <translation>未配置有效的 GitHub 项目地址。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="25" />
+            <source>Configure a MirrorChyan CDK or a GitHub repository to download updates.</source>
+            <translation>请配置 MirrorChyan CDK 或 GitHub 项目地址以下载更新。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="30" />
+            <source>GitHub does not have release {version}.</source>
+            <translation>GitHub 上没有找到版本 {version}。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="34" />
+            <source>No compatible package for {version} on {source}.</source>
+            <translation>{source} 上没有适用于当前环境的 {version} 更新包。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="41" />
+            <source>The downloaded package is damaged or incomplete.</source>
+            <translation>下载的更新包已损坏或不完整。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="45" />
+            <source>The package checksum is missing or does not match.</source>
+            <translation>更新包缺少校验值或校验不一致。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="54" />
+            <source>Could not read or write update files. {error}</source>
+            <translation>无法读写更新文件。{error}</translation>
         </message>
     </context>
     <context>
@@ -7961,7 +7801,7 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>_Operation</name>
         <message>
-            <location filename="../desktop/updates.py" line="112" />
+            <location filename="../desktop/updates.py" line="122" />
             <source>Update ended without a result</source>
             <translation>更新已结束，未收到结果</translation>
         </message>
@@ -7969,34 +7809,44 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>UpdateService</name>
         <message>
-            <location filename="../desktop/updates.py" line="242" />
+            <location filename="../desktop/updates.py" line="265" />
             <source>Update is already running</source>
             <translation>更新正在运行</translation>
         </message>
         <message>
-            <location filename="../desktop/updates.py" line="173" />
+            <location filename="../desktop/updates.py" line="197" />
             <source>Update failed too many times, local update package has been cleared.</source>
             <translation>多次更新失败,本地更新包已移除</translation>
         </message>
         <message>
-            <location filename="../desktop/updates.py" line="473" />
+            <location filename="../desktop/updates.py" line="492" />
             <source>All bundles are up to date</source>
             <translation>所有软件包均为最新版本</translation>
         </message>
         <message>
-            <location filename="../desktop/updates.py" line="421" />
+            <location filename="../desktop/updates.py" line="435" />
             <source>Update applied successfully</source>
             <translation>更新成功</translation>
         </message>
         <message>
-            <location filename="../desktop/updates.py" line="477" />
+            <location filename="../desktop/updates.py" line="496" />
             <source>All updates completed</source>
             <translation>全部更新完成</translation>
         </message>
         <message>
-            <location filename="../desktop/updates.py" line="427" />
+            <location filename="../desktop/updates.py" line="441" />
             <source>Unable to reload {path}: {error}</source>
             <translation>无法重新加载 {path}，原因是{error}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="457" />
+            <source>Already up to date.</source>
+            <translation>已是最新版本。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/updates.py" line="459" />
+            <source>Download complete</source>
+            <translation>下载完成</translation>
         </message>
     </context>
     <context>
@@ -8015,24 +7865,34 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>UpdateViewModel</name>
         <message>
-            <location filename="../presentation/updates.py" line="50" />
+            <location filename="../presentation/updates.py" line="57" />
             <source>Cancelling...</source>
             <translation>正在取消…</translation>
         </message>
         <message>
-            <location filename="../presentation/updates.py" line="52" />
+            <location filename="../presentation/updates.py" line="59" />
             <source>Queued</source>
             <translation>已排队</translation>
         </message>
         <message>
-            <location filename="../presentation/updates.py" line="58" />
+            <location filename="../presentation/updates.py" line="69" />
             <source>Stop update</source>
             <translation>停止更新</translation>
         </message>
         <message>
-            <location filename="../presentation/updates.py" line="56" />
+            <location filename="../presentation/updates.py" line="67" />
             <source>Updating...</source>
             <translation>正在更新…</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="61" />
+            <source>Verifying package...</source>
+            <translation>正在校验更新包…</translation>
+        </message>
+        <message>
+            <location filename="../presentation/updates.py" line="63" />
+            <source>Preparing installation...</source>
+            <translation>正在准备安装…</translation>
         </message>
     </context>
     <context>
@@ -8540,6 +8400,14 @@ Supported controllers in the current resource: {controllers}</source>
             <location filename="../view/test_interface/test_interface.py" line="94" />
             <source>Could not switch to {0}.</source>
             <translation>无法切换到「{0}」</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateWorker</name>
+        <message>
+            <location filename="../desktop/update_worker.py" line="44" />
+            <source>Failed to update</source>
+            <translation>更新失败</translation>
         </message>
     </context>
 </TS>

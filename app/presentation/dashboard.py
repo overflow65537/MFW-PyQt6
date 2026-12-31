@@ -68,7 +68,8 @@ class DashboardViewModel(QObject):
 
     def _check(self, result):
         if (
-            result.target.kind == UpdateKind.APPLICATION
+            result.stale
+            or result.target.kind == UpdateKind.APPLICATION
             or result.outcome not in (UpdateOutcome.CURRENT, UpdateOutcome.AVAILABLE)
             or result.target.directory != self.state.directory
             or self.services.tasks.target != self.state.target

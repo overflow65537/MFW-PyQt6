@@ -8,8 +8,11 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
+from update_http import OfflineHttp, github, mirror
 
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
+from app.desktop.update_worker import UpdateWorker
+from app.update.models import UpdateQuery, UpdateRequest
 from app.utils import local_update
 from app.utils.local_update import (
     AttemptsExceeded,
@@ -17,7 +20,6 @@ from app.utils.local_update import (
     pending_update,
     stage_local_update_package,
 )
-from app.utils.update import Update
 
 
 def package(root, version):
@@ -48,7 +50,7 @@ def test_old_pair_survives_fault_at_each_handoff_step(existing, monkeypatch, fai
     if failure == "copy":
         monkeypatch.setattr(shutil, "copy2", fault)
     elif failure == "validate":
-        monkeypatch.setattr(local_update, "validate_archive", fault)
+        monkeypatch.setattr(local_update, "validate_staged_archive", fault)
     elif failure == "metadata":
         monkeypatch.setattr(local_update, "write_local_update_metadata", fault)
     elif failure == "inconsistent":
@@ -69,6 +71,30 @@ def test_old_pair_survives_fault_at_each_handoff_step(existing, monkeypatch, fai
     assert contents(destination) == before
     assert pending_update().metadata["version"] == "v1"
     assert replacement.exists()
+    assert not list((destination.parent / "staging").iterdir())
+
+
+@pytest.mark.parametrize("extension", ["zip", "7z"])
+def test_local_delta_cannot_replace_a_full_package(existing, extension):
+    destination, replacement = existing
+    before = contents(destination)
+    source = replacement.with_suffix("." + extension)
+    manifest = b'{"modified":["application"]}'
+    if extension == "zip":
+        with ZipFile(source, "w") as archive:
+            archive.writestr("changes.json", manifest)
+            archive.writestr("application", b"v2")
+    else:
+        import py7zr
+
+        with py7zr.SevenZipFile(source, "w") as archive:
+            archive.writestr(manifest, "changes.json")
+            archive.writestr(b"v2", "application")
+    raw = source.read_bytes()
+    with pytest.raises(ValueError, match="manifest"):
+        stage_local_update_package(source, version="v2")
+    assert contents(destination) == before
+    assert source.read_bytes() == raw
     assert not list((destination.parent / "staging").iterdir())
 
 
@@ -93,7 +119,7 @@ def test_missing_destination_recovers_after_interrupted_rename(existing, monkeyp
 
 
 @pytest.mark.parametrize("source", ["local", "github", "mirror"])
-def test_external_reader_sees_a_matching_pair(existing, source):
+def test_external_reader_sees_a_matching_pair(existing, source, monkeypatch):
     destination, replacement = existing
     if source == "local":
         stage_local_update_package(replacement, version="v2")
@@ -108,14 +134,18 @@ def test_external_reader_sees_a_matching_pair(existing, source):
             "MFW",
             "v1",
         )
-        worker = Update(target, {})
-        worker.check_ui_update = Mock(return_value={"url": "offline", "source": source})
-
-        def download(_, directory, *args, **kwargs):
-            worker.latest_update_version = "v2"
-            return Path(shutil.copy2(replacement, directory / "update.zip")), None
-
-        worker.download_file = download
+        http = OfflineHttp(monkeypatch)
+        data = replacement.read_bytes()
+        query = UpdateQuery("MFW-PyQt6", "test/demo", os="win", arch="x86_64")
+        if source == "mirror":
+            http.replies.append(mirror(content=data))
+        else:
+            http.replies.append(github("v2", "MFW-PyQt6-win-x86_64-v2.zip"))
+        http.replies.append(data)
+        request = UpdateRequest(
+            target, query, cdk="dummy" if source == "mirror" else ""
+        )
+        worker = UpdateWorker(request)
         worker.run()
         assert worker.result.outcome == UpdateOutcome.RESTART
         assert worker.files_released

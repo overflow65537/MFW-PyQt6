@@ -5,18 +5,21 @@ import json
 import shutil
 import threading
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
 from core_case import CoreCase
+from update_http import OfflineHttp, github
 
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
-from app.utils.local_update import pending_update, stage_local_update_package
-from app.utils.update import MultiResourceUpdate, Update
+from app.desktop.update_request import prepare_request
+from app.desktop.update_worker import UpdateWorker
+from app.update import hotfix as hotfix_transaction
+from app.utils.local_update import Staging, pending_update, stage_local_update_package
 
 
 class BundleOwnershipTests(CoreCase):
@@ -77,7 +80,7 @@ class BundleOwnershipTests(CoreCase):
             pass
 
 
-@pytest.fixture(params=[Update, MultiResourceUpdate])
+@pytest.fixture(params=[UpdateKind.PROJECT, UpdateKind.BUNDLE])
 def hotfix(tmp_path, monkeypatch, request):
     monkeypatch.chdir(tmp_path)
     bundle = tmp_path / "demo"
@@ -109,35 +112,25 @@ def hotfix(tmp_path, monkeypatch, request):
         f.writestr("demo/assets/res/added", "new")
         f.writestr("demo/agent/new.py", "pass")
 
+    http = OfflineHttp(monkeypatch)
+    (bundle / "CFA_setting.json").write_text('{"update_flag": "1"}')
+
     def create():
         target = UpdateTarget(
             uuid4().hex,
             UpdateSource.MANUAL,
-            UpdateKind.PROJECT if request.param is Update else UpdateKind.BUNDLE,
+            request.param,
             "A",
             "demo",
             bundle,
             "demo",
             "v1",
         )
-        with patch.object(Update, "Mirror_ckd", return_value=""):
-            updater = request.param(target, interface)
-        updater.latest_update_version = "v2"
-        updater.check_update = Mock(
-            return_value={
-                "url": "local",
-                "source": "github",
-                "update_type": "incremental",
-            }
-        )
-        updater.check_for_hotfix = Mock(return_value=True)
-
-        def download(_, directory, *_args, **_kwargs):
-            assert directory == tmp_path / "update/staging" / target.operation_id
-            return Path(shutil.copy2(archive, directory / "update.zip")), None
-
-        updater.download_file = Mock(side_effect=download)
-        updater.get_proxy_data = Mock(return_value=None)
+        updater = UpdateWorker(prepare_request(target, interface))
+        http.replies.append(github("v2", "demo.zip"))
+        if target.kind == UpdateKind.PROJECT:
+            http.replies.append({"update_flag": "1"})
+        http.replies.append(archive.read_bytes())
         return updater
 
     return create, bundle
@@ -187,7 +180,7 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
         raise OSError("injected sync failure")
 
     with patch(
-        "app.utils.update.sync_interface_after_hotfix", side_effect=fail
+        "app.update.hotfix.sync_interface_after_hotfix", side_effect=fail
     ) as sync:
         updater.run()
     sync.assert_called_once()
@@ -200,7 +193,8 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
 def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch):
     create, bundle = hotfix
     updater = create()
-    work = tmp_path / "work"
+    staging = Staging(updater.target.operation_id)
+    work = staging.directory
     staged, backup = work / "staged", work / "backup"
     staged.mkdir(parents=True)
     original = (bundle / "interface.json").read_bytes()
@@ -214,12 +208,12 @@ def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch)
 
     monkeypatch.setattr(shutil, "copy2", locked)
     with (
-        patch("app.utils.update.sync_interface_after_hotfix", return_value=False),
+        patch("app.update.hotfix.sync_interface_after_hotfix", return_value=False),
         pytest.raises(RuntimeError, match="sync hotfix"),
     ):
-        updater._install_hotfix(bundle, staged, backup)
-    assert updater.recovery == backup
-    assert (updater.recovery / "interface.json").read_bytes() == original
+        hotfix_transaction.install(updater.request, staging, "v2", lambda: None)
+    assert staging.recovery == backup
+    assert (staging.recovery / "interface.json").read_bytes() == original
     assert (bundle / "res/pipeline/old.json").read_text() == "old"
 
 
@@ -237,16 +231,15 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
     other.write_text("keep")
     updater = create()
     if outcome == UpdateOutcome.CANCELLED:
-        download = updater.download_file.side_effect
-
-        def cancel(*args, **kwargs):
-            result = download(*args, **kwargs)
-            updater.stop()
-            return result
-
-        updater.download_file.side_effect = cancel
+        updater.progress.connect(
+            lambda event: (
+                updater.stop()
+                if event.received and event.received == event.total
+                else None
+            )
+        )
     with patch(
-        "app.utils.update.sync_interface_after_hotfix",
+        "app.update.hotfix.sync_interface_after_hotfix",
         return_value=outcome != UpdateOutcome.FAILED,
     ):
         updater.run()
@@ -270,7 +263,7 @@ def test_incomplete_rollback_returns_real_recovery_path(hotfix, monkeypatch):
         return copy(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(shutil, "copy2", fail_restore)
-    with patch("app.utils.update.sync_interface_after_hotfix", return_value=False):
+    with patch("app.update.hotfix.sync_interface_after_hotfix", return_value=False):
         updater.run()
     result = updater.result
     assert result.outcome == UpdateOutcome.FAILED

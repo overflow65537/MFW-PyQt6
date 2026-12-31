@@ -372,6 +372,8 @@ def sample(args):
             )
         ]
 
+    from requests import Timeout
+
     with (
         patch.object(GlobalHotkeyManager, "setup"),
         patch(
@@ -382,8 +384,7 @@ def sample(args):
                 list_all_entries=test_schedules,
             ),
         ),
-        patch("app.utils.update.Update.check_update", return_value=False),
-        patch("app.utils.update.Update.check_ui_update", return_value=False),
+        patch("app.update.transport.requests.get", side_effect=Timeout()),
         patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
         patch.object(type(repo), "_save_json", staticmethod(track)),
         native_window(app) if native else nullcontext(),

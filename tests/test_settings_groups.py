@@ -31,6 +31,8 @@ def preferences(editor, monkeypatch, tmp_path):
         cfg.multi_instance_enabled: False,
         cfg.telemetry_enabled: True,
         cfg.Mcdk: "",
+        cfg.cdk_expired_time: -1,
+        cfg.force_github: False,
         cfg.github_api_key: "",
     }
     old = {key: cfg.get(key) for key in values}
@@ -94,6 +96,28 @@ def test_creation_and_rebuild_never_persist_and_recover_values(preferences, make
         assert rebuilt.startup.run_after_startup.isChecked()
         assert rebuilt.network.proxy.combobox.currentIndex() == 1
         assert rebuilt.network.proxy.input.text() == "changed"
+
+
+def test_only_startup_migrates_a_plaintext_github_key(preferences, make_page):
+    from app.desktop.update_state import migrate_github_token
+    from app.utils.crypto import crypto_manager
+
+    cfg.set(cfg.github_api_key, "legacy-fixture")
+    with patch.object(cfg, "save", wraps=cfg.save) as save:
+        assert (
+            make_page().network.github_api_key_card.lineEdit.text() == "legacy-fixture"
+        )
+        save.assert_not_called()
+        migrate_github_token()
+        assert cfg.get(cfg.github_api_key) != "legacy-fixture"
+        assert (
+            crypto_manager.decrypt_text(cfg.get(cfg.github_api_key)) == "legacy-fixture"
+        )
+        migrate_github_token()
+        assert (
+            make_page().network.github_api_key_card.lineEdit.text() == "legacy-fixture"
+        )
+        save.assert_called_once()
 
 
 def test_runtime_policy_is_refreshed_on_new_page_and_after_release(
@@ -343,7 +367,13 @@ def test_progress_belongs_to_active_operation(editor, make_page, tmp_path):
         show(UpdateProgress(first, active=True, received=3 * mb, total=12 * mb))
         assert progress.value() == 25 and progress.fill.value <= 0.25
 
-        show(UpdateProgress(first, active=True, cancelling=True))
+        header._speed = 123456
+        show(UpdateProgress(first, active=True, attempt=2))
+        assert header._speed == 0 and header._last_downloaded_bytes == 0
+        assert progress.fill.value == 0 and progress.maximum() == 0
+        assert label.text().startswith("0.00/-- MB")
+
+        show(UpdateProgress(first, active=True, cancelling=True, attempt=2))
         assert label.text() == header.update_model.application.text
         assert not header.update_button.isEnabled()
         show()
@@ -366,3 +396,160 @@ def test_progress_belongs_to_active_operation(editor, make_page, tmp_path):
             assert progress.fill.value == 0 and not label.text()
         finally:
             visual_preferences().set_static(False)
+
+
+def test_pending_maintenance_and_error_delivery_are_explicit(
+    editor, make_page, tmp_path
+):
+    import json
+    from zipfile import ZipFile
+
+    from app.utils.local_update import stage_local_update_package
+
+    path = tmp_path / "ready.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("MFW.exe", b"package")
+    pending = stage_local_update_package(path)
+    meta = pending.parent / "update_metadata.json"
+    meta.write_text(json.dumps({"attempts": 2, "package_name": pending.name}))
+    error = tmp_path / "update/update_error.json"
+    error.write_text(json.dumps({"error": "installer failed"}))
+    updates = editor[0].updates
+    notices = []
+    updates.notice.connect(lambda *args: notices.append(args))
+    for page in (make_page(), make_page()):
+        page.header._render_updates()
+        assert updates.pending() is None
+        assert pending.exists() and meta.exists() and error.exists()
+    assert not notices
+    assert updates.refresh_pending(startup=True) is None
+    assert not pending.exists() and not error.exists() and not meta.exists()
+    updates.refresh_pending(startup=True)
+    assert [level for level, _ in notices] == ["error", "warning"]
+    assert notices[0][1] == "installer failed"
+    stage_local_update_package(path)
+    assert updates.refresh_pending().package == pending
+    assert updates.pending().package == pending
+    assert page.header.update_button.text() == make_page().header.update_button.text()
+
+
+def test_expired_cdk_remains_visible_when_settings_reopen(
+    editor, make_page, monkeypatch, preferences
+):
+    from app.desktop.contracts import (
+        CdkState,
+        CdkStatus,
+        UpdateKind,
+        UpdateOutcome,
+        UpdateResult,
+        UpdateSource,
+        UpdateTarget,
+    )
+    from app.desktop.update_request import prepare_request
+    from app.presentation.updates import cdk_message
+
+    monkeypatch.setattr(
+        "app.desktop.update_request.crypto_manager.decrypt_payload",
+        lambda value: value.encode(),
+    )
+    cfg.set(cfg.multi_resource_adaptation, True, save=False)
+    cfg.set(cfg.Mcdk, "fixture", save=False)
+    state = editor[0].updates.state
+    target = UpdateTarget(
+        "id",
+        UpdateSource.CHECK,
+        UpdateKind.APPLICATION,
+        "A",
+        "app",
+        preferences.parent,
+        "MFW-PyQt6",
+        "v1",
+    )
+    request = prepare_request(target, {}, revision=state.revision)
+
+    def publish(status, expires=None):
+        value = CdkStatus(state.revision, "MFW-PyQt6", status, expires=expires)
+        state.record(
+            request, UpdateResult(target, UpdateOutcome.CURRENT, cdk_status=value)
+        )
+        return value
+
+    page = make_page()
+    card = page.network.MirrorCard
+    published = publish(CdkState.MISMATCH)
+    assert card.bodyLabel.text() == cdk_message(published)
+    assert "MFW-PyQt6" in card.bodyLabel.text()
+    publish(CdkState.VALID, expires=100)
+    with patch.object(cfg, "set", wraps=cfg.set) as write:
+        for rendered in (card, make_page().network.MirrorCard):
+            for _ in range(3):
+                rendered._refresh_remaining_time()
+                assert rendered.bodyLabel.text() == rendered.tr("Expired")
+        write.assert_not_called()
+    assert cfg.get(cfg.cdk_expired_time) == 100
+    cfg.set(cfg.Mcdk, "replacement", save=False)
+    assert cfg.get(cfg.cdk_expired_time) == -1
+    assert card.bodyLabel.text() != card.tr("Expired")
+
+
+def test_long_cdk_status_keeps_input_and_about_button_separate(preferences):
+    from qfluentwidgets import FluentIcon
+
+    from app.desktop.contracts import CdkState, CdkStatus
+    from app.view.setting_interface.widget.line_edit_card import MirrorCdkLineEditCard
+
+    card = MirrorCdkLineEditCard(
+        FluentIcon.APPLICATION, "MirrorChyan CDK", content="Optional"
+    )
+    try:
+        card.resize(820, 70)
+        card.show()
+        rid = "long-resource-name-" * 8
+        card.show_status(CdkStatus(0, rid, CdkState.MISMATCH))
+        QApplication.processEvents()
+        assert rid in card.bodyLabel.toolTip()
+        assert card.bodyLabel.accessibleName() == card.bodyLabel.text()
+        assert card.bodyLabel.geometry().right() < card.lineEdit.x()
+        assert card.lineEdit.geometry().right() < card.button.x()
+        assert card.button.geometry().right() < card.width()
+    finally:
+        card.close()
+        card.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_manual_cdk_entry_without_a_rid_keeps_the_editor_open(make_page):
+    from app.utils.crypto import crypto_manager
+
+    card = make_page().network.MirrorCard
+    assert not card.lineEdit.isEnabled()
+    card.button.rightClicked.emit()
+    card.lineEdit.setText("first")
+    assert card.lineEdit.isEnabled()
+    card.lineEdit.setText("first-and-second")
+    assert crypto_manager.decrypt_text(cfg.get(cfg.Mcdk)) == "first-and-second"
+    cfg.set(cfg.force_github, True, save=False)
+    assert not card.lineEdit.isEnabled() and not card.lineEdit.text()
+
+
+def test_force_github_persists_and_rebuilding_settings_does_not_decrypt(
+    editor, make_page, monkeypatch
+):
+    cfg.set(cfg.multi_resource_adaptation, True, save=False)
+    cfg.set(cfg.force_github, True, save=False)
+    cfg.set(cfg.Mcdk, "fixture", save=False)
+    decrypt = Mock(return_value=b"fixture")
+    monkeypatch.setattr(
+        "app.desktop.update_request.crypto_manager.decrypt_payload", decrypt
+    )
+    for page in (make_page(), make_page()):
+        assert page.network.force_github.isChecked()
+        page.network.MirrorCard.button.rightClicked.emit()
+        assert not page.network.MirrorCard.lineEdit.isEnabled()
+        assert not page.network.MirrorCard.lineEdit.text()
+    decrypt.assert_not_called()
+    cfg.set(cfg.force_github, False, save=False)
+    assert page.network.MirrorCard.lineEdit.text() == "fixture"
+    cfg.set(cfg.force_github, True, save=False)
+    assert not page.network.MirrorCard.lineEdit.text()
+    assert cfg.get(cfg.Mcdk) == "fixture"

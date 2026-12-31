@@ -28,8 +28,7 @@ def session(editor, monkeypatch):
         workers.append(item)
         return item
 
-    monkeypatch.setattr("app.desktop.updates.Update", worker)
-    monkeypatch.setattr("app.desktop.updates.MultiResourceUpdate", worker)
+    monkeypatch.setattr("app.desktop.updates.UpdateWorker", worker)
     dispatcher = SimpleNamespace(shutting_down=False, submit_startup=Mock())
     dispatcher.submit_startup.return_value.succeeded = True
     flow = StartupFlow(c, dispatcher)
@@ -287,7 +286,7 @@ def test_failure_creating_worker_continues_only_the_reserved_batch(
 ):
     s = session
     monkeypatch.setattr(
-        "app.desktop.updates.Update", Mock(side_effect=OSError("not available"))
+        "app.desktop.updates.UpdateWorker", Mock(side_effect=OSError("not available"))
     )
     s.flow.start(intent())
     assert s.batches[0].results[0].outcome == UpdateOutcome.FAILED

@@ -26,7 +26,7 @@ from qfluentwidgets import FluentIcon as FIF
 from app.common import __version__ as version_meta
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
-from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource
+from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateStage
 from app.presentation.updates import UpdateViewModel
 from app.utils.asset_paths import DEFAULT_APP_LOGO_FILE, load_app_logo_pixmap
 from app.utils.logger import logger
@@ -91,6 +91,7 @@ class UpdateHeader(QFrame):
         self.updates = service_coordinator.updates
         self.update_model = UpdateViewModel(self.updates, self)
         self._shown_operation = None
+        self._shown_attempt = 0
         self._last_progress_time: float | None = None
         self._last_downloaded_bytes = 0
         self._speed = 0.0
@@ -104,6 +105,8 @@ class UpdateHeader(QFrame):
         )
         self.update_model.changed.connect(self._render_updates)
         self.updates.completed.connect(self._update_completed)
+        self.updates.state.versions_changed.connect(self._refresh_update_header)
+        self.updates.pending_changed.connect(self._render_updates)
         self._render_updates()
 
     def _apply_markdown_to_label(self, label: BodyLabel, content: str | None) -> None:
@@ -397,13 +400,15 @@ class UpdateHeader(QFrame):
         path = self._service_coordinator.interface_api.path
         directory = Path(path).resolve().parent if path else None
         check = (
-            self.updates.version(directory, current_version, kind=UpdateKind.PROJECT)
+            self.updates.state.version(
+                directory, current_version, kind=UpdateKind.PROJECT, interface=metadata
+            )
             if directory
             else None
         )
         last_version = check.version if check and check.version else current_version
         license_value = metadata.get("license", "None License")
-        github = metadata.get("github", metadata.get("url", ""))
+        github = metadata.get("github") or metadata.get("url", "")
         description = metadata.get("description", "")
         contact = metadata.get("contact", "")
 
@@ -449,9 +454,13 @@ class UpdateHeader(QFrame):
         """
         icon_path = DEFAULT_APP_LOGO_FILE
         name = QCoreApplication.translate("SettingInterface", "MFW-ChainFlow Assistant")
-        self.name = "MFW_CFA"
+        self.name = "MFW-PyQt6"
         # 当前版本使用 UI 本体版本号
         current_version = UI_VERSION
+        check = self.updates.state.version(
+            Path.cwd(), current_version, kind=UpdateKind.APPLICATION, interface={}
+        )
+        last_version = check.version if check and check.version else current_version
         license_value = "GNU Affero General Public License v3.0"
         for license in ["MFW_LICENSE", "LICENSE"]:
             if Path(license).is_file():
@@ -481,6 +490,9 @@ class UpdateHeader(QFrame):
         self.version_label.setText(
             QCoreApplication.translate("SettingInterface", "Current version: ")
             + str(current_version)
+            + "    "
+            + QCoreApplication.translate("SettingInterface", "Latest version: ")
+            + str(last_version)
             + "    "
             + QCoreApplication.translate("SettingInterface", "MaaFW version: ")
             + maafw_version
@@ -546,19 +558,31 @@ class UpdateHeader(QFrame):
             self.update_button.setEnabled(True)
             return
         state = row.progress
-        if state.target != self._shown_operation:
+        if (
+            state.target != self._shown_operation
+            or state.attempt != self._shown_attempt
+        ):
             self._shown_operation = state.target
+            self._shown_attempt = state.attempt
             self._reset_progress(visible=True)
         self.update_button.setText(row.action)
         self.update_button.setEnabled(row.enabled)
-        if not state.active or state.cancelling:
+        if (
+            not state.active
+            or state.cancelling
+            or state.stage not in (None, UpdateStage.DOWNLOAD)
+        ):
             self.progress_bar.report(state.received, state.total, reset=True)
             self.progress_info_label.setText(row.text)
         else:
             self._on_download_progress(state.received, state.total)
 
     def _update_completed(self, result):
-        if self.updates.closing or result.target.kind == UpdateKind.BUNDLE:
+        if (
+            self.updates.closing
+            or result.stale
+            or result.target.kind == UpdateKind.BUNDLE
+        ):
             return
         if result.target.source == UpdateSource.CHECK:
             self._on_update_check_result(result)
@@ -575,7 +599,17 @@ class UpdateHeader(QFrame):
             path is None or Path(path).resolve().parent != result.target.directory
         ):
             return
-        self._refresh_update_header()
+        metadata = self._get_interface_metadata()
+        current = self.updates.state.version(
+            result.target.directory,
+            UI_VERSION
+            if result.target.kind == UpdateKind.APPLICATION
+            else metadata.get("version", ""),
+            kind=result.target.kind,
+            interface=metadata,
+        )
+        if current is not result:
+            return
         signalBus.info_bar_requested.emit(
             "info",
             QCoreApplication.translate("SettingInterface", "New version available: ")

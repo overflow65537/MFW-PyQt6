@@ -31,7 +31,6 @@ MFW-ChainFlow Assistant 主界面
 
 
 import asyncio
-import json
 import sys
 from pathlib import Path
 
@@ -65,7 +64,6 @@ from app.utils.asset_paths import (
     resolve_window_icon,
 )
 from app.utils.hotkey_manager import GlobalHotkeyManager
-from app.utils.local_update import path_is_update_archive_readable
 from app.utils.logger import logger
 from app.view.main_window.announcements import Announcements
 from app.view.main_window.appearance import WindowBackground, WindowTheme
@@ -147,7 +145,6 @@ class MainWindow(MSFluentWindow):
 
         # 检查是否有待显示的错误信息（配置加载错误等）
         self.prompts.show_pending(self.service_coordinator.get_pending_error_message())
-        self._check_updater_error_file()
         self.exit_flow = WindowExit(
             self, self.service_coordinator, self.pages.monitor.controls, self.archives,
             self.service_coordinator.updates,
@@ -211,7 +208,7 @@ class MainWindow(MSFluentWindow):
             if not url.isLocalFile():
                 continue
             candidate = Path(url.toLocalFile())
-            if candidate.is_file() and path_is_update_archive_readable(candidate):
+            if self.service_coordinator.updates.accepts_drop(candidate):
                 return candidate
         return None
 
@@ -240,26 +237,6 @@ class MainWindow(MSFluentWindow):
     def switchTo(self, interface: QWidget) -> None:
         """FluentWindow's sidebar entry point."""
         self.routes.open(interface, user_navigation=True)
-
-    def _check_updater_error_file(self) -> None:
-        """检查并展示更新器进程写入的单向错误信息。"""
-        error_path = Path.cwd() / "update" / "update_error.json"
-        if not error_path.exists():
-            return
-        try:
-            with open(error_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            error_msg = data.get("error", "Unknown error")
-            logger.error("检测到更新器错误: %s", error_msg)
-            signalBus.info_bar_requested.emit("error", error_msg)
-        except Exception as exc:
-            logger.warning("读取更新器错误文件失败: %s", exc)
-        finally:
-            try:
-                error_path.unlink()
-                logger.info("已清除更新器错误文件: %s", error_path)
-            except Exception as exc:
-                logger.warning("清除更新器错误文件失败: %s", exc)
 
     def connectSignalToSlot(self):
         """连接信号到槽函数。"""
