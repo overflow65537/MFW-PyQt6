@@ -16,7 +16,7 @@ from qfluentwidgets import BodyLabel, ScrollArea, ToolTipFilter, ToolTipPosition
 
 from app.widget.visual import CAPTION, PanelCard, accent, alpha, color
 
-_THUMBNAIL_SIZE = QSize(54, 54)
+THUMBNAIL_SIZE = QSize(54, 54)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +29,7 @@ class LogItemData:
     timestamp: str
     image_bytes: bytes | None = None
     thumbnail: QIcon | None = None
+    pending_image: object | None = None
 
 
 def _image(pixels: bytes | None) -> QPixmap:
@@ -46,7 +47,7 @@ def make_thumbnail(pixels: bytes | None) -> QIcon | None:
         return None
     return QIcon(
         pixmap.scaled(
-            _THUMBNAIL_SIZE,
+            THUMBNAIL_SIZE,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
@@ -107,8 +108,8 @@ class LogItemWidget(PanelCard):
         self._preview_button = QToolButton(self)
         self._preview_button.setAutoRaise(True)
         self._preview_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._preview_button.setFixedSize(_THUMBNAIL_SIZE)
-        self._preview_button.setIconSize(_THUMBNAIL_SIZE)
+        self._preview_button.setFixedSize(THUMBNAIL_SIZE)
+        self._preview_button.setIconSize(THUMBNAIL_SIZE)
         self._preview_button.clicked.connect(self._on_preview_clicked)
         # 使用 qfluentwidgets 的 ToolTipFilter 优化 tooltip 显示
         self._preview_button.installEventFilter(
@@ -175,7 +176,9 @@ class LogItemWidget(PanelCard):
         """Cancel a press before Qt delivers another event to a removed row."""
         self._preview_button.setDown(False)
         self._preview_button.setIcon(QIcon())
-        self._data = replace(self._data, image_bytes=None, thumbnail=None)
+        self._data = replace(
+            self._data, image_bytes=None, thumbnail=None, pending_image=None
+        )
         self._preview_button.setEnabled(False)
         self.hide()
         self.deleteLater()
@@ -194,9 +197,16 @@ class LogItemWidget(PanelCard):
         self._message_label.setText(data.message)
         self._time_label.setText(data.timestamp)
 
-        if self._preview_button is None:
-            return
+        self._update_preview()
 
+    def set_image(self, png: bytes | None, thumbnail: QIcon | None):
+        self._data = replace(
+            self._data, image_bytes=png, thumbnail=thumbnail, pending_image=None
+        )
+        self._update_preview()
+
+    def _update_preview(self):
+        data = self._data
         if data.thumbnail is not None:
             self._preview_button.setIcon(data.thumbnail)
             self._preview_button.setVisible(True)
@@ -205,11 +215,12 @@ class LogItemWidget(PanelCard):
             self._preview_button.setToolTip(self.tr("Click to view full image"))
             return
 
+        self._preview_button.setDown(False)
+        self._preview_button.setEnabled(False)
         # 没有图片：显示占位 icon（优先 interface icon，其次应用 icon；都没有则隐藏）
         if not self._placeholder_icon.isNull():
             self._preview_button.setIcon(self._placeholder_icon)
             self._preview_button.setVisible(True)
-            self._preview_button.setEnabled(False)
             self._preview_button.setCursor(Qt.CursorShape.ArrowCursor)
             self._preview_button.setToolTip(self.tr("No image"))
         else:

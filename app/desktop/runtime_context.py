@@ -124,6 +124,7 @@ class RuntimeContext(QObject):
             task_id_provider=lambda: self.current_task,
             task_name_provider=lambda: self.current_task_name,
             images=self.monitor.log_images,
+            encoder=manager.log_encoder,
             parent=self,
         )
         self.log_processor = CallbackLogProcessor(self.events, parent=self)

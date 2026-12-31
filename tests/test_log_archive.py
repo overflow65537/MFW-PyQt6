@@ -1,6 +1,7 @@
 import asyncio
 import os
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -60,14 +61,96 @@ def test_real_zip_with_live_snapshot_and_categories(tmp_path, request_data):
     result = package(tmp_path, request_data, Event(), progress)
     assert result.path.name.startswith("猫_项目-v1-")
     with ZipFile(result.path) as archive:
-        assert archive.read("live/0001_[0001-0003]_T_One_00_00_01.png") == b"snapshot"
+        assert archive.read("live/0001_T_One_00_00_01.png") == b"snapshot"
+        assert archive.read("live/0003_T_00_00_02.png") == b"snapshot"
         assert archive.read("maafw.bak.234.log.gz") == b"maafw.bak.234.log.gz"
         assert "manual.zip" not in archive.namelist()
-        assert len(archive.infolist()) == 11
+        assert len(archive.infolist()) == 12
         sizes = preview(tmp_path, request_data, Event())
         assert sum(item.file_size for item in archive.infolist()) == sizes.total_size
-        assert sizes.live_images_size == len(b"snapshot")
-    progress.assert_called_with(11, 11, "")
+        assert sizes.live_images_size == 2 * len(b"snapshot")
+    progress.assert_called_with(12, 12, "")
+
+
+def test_only_merge_adjacent_frames_with_matching_attribution(tmp_path, request_data):
+    row = LiveImage(1, "00:00:01", "Daily", b"shared", task_id="A")
+    images = (
+        row,
+        replace(row, index=2),
+        replace(row, index=3, task_id="B"),
+        replace(row, index=4, task_name="Other"),
+        replace(row, index=6, task_name="Other"),
+        replace(row, index=7, task_name="Other", timestamp="00:00:02"),
+        replace(row, index=8, task_name="Other", timestamp="00:00:02", pixels=b"new"),
+    )
+    request = replace(request_data, images=images)
+    result = package(tmp_path, request, Event(), Mock())
+    with ZipFile(result.path) as archive:
+        assert [name for name in archive.namelist() if name.startswith("live/")] == [
+            "live/0001_[0001-0002]_Daily_00_00_01.png",
+            "live/0003_Daily_00_00_01.png",
+            "live/0004_Other_00_00_01.png",
+            "live/0006_Other_00_00_01.png",
+            "live/0007_Other_00_00_02.png",
+            "live/0008_Other_00_00_02.png",
+        ]
+        assert archive.read("live/0008_Other_00_00_02.png") == b"new"
+    assert (
+        preview(tmp_path, request, Event()).live_images_size == 5 * len(b"shared") + 3
+    )
+
+
+def test_archive_resolves_pending_images_and_skips_failed_frames(
+    tmp_path, request_data
+):
+    good, failed, cancelled, empty = (Future() for _ in range(4))
+    failed.set_exception(OSError("bad frame"))
+    cancelled.cancel()
+    empty.set_result(None)
+    request = replace(
+        request_data,
+        images=tuple(
+            LiveImage(i, "00:00:01", "Task", pixels)
+            for i, pixels in enumerate((good, failed, cancelled, empty, good))
+        ),
+    )
+    with ThreadPoolExecutor(1) as pool:
+        work = pool.submit(package, tmp_path, request, Event(), Mock())
+        good.set_result(b"finished")
+        result = work.result(timeout=5)
+    with ZipFile(result.path) as archive:
+        entries = [name for name in archive.namelist() if name.startswith("live/")]
+        assert entries == ["live/0000_Task_00_00_01.png", "live/0004_Task_00_00_01.png"]
+        assert all(archive.read(name) == b"finished" for name in entries)
+    assert preview(tmp_path, request, Event()).live_images_size == 2 * len(b"finished")
+
+
+def test_cancelling_a_preview_leaves_its_image_available_for_export(
+    tmp_path, request_data
+):
+    waiting = Event()
+
+    class Pending(Future):
+        def done(self):
+            waiting.set()
+            return super().done()
+
+    pending = Pending()
+    image = replace(request_data.images[0], pixels=pending)
+    request = replace(request_data, images=(image,))
+    cancel = Event()
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(preview, tmp_path, request, cancel)
+        try:
+            assert waiting.wait(3)
+            cancel.set()
+            with pytest.raises(ArchiveCancelled):
+                task.result(timeout=2)
+        finally:
+            pending.set_result(b"late image")
+    result = package(tmp_path, request, Event(), Mock())
+    with ZipFile(result.path) as archive:
+        assert archive.read("live/0001_T_One_00_00_01.png") == b"late image"
 
 
 def test_other_files_do_not_reintroduce_unchecked_or_expired_categories(

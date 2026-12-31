@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from concurrent.futures import Future, wait
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -71,7 +72,21 @@ class LiveImage:
     index: int
     timestamp: str
     task_name: str
-    pixels: bytes
+    pixels: bytes | Future[bytes | None]
+    task_id: str | None = None
+
+    def resolve(self, cancel: Event) -> bytes | None:
+        """Only the archive worker waits. Cancelling a preview never cancels a capture."""
+        pixels = self.pixels
+        if isinstance(pixels, bytes):
+            return pixels
+        while not pixels.done():
+            _check(cancel)
+            wait((pixels,), timeout=0.05)
+        _check(cancel)
+        if pixels.cancelled() or pixels.exception() is not None:
+            return None
+        return pixels.result()
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,24 +151,39 @@ def _category(relative):
     return "other_files"
 
 
-def _live_entries(images):
-    groups = {}
+def _live_entry(first: LiveImage, last: int, pixels: bytes):
+    indices = f"{first.index:04d}"
+    if first.index != last:
+        indices += f"_[{first.index:04d}-{last:04d}]"
+    task = _safe_path_segment(first.task_name, "Unknown").replace(" ", "_")
+    stamp = _safe_path_segment(first.timestamp, "unknown")
+    return _Entry(
+        "live_images", f"live/{indices}_{task}_{stamp}.png", len(pixels), data=pixels
+    )
+
+
+def _live_entries(images: tuple[LiveImage, ...], cancel: Event):
+    # A filename can represent one consecutive run of the same task and timestamp.
+    first, last, previous = None, -1, b""
     for image in images:
-        if image.pixels:
-            groups.setdefault(image.pixels, []).append(image)
-    for pixels, group in groups.items():
-        image = group[0]
-        indices = f"{image.index:04d}"
-        if len(group) > 1:
-            indices += f"_[{image.index:04d}-{group[-1].index:04d}]"
-        task = _safe_path_segment(image.task_name, "Unknown").replace(" ", "_")
-        stamp = _safe_path_segment(image.timestamp, "unknown")
-        yield _Entry(
-            "live_images",
-            f"live/{indices}_{task}_{stamp}.png",
-            len(pixels),
-            data=pixels,
-        )
+        _check(cancel)
+        pixels = image.resolve(cancel)
+        if not pixels:
+            continue
+        if first is not None:
+            if (
+                image.index == last + 1
+                and image.task_id == first.task_id
+                and image.task_name == first.task_name
+                and image.timestamp == first.timestamp
+                and pixels == previous
+            ):
+                last = image.index
+                continue
+            yield _live_entry(first, last, previous)
+        first, last, previous = image, image.index, pixels
+    if first is not None:
+        yield _live_entry(first, last, previous)
 
 
 def _check(cancel: Event):
@@ -185,7 +215,7 @@ def _collect(root: Path, request: ArchiveRequest, cancel: Event):
             continue
         yield _Entry(category, relative.as_posix(), stat.st_size, path=path)
     if options.include_live_images:
-        yield from _live_entries(request.images)
+        yield from _live_entries(request.images, cancel)
 
 
 def preview(root: Path, request: ArchiveRequest, cancel: Event):

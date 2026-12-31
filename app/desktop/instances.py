@@ -14,6 +14,7 @@ from app.core.model import Interaction
 from app.core.runner.executors import ExecutionPools
 from app.desktop.contracts import RuntimeSnapshot, RuntimeState, StartResult
 from app.desktop.runtime_context import RuntimeContext
+from app.desktop.runtime_logs import LogImageEncoder
 from app.utils.logger import logger
 
 
@@ -29,6 +30,7 @@ class InstanceManager:
         self.repo = repo
         self.root = repo.main_config_path.parent.parent
         self.pools = ExecutionPools()
+        self.log_encoder = LogImageEncoder()
         self.activate = activate
         self.refresh = refresh
         self._signals = view_signals
@@ -89,6 +91,7 @@ class InstanceManager:
         context = self._contexts.pop(config_id, None)
         if context is not None:
             context.retired = True
+            context.logs.close()
             context.deleteLater()
 
     def reserve_exit(self, key) -> bool:
@@ -269,6 +272,7 @@ class InstanceManager:
                 logger.error("Failed to close %s: %s", c.config_id, error)
         if any(isinstance(result, BaseException) for result in results):
             raise RuntimeError("Some configurations did not close")
+        await self.log_encoder.close()
         await asyncio.to_thread(self.pools.close)
 
     async def close(self, timeout: float | None = None) -> list[str]:

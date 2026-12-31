@@ -172,10 +172,14 @@ class LogoutputWidget(QWidget):
             self.main_layout.setStretch(1, 1)
 
         self.logs = RuntimeLogBinding(
-            service_coordinator.runtime, service_coordinator.view_signals, self
+            service_coordinator.runtime,
+            service_coordinator.view_signals,
+            self,
+            task_panel=True,
         )
         self.logs.reset.connect(self._replace_logs)
         self.logs.added.connect(self._on_runtime_log_entry)
+        self.logs.image_changed.connect(self._on_image_changed)
         self.logs.bind()
         service_coordinator.view_signals.config_changed.connect(self._refresh_log_icon)
         signalBus.log_zip_started.connect(self._on_zip_started)
@@ -392,6 +396,16 @@ class LogoutputWidget(QWidget):
             self._finish_log_zip_attention_effect()
         return super().eventFilter(obj, event)
 
+    def _on_image_changed(self, old, png):
+        # A row can already have been recycled by the time encoding finishes.
+        thumbnail = None
+        for item in self._log_items:
+            data = item.data
+            if data.pending_image is old or data.image_bytes is old:
+                if png and thumbnail is None:
+                    thumbnail = make_thumbnail(png)
+                item.set_image(png, thumbnail)
+
     def _add_log_row(self, entry):
         level = display_level(entry.level, entry.text)
         message, rich = format_message(entry.text, self._level_color["INFO"])
@@ -410,6 +424,7 @@ class LogoutputWidget(QWidget):
             has_rich_content=rich,
             timestamp=entry.timestamp,
             image_bytes=entry.image_bytes,
+            pending_image=entry.pending_image,
             thumbnail=thumbnail,
         )
 

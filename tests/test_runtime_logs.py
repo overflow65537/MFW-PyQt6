@@ -5,12 +5,15 @@ from contextlib import ExitStack
 from dataclasses import FrozenInstanceError
 from io import BytesIO
 from threading import Event as Cancel
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import pytest
 from PIL import Image
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication
 
 from app.common.config import cfg
 from app.core.item import TaskItem
@@ -115,7 +118,7 @@ def test_headless_snapshot_uses_own_task_and_frame_and_survives_switch(
             assert Image.open(BytesIO(row.image_bytes)).getpixel((0, 0)) == (value,) * 3
             with pytest.raises(FrozenInstanceError):
                 row.image_bytes = None
-        assert logger.info.call_count == 4
+        logger.info.assert_not_called()
 
     # The first and third rows have no image but still occupy their indices.
     a.current_task = None
@@ -136,10 +139,13 @@ def test_headless_snapshot_uses_own_task_and_frame_and_survives_switch(
     (root / "debug").mkdir(parents=True)
     result = package(root, request, Cancel(), Mock())
     stamp = images[0].timestamp.replace(":", "_")
-    name = f"live/0001_[0001-0003]_Daily_A_{stamp}.png"
+    stamp3 = images[1].timestamp.replace(":", "_")
+    names = [f"live/0001_Daily_A_{stamp}.png", f"live/0003_event_fallback_{stamp3}.png"]
+    assert images[0].task_id == images[1].task_id == "T"
     with ZipFile(result.path) as archive:
-        assert archive.namelist() == [name]
-        assert archive.read(name) == images[0].pixels
+        assert archive.namelist() == names
+        for name, image in zip(names, images, strict=True):
+            assert archive.read(name) == image.pixels
 
 
 def test_same_frame_is_copied_sampled_and_encoded_once(window):
@@ -164,7 +170,7 @@ def test_same_frame_is_copied_sampled_and_encoded_once(window):
         copy.assert_called_once()
         encode.assert_called_once()
         assert get.call_count <= 1
-        assert logger.info.call_count == 1000
+        logger.info.assert_not_called()
         assert len(logs.entries) == 500
         assert logs.entries[0].text == "500"
         assert all(row.image_bytes is None for row in logs.entries[:-25])
@@ -290,3 +296,144 @@ def test_shutdown_releases_frames_and_disconnects_resizing(editor, window):
     logs.append("INFO", "late")
     assert not logs.entries
     assert Image.open(BytesIO(snapshot[0].pixels)).size == (16, 8)
+
+
+async def wait_until(predicate):
+    async with asyncio.timeout(3):
+        while not predicate():
+            await asyncio.sleep(0.005)
+
+
+def test_bounded_encoder_retries_only_for_future_rows_and_keeps_export_snapshots(
+    editor, tmp_path
+):
+    services, _, _ = editor
+    a, b = (services.get_runtime_context(key) for key in "AB")
+    a.current_task = b.current_task = "T"
+    a.current_task_name, b.current_task_name = "Run A", "Run B"
+    main_thread = get_ident()
+    release, started = Cancel(), Cancel()
+    calls = []
+    encode = runtime_logs._encode_png
+
+    def slow(image):
+        assert get_ident() != main_thread
+        calls.append(image.getpixel((0, 0)))
+        started.set()
+        assert release.wait(3)
+        return encode(image)
+
+    async def exercise():
+        try:
+            a.monitor.update_frame(frame(10))
+            for i in range(10):
+                a.logs.append("INFO", f"line {i}")
+            await wait_until(started.is_set)
+            assert len(a.logs.entries) == 10
+            assert all(row.image_bytes is None for row in a.logs.entries)
+            snapshot = a.logs.snapshot_images()
+            assert len(snapshot) == 10
+            assert all(item.pixels is snapshot[0].pixels for item in snapshot)
+            assert not snapshot[0].pixels.done()
+            root = tmp_path / "during-capture"
+            (root / "debug").mkdir(parents=True)
+            request = ArchiveRequest(LogZipOptions(), "Run", "v1", snapshot)
+            archive = asyncio.create_task(
+                asyncio.to_thread(package, root, request, Cancel(), Mock())
+            )
+            await asyncio.sleep(0)
+            assert not archive.done()
+            a.logs.clear()
+            a.monitor.update_frame(frame(100))
+            b.monitor.update_frame(frame(40))
+            b.logs.append("INFO", "queued")
+            b_snapshot = b.logs.snapshot_images()
+            assert not b_snapshot[0].pixels.done()
+            services._instances.discard("B")
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            a.logs.append("INFO", "queue full")
+            assert a.logs.entries[-1].text == "queue full"
+            assert not a.logs.snapshot_images()
+        finally:
+            release.set()
+        await wait_until(lambda: not services._instances.log_encoder._pending)
+        assert not a.logs.snapshot_images()
+        assert calls == [(10,) * 3, (40,) * 3]
+        assert (
+            Image.open(BytesIO(b_snapshot[0].resolve(Cancel()))).getpixel((0, 0))
+            == (40,) * 3
+        )
+        result = await archive
+        with ZipFile(result.path) as data:
+            files = data.namelist()
+            assert files and all("Run_A" in name for name in files)
+            assert all(
+                Image.open(BytesIO(data.read(name))).getpixel((0, 0)) == (10,) * 3
+                for name in files
+            )
+        a.logs.append("INFO", "retry")
+        await wait_until(lambda: a.logs.entries[-1].image_bytes)
+        assert not a.logs.entries[0].image_bytes
+        assert [image.index for image in a.logs.snapshot_images()] == [1]
+        assert calls[-1] == (100,) * 3
+
+    with patch.object(runtime_logs, "_encode_png", side_effect=slow):
+        asyncio.run(exercise())
+
+
+def test_worker_exception_releases_slot_and_omits_failed_image(editor):
+    context = editor[0].get_runtime_context("A")
+    context.current_task = "T"
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        errors = Mock()
+        loop.set_exception_handler(errors)
+        context.monitor.update_frame(frame(10))
+        with patch.object(runtime_logs, "_encode_png", side_effect=LookupError):
+            context.logs.append("INFO", "failed")
+            saved = context.logs.snapshot_images()
+            await wait_until(lambda: context.logs.entries[0].pending_image is None)
+            assert saved[0].resolve(Cancel()) is None
+        assert not context.logs.snapshot_images()
+        context.monitor.update_frame(frame(20))
+        context.logs.append("INFO", "working")
+        await wait_until(lambda: context.logs.entries[-1].image_bytes)
+        assert len(context.logs.snapshot_images()) == 1
+        errors.assert_not_called()
+
+    asyncio.run(exercise())
+
+
+def test_extreme_frame_and_single_over_budget_png_are_ignored(monkeypatch):
+    images = LogImages()
+    images.update(frame(10))
+    assert images.capture()
+    images.update(frame(size=(runtime_logs.MAX_FRAME_EDGE + 1, 1)))
+    assert images.capture() is None
+    monkeypatch.setattr(runtime_logs, "MAX_FRAME_PIXELS", 16)
+    images.update(frame(size=(5, 4)))
+    assert images.capture() is None
+    monkeypatch.setattr(runtime_logs, "MAX_LOG_IMAGE_BYTES", 2)
+    images.update(frame(size=(4, 4)))
+    assert images.capture() is None
+
+
+def test_text_only_window_drops_last_cached_png(window):
+    window(1)
+    task = "T"
+    images = LogImages()
+    logs = RuntimeLogStore(task_id_provider=lambda: task, images=images)
+    images.update(frame())
+    with patch.object(
+        runtime_logs, "_encode_png", wraps=runtime_logs._encode_png
+    ) as encode:
+        logs.append("INFO", "with image")
+        task = None
+        logs.append("INFO", "system")
+        assert not logs.snapshot_images()
+        task = "T"
+        logs.append("INFO", "with image again")
+        assert encode.call_count == 2
+    logs.close()
+    assert images.capture() is None
