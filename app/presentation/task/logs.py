@@ -11,6 +11,7 @@ class _Subscription(QObject):
         self.connections = (
             store.entry_added.connect(self.append),
             store.cleared.connect(self.clear),
+            store.resized.connect(self.replay),
         )
 
     def detach(self):
@@ -22,6 +23,11 @@ class _Subscription(QObject):
     def append(self, entry):
         if self.binding.current is self:
             self.binding.added.emit(entry)
+
+    @Slot()
+    def replay(self):
+        if self.binding.current is self:
+            self.binding.reset.emit(self.store.entries)
 
     @Slot()
     def clear(self):
@@ -48,7 +54,11 @@ class RuntimeLogBinding(QObject):
             old, self.current = self.current, None
             old.detach()
         self.current = _Subscription(self, store)
-        self.reset.emit(store.entries)
+        self.current.replay()
+
+    @property
+    def visible_limit(self):
+        return self.current.store.visible_limit
 
     def clear(self):
         if self.current and self.current.store is self.runtime.logs:

@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass
-from datetime import datetime
 import time
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
-from PySide6.QtCore import QByteArray, QObject, Signal, Slot
+from PySide6.QtCore import QObject, Signal, Slot
 
 from app.common.constants import POST_ACTION
 from app.core.core import Core
@@ -20,69 +18,12 @@ from app.desktop.log_processor import CallbackLogProcessor
 from app.desktop.notifications import RunNotifications, tr
 from app.desktop.post_actions import PostActionHandler
 from app.desktop.preflight import DesktopInputs
+from app.desktop.runtime_logs import LogImages, RuntimeLogStore
 from app.desktop.signals import RuntimeSignals
 from app.utils.logger import logger
 
 if TYPE_CHECKING:
     from app.desktop.instances import InstanceManager
-
-
-@dataclass(slots=True)
-class RuntimeLogEntry:
-    """UI-independent log record retained by one configuration context."""
-
-    level: str
-    text: str
-    timestamp: str
-    task_id: str | None = None
-    image_bytes: QByteArray | None = None
-
-
-class RuntimeLogStore(QObject):
-    """Bounded in-memory log history owned by one runtime context."""
-
-    entry_added = Signal(object)
-    cleared = Signal()
-
-    def __init__(
-        self,
-        *,
-        max_entries: int = 500,
-        task_id_provider: Callable[[], str | None] | None = None,
-        parent: QObject | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._max_entries = max(1, int(max_entries))
-        self._task_id_provider = task_id_provider
-        self._entries: list[RuntimeLogEntry] = []
-
-    @property
-    def entries(self) -> tuple[RuntimeLogEntry, ...]:
-        return tuple(self._entries)
-
-    def set_max_entries(self, value: int) -> None:
-        self._max_entries = max(1, int(value))
-        if len(self._entries) > self._max_entries:
-            del self._entries[: len(self._entries) - self._max_entries]
-
-    @Slot(str, str)
-    def append(self, level: str, text: str) -> None:
-        task_id = self._task_id_provider() if self._task_id_provider else None
-        entry = RuntimeLogEntry(
-            level=str(level or "INFO").upper(),
-            text=str(text or ""),
-            timestamp=datetime.now().strftime("%H:%M:%S"),
-            task_id=task_id,
-        )
-        self._entries.append(entry)
-        if len(self._entries) > self._max_entries:
-            del self._entries[: len(self._entries) - self._max_entries]
-        self.entry_added.emit(entry)
-
-    @Slot()
-    def clear(self) -> None:
-        self._entries.clear()
-        self.cleared.emit()
 
 
 class RuntimeMonitorState(QObject):
@@ -98,8 +39,9 @@ class RuntimeMonitorState(QObject):
             self.ready = ready
             self.ready_changed.emit(ready)
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(self, parent: QObject | None = None, *, connection=None) -> None:
         super().__init__(parent)
+        self.log_images = LogImages(connection)
         self._latest_frame: Any | None = None
         self._latest_roi: dict | None = None
 
@@ -114,12 +56,23 @@ class RuntimeMonitorState(QObject):
         return deepcopy(self._latest_roi)
 
     @Slot(object)
-    def update_frame(self, frame: Any) -> None:
+    def update_frame(self, frame: Any, *, connection_id: str | None = None) -> bool:
         copy = getattr(frame, "copy", None)
-        self._latest_frame = copy() if callable(copy) else frame
+        try:
+            self._latest_frame = copy() if callable(copy) else frame
+        except (ValueError, OSError, RuntimeError, TypeError, MemoryError):
+            self.invalidate_log_frame()
+            return False
+        self.log_images.update(self._latest_frame, connection_id)
+        return True
+
+    def invalidate_log_frame(self) -> None:
+        # A detached preview may still show its last frame when reactivated.
+        self.log_images.invalidate()
 
     @Slot()
     def clear_frame(self) -> None:
+        self.invalidate_log_frame()
         self._latest_frame = None
         self.frame_cleared.emit()
 
@@ -164,10 +117,15 @@ class RuntimeContext(QObject):
             on_event=self.receive,
             interact=manager.confirm,
         )
-        self.logs = RuntimeLogStore(
-            task_id_provider=lambda: self.current_task, parent=self
+        self.monitor = RuntimeMonitorState(
+            parent=self, connection=lambda: self.core.connection_id
         )
-        self.monitor = RuntimeMonitorState(parent=self)
+        self.logs = RuntimeLogStore(
+            task_id_provider=lambda: self.current_task,
+            task_name_provider=lambda: self.current_task_name,
+            images=self.monitor.log_images,
+            parent=self,
+        )
         self.log_processor = CallbackLogProcessor(self.events, parent=self)
         self.events.log_output.connect(self.logs.append)
         self.events.log_clear_requested.connect(self.logs.clear)
@@ -185,6 +143,7 @@ class RuntimeContext(QObject):
         self._connecting = 0
         self.device_ready = False
         self.current_task: str | None = None
+        self.current_task_name: str | None = None
         self.statuses = {}
         self.last_result: RunResult | None = None
         self._notifications: RunNotifications | None = None
@@ -311,6 +270,9 @@ class RuntimeContext(QObject):
                     self._status(task_id, "waiting")
         elif event.kind == "task_started":
             self.current_task = event.task_id
+            self.current_task_name = self.inputs.task_labels.get(event.task_id) or data.get(
+                "name"
+            )
             self._status(event.task_id, "running")
         elif event.kind == "task_finished":
             outcome = data["outcome"]
@@ -326,7 +288,7 @@ class RuntimeContext(QObject):
                 Outcome.SUCCEEDED: tr("Task Completed"),
             }[outcome]
             self._log(level, f"{data['name']} · {text}")
-            self.current_task = None
+            self.current_task = self.current_task_name = None
         elif event.kind == "native":
             payload = data["payload"]
             if (
@@ -349,6 +311,7 @@ class RuntimeContext(QObject):
             self.monitor.set_ready(False)
             self.monitor.clear()
         elif event.kind == "device_connecting":
+            self.monitor.invalidate_log_frame()
             self._log("INFO", f"{tr('Connecting to device')} · {data['controller']}")
         elif event.kind == "device_waiting":
             self._log("INFO", tr("Waiting for device · {}s").format(data["seconds"]))
@@ -468,7 +431,7 @@ class RuntimeContext(QObject):
                         StartResult(self.config_id, False, result.code, notified=True)
                     )
                 return
-            self.current_task = None
+            self.current_task = self.current_task_name = None
             self.monitor.clear_roi()
             for subscription, auto in tuple(self._subscriptions.items()):
                 if auto:
@@ -505,6 +468,7 @@ class RuntimeContext(QObject):
             logger.exception("Desktop run failed for %s", self.config_id)
             self._log("ERROR", f"{self.config_id} · {type(exc).__name__}")
         finally:
+            self.current_task = self.current_task_name = None
             if not self._accepted.done():
                 self._accepted.set_result(
                     StartResult(self.config_id, False, "failed" if failed else "cancelled",
@@ -556,4 +520,6 @@ class RuntimeContext(QObject):
         if self._releasing:
             await asyncio.gather(*tuple(self._releasing.values()))
         self._subscriptions.clear()
+        self.monitor.clear()
+        self.logs.close()
         self.closed = self.retired = True

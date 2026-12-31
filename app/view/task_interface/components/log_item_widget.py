@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -16,8 +16,10 @@ from qfluentwidgets import BodyLabel, ScrollArea, ToolTipFilter, ToolTipPosition
 
 from app.widget.visual import CAPTION, PanelCard, accent, alpha, color
 
+_THUMBNAIL_SIZE = QSize(54, 54)
 
-@dataclass(slots=True)
+
+@dataclass(frozen=True, slots=True)
 class LogItemData:
     level: str
     task_name: str
@@ -25,8 +27,30 @@ class LogItemData:
     message: str
     has_rich_content: bool
     timestamp: str
-    # 压缩后的完整图片（JPG bytes）；None 表示没有图片
-    image_bytes: QByteArray | None = None
+    image_bytes: bytes | None = None
+    thumbnail: QIcon | None = None
+
+
+def _image(pixels: bytes | None) -> QPixmap:
+    pixmap = QPixmap()
+    if pixels:
+        pixmap.loadFromData(pixels)
+    return pixmap
+
+
+def make_thumbnail(pixels: bytes | None) -> QIcon | None:
+    if not pixels:
+        return None
+    pixmap = _image(pixels)
+    if pixmap.isNull():
+        return None
+    return QIcon(
+        pixmap.scaled(
+            _THUMBNAIL_SIZE,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    )
 
 
 class LogItemWidget(PanelCard):
@@ -36,7 +60,6 @@ class LogItemWidget(PanelCard):
         self,
         data: LogItemData,
         *,
-        thumb_box: QSize = QSize(54, 54),
         placeholder_icon: QIcon | None = None,
         parent: QWidget | None = None,
     ):
@@ -46,7 +69,6 @@ class LogItemWidget(PanelCard):
         self.setBorderRadius(8)
         self._data = data
         self._text_color = None
-        self._thumb_box = thumb_box
         self._placeholder_icon = placeholder_icon or QIcon()
 
         self._preview_button: QToolButton | None = None
@@ -85,8 +107,8 @@ class LogItemWidget(PanelCard):
         self._preview_button = QToolButton(self)
         self._preview_button.setAutoRaise(True)
         self._preview_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._preview_button.setFixedSize(self._thumb_box)
-        self._preview_button.setIconSize(self._thumb_box)
+        self._preview_button.setFixedSize(_THUMBNAIL_SIZE)
+        self._preview_button.setIconSize(_THUMBNAIL_SIZE)
         self._preview_button.clicked.connect(self._on_preview_clicked)
         # 使用 qfluentwidgets 的 ToolTipFilter 优化 tooltip 显示
         self._preview_button.installEventFilter(
@@ -128,7 +150,7 @@ class LogItemWidget(PanelCard):
         right.addWidget(self._time_label, 0, Qt.AlignmentFlag.AlignLeft)
 
         root.addLayout(right, 1)
-        
+
         # 将内容容器添加到 SimpleCardWidget
         card_layout = QVBoxLayout(self)
         card_layout.setContentsMargins(0, 0, 0, 0)
@@ -152,11 +174,15 @@ class LogItemWidget(PanelCard):
     def retire(self) -> None:
         """Cancel a press before Qt delivers another event to a removed row."""
         self._preview_button.setDown(False)
+        self._preview_button.setIcon(QIcon())
+        self._data = replace(self._data, image_bytes=None, thumbnail=None)
         self._preview_button.setEnabled(False)
         self.hide()
         self.deleteLater()
 
-    def set_data(self, data: LogItemData, *, placeholder_icon: QIcon | None = None) -> None:
+    def set_data(
+        self, data: LogItemData, *, placeholder_icon: QIcon | None = None
+    ) -> None:
         if placeholder_icon is not None:
             self._placeholder_icon = placeholder_icon
         self._data = data
@@ -171,40 +197,17 @@ class LogItemWidget(PanelCard):
         if self._preview_button is None:
             return
 
-        if data.image_bytes and not data.image_bytes.isEmpty():
-            from app.utils.logger import logger
-            try:
-                #logger.debug(f"[LogItemWidget] Loading image, bytes size: {data.image_bytes.size()}")
-                pixmap = QPixmap()
-                # 显式转为 bytes，避免某些 PySide6 环境下 QByteArray 隐式转换失败
-                # 如果图片数据已被释放（所有引用该图片的条目都被删除），data() 可能返回无效数据
-                raw = data.image_bytes.data()
-                if raw and pixmap.loadFromData(raw):
-                    #logger.debug(f"[LogItemWidget] Image loaded successfully, size: {pixmap.width()}x{pixmap.height()}")
-                    # 自动适配 16:9 或 9:16：保持比例缩放到方形盒内
-                    scaled = pixmap.scaled(
-                        self._thumb_box,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                    self._preview_button.setIcon(QIcon(scaled))
-                    self._preview_button.setIconSize(self._thumb_box)
-                    self._preview_button.setVisible(True)
-                    self._preview_button.setEnabled(True)
-                    self._preview_button.setCursor(Qt.CursorShape.PointingHandCursor)
-                    self._preview_button.setToolTip(self.tr("Click to view full image"))
-                    return
-                else:
-                    #logger.warning("[LogItemWidget] Failed to load image from bytes (data may be released), showing placeholder")
-                    pass
-            except Exception as e:
-                logger.warning(f"[LogItemWidget] Exception loading image from bytes: {e}, showing placeholder")
-                pass
+        if data.thumbnail is not None:
+            self._preview_button.setIcon(data.thumbnail)
+            self._preview_button.setVisible(True)
+            self._preview_button.setEnabled(True)
+            self._preview_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._preview_button.setToolTip(self.tr("Click to view full image"))
+            return
 
         # 没有图片：显示占位 icon（优先 interface icon，其次应用 icon；都没有则隐藏）
         if not self._placeholder_icon.isNull():
             self._preview_button.setIcon(self._placeholder_icon)
-            self._preview_button.setIconSize(self._thumb_box)
             self._preview_button.setVisible(True)
             self._preview_button.setEnabled(False)
             self._preview_button.setCursor(Qt.CursorShape.ArrowCursor)
@@ -239,23 +242,8 @@ class LogItemWidget(PanelCard):
         )
 
     def _on_preview_clicked(self) -> None:
-        data = self._data
-        if not data.image_bytes or data.image_bytes.isEmpty():
-            return
-        try:
-            pixmap = QPixmap()
-            # 显式转为 bytes，避免某些 PySide6 环境下 QByteArray 隐式转换失败
-            # 如果图片数据已被释放（所有引用该图片的条目都被删除），data() 可能返回无效数据
-            raw = data.image_bytes.data()
-            if not raw or not pixmap.loadFromData(raw):
-                # 图片数据无效或已释放，无法显示预览
-                from app.utils.logger import logger
-                #logger.warning("[LogItemWidget] Cannot preview image: data may be released")
-                return
-        except Exception as e:
-            # 处理可能的异常（例如数据已被释放导致访问无效内存）
-            from app.utils.logger import logger
-            logger.warning(f"[LogItemWidget] Exception previewing image: {e}")
+        pixmap = _image(self._data.image_bytes)
+        if pixmap.isNull():
             return
 
         dlg = QDialog(self)
@@ -297,7 +285,7 @@ class LogItemWidget(PanelCard):
                     dlg.showMaximized()
                     dlg.exec()
                     return
-        except Exception:
+        except (RuntimeError, ValueError):
             dlg.resize(900, 520)
 
         dlg.exec()
