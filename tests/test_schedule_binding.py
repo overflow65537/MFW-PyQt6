@@ -391,3 +391,56 @@ def test_leap_day_and_distant_interval():
     now = start + timedelta(weeks=800)
     result = weekly.entry("Alpha", start).compute_next_run(now)
     assert result.weekday() == 0 and now < result <= now + timedelta(weeks=2)
+
+
+def test_only_a_confirmed_local_registration_highlights_its_row(schedules):
+    from app.widget.motion import preferences
+
+    services, backend, service, _, _ = schedules
+    page = ScheduleInterface(services)
+    table = page.listing.schedule_table
+    form = page.form
+
+    async def run():
+        await services.schedules.ensure_loaded()
+        page.resize(1170, 760)
+        page.show()
+        QApplication.processEvents()
+        emphasis = form.detail_container.emphasis
+        for i in range(20):
+            form.trigger_group.button(i % 4).click()
+            assert [p.isVisible() for p in form._detail_pages] == [
+                index == i % 4 for index in range(4)
+            ]
+        form.trigger_group.button(1).click()
+        if not preferences().reduced:
+            assert emphasis.value == 1
+        backend.install.return_value = False
+        form.add_button.click()
+        assert page.listing.pending_id and table.added_row == -1
+        await service.wait_idle()
+        assert not page.listing.pending_id
+        assert table.rowCount() == 0 and table.arrival.value == 0
+
+        backend.install.return_value = True
+        form.add_button.click()
+        submitted = page.listing.pending_id
+        await service.wait_idle()
+        assert submitted == services.schedules.get_schedules()[0].entry_id
+        assert table.added_row == 0 and not page.listing.pending_id
+        if not preferences().reduced:
+            assert table.arrival.value == 1
+        table.grab()
+        services.view_signals.schedules_changed.emit(services.schedules.get_schedules())
+        assert table.added_row == -1 and table.arrival.value == 0
+        assert backend.install.call_count == 2
+
+        preferences().set_static(True)
+        form.trigger_group.button(3).click()
+        assert emphasis.value == 0 and form._detail_pages[3].isVisible()
+
+    try:
+        asyncio.run(run())
+    finally:
+        preferences().set_static(False)
+        dispose(page)

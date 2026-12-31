@@ -106,6 +106,34 @@ def test_background_reloads_and_fits(shell, tmp_path):
     assert bg.label.isHidden() and bg.original is None
 
 
+@pytest.mark.parametrize("dark", [False, True])
+def test_extreme_wallpaper_protects_text_but_preserves_source_and_opacity(
+    shell, tmp_path, dark
+):
+    from PySide6.QtGui import QColor
+
+    from app.widget.visual import TEXT, luminance
+
+    with patch("app.view.main_window.appearance.isDarkTheme", return_value=dark):
+        bg = WindowBackground(shell)
+        image = QPixmap(60, 60)
+        original = QColor("#ffffff" if dark else "#000000")
+        image.fill(original)
+        path = tmp_path / "wall.png"
+        assert image.save(str(path))
+        bg.load(path)
+        bg.set_opacity(100)
+        shell.show()
+        QApplication.processEvents()
+        pixel = shell.grab().toImage().pixelColor(30, 30)
+        low, high = sorted((luminance(QColor(TEXT[dark])), luminance(pixel)))
+        assert (high + 0.05) / (low + 0.05) >= 4.5
+        assert bg.opacity.opacity() == 1
+        assert bg.original.toImage().pixelColor(30, 30) == original
+        bg.set_opacity(10)
+        assert bg.label.shade is None and bg.opacity.opacity() == 0.1
+
+
 def test_tray_keeps_hidden_window_reachable_and_closing_prevents_recreation(shell):
     tray = WindowTray(shell)
     with (

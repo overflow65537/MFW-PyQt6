@@ -34,13 +34,14 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QHBoxLayout, QWidget
 from PySide6.QtCore import Qt, QObject, QUrl, QEventLoop, QTimer
 from PySide6.QtGui import QDesktopServices
 from qfluentwidgets import (
-    MessageBoxBase,
     SubtitleLabel,
     BodyLabel,
     PrimaryPushButton,
     PushButton,
     TextEdit,
 )
+
+from app.widget.dialogs import MessageBoxBase
 
 
 def _is_running_with_admin_privileges() -> bool:

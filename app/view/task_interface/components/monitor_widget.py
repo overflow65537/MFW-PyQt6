@@ -3,17 +3,15 @@ from typing import Optional
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QHBoxLayout,
     QLabel,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from qfluentwidgets import IndeterminateProgressRing
-
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.view.monitor.preview_feed import PreviewFeed
+from app.view.monitor.preview_placeholder import PreviewPlaceholder
 
 
 class _ClickablePreviewLabel(QLabel):
@@ -56,7 +54,9 @@ class MonitorWidget(QWidget):
         self._monitor_height = 194
 
         self.preview_card = QWidget(self)
-        self.preview_card.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.preview_card.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground, True
+        )
         self.preview_card.setAutoFillBackground(False)
         self.preview_card.setStyleSheet("background-color: transparent;")
         self.preview_card.setFixedSize(self._monitor_width, self._monitor_height)
@@ -70,7 +70,9 @@ class MonitorWidget(QWidget):
         self.preview_label = _ClickablePreviewLabel(self.preview_card)
         self.preview_label.setObjectName("monitorPreviewLabel")
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.preview_label.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground, True
+        )
         self.preview_label.setAutoFillBackground(False)
         self.preview_label.setFixedSize(self._monitor_width, self._monitor_height)
         self.preview_label.setSizePolicy(
@@ -97,31 +99,11 @@ class MonitorWidget(QWidget):
         self.setFixedSize(self._monitor_width, self._monitor_height)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-        self._init_loading_overlay()
-
-    def _init_loading_overlay(self) -> None:
-        self._loading_overlay = QWidget(self.preview_label)
-        self._loading_overlay.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents
-        )
-        self._loading_overlay.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self._loading_overlay.setStyleSheet(
-            "background-color: rgba(0, 0, 0, 60); border-radius: 8px;"
-        )
-        layout = QHBoxLayout(self._loading_overlay)
-        layout.setContentsMargins(24, 16, 24, 16)
-        layout.setSpacing(0)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self._loading_indicator = IndeterminateProgressRing(self._loading_overlay)
-        self._loading_indicator.setFixedSize(28, 28)
-        layout.addWidget(self._loading_indicator)
-        self._loading_overlay.hide()
+        self._loading_overlay = PreviewPlaceholder(self.preview_label, self._feed)
 
     def _connect_monitor_signals(self) -> None:
         self._feed.preview_pixmap_changed.connect(self._on_preview_pixmap_changed)
         self._feed.preview_cleared.connect(self._clear_preview)
-        self._feed.loading_changed.connect(self._on_loading_changed)
 
     def _sync_from_monitor(self) -> None:
         pixmap = self._feed.pixmap
@@ -129,7 +111,6 @@ class MonitorWidget(QWidget):
             self._on_preview_pixmap_changed(pixmap)
         else:
             self._clear_preview()
-        self._on_loading_changed(self._feed.loading)
 
     def set_preview_bounds(self, width: int, height: int) -> None:
         if width <= 0 or height <= 0:
@@ -144,8 +125,6 @@ class MonitorWidget(QWidget):
         self.preview_label.setFixedSize(width, height)
         self.setFixedSize(width, height)
         self._refresh_preview_image()
-        if self._loading_overlay.isVisible():
-            self._loading_overlay.setGeometry(0, 0, width, height)
 
     def _on_preview_pixmap_changed(self, pixmap: QPixmap) -> None:
         self._preview_pixmap = pixmap
@@ -167,26 +146,9 @@ class MonitorWidget(QWidget):
         )
         self.preview_label.setPixmap(scaled)
 
-    def _on_loading_changed(self, loading: bool) -> None:
-        if loading:
-            preview_size = self.preview_label.size()
-            self._loading_overlay.setGeometry(
-                0, 0, preview_size.width(), preview_size.height()
-            )
-            self._loading_overlay.show()
-            self._loading_indicator.start()
-        else:
-            self._loading_overlay.hide()
-            self._loading_indicator.stop()
-
     def _on_preview_clicked(self) -> None:
         self._feed.open_requested.emit()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._refresh_preview_image()
-        if self._loading_overlay.isVisible():
-            preview_size = self.preview_label.size()
-            self._loading_overlay.setGeometry(
-                0, 0, preview_size.width(), preview_size.height()
-            )

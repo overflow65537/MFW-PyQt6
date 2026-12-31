@@ -2,12 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, QSize, QByteArray
-from PySide6.QtGui import QPixmap, QIcon
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QToolButton, QDialog
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QHBoxLayout,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import BodyLabel, ScrollArea, ToolTipFilter, ToolTipPosition
 
-from qfluentwidgets import BodyLabel, ScrollArea, SimpleCardWidget, ToolTipFilter, ToolTipPosition
+from app.widget.visual import CAPTION, PanelCard, accent, alpha, color
 
 
 @dataclass(slots=True)
@@ -22,7 +29,7 @@ class LogItemData:
     image_bytes: QByteArray | None = None
 
 
-class LogItemWidget(SimpleCardWidget):
+class LogItemWidget(PanelCard):
     """单条日志条目控件：左预览，右组合布局（等级+任务名 / 信息 / 时间）。"""
 
     def __init__(
@@ -34,6 +41,7 @@ class LogItemWidget(SimpleCardWidget):
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
+        self._emphasis = 0.0
         self.setClickEnabled(False)
         self.setBorderRadius(8)
         self._data = data
@@ -50,13 +58,28 @@ class LogItemWidget(SimpleCardWidget):
         self._build_ui()
         self.set_data(data)
 
+    def highlight(self, value):
+        self._emphasis = value
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._emphasis:
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                # Keep the flash at the rim so small timestamps and error text
+                # stay legible even with a white accent over two glass layers.
+                ink = accent()
+                painter.setPen(alpha(ink, 0.45 * self._emphasis))
+                painter.setBrush(alpha(ink, 0.02 * self._emphasis))
+                painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 7, 7)
+
     def _build_ui(self) -> None:
         # SimpleCardWidget 内部已有布局，我们需要创建内容容器
         content_widget = QWidget(self)
         root = QHBoxLayout(content_widget)
         root.setContentsMargins(9, 9, 9, 9)
         root.setSpacing(8)
-        root.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         # 左侧：预览图标（可选）
         self._preview_button = QToolButton(self)
@@ -75,11 +98,11 @@ class LogItemWidget(SimpleCardWidget):
             Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
         )
 
-        # 右侧：组合布局
+        # 两层布局都要用满卡片按实际宽度算出的高度。AlignTop 会把正文
+        # 限制在默认宽度下的推荐高度，导致窄栏里换行后的首尾被裁切。
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(3)
-        right.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
@@ -201,14 +224,15 @@ class LogItemWidget(SimpleCardWidget):
 
     def apply_theme(self, *, base_text_color: str, level_color: str) -> None:
         """由外层统一刷新主题色。"""
-        if self._text_color == level_color:
+        timestamp = color(CAPTION).name()
+        if self._text_color == (level_color, timestamp):
             return
-        self._text_color = level_color
+        self._text_color = (level_color, timestamp)
         # 让等级颜色影响：任务名 / 日志内容 / 等级文字
         # 富文本(HTML)可能自带颜色，这里的 styleSheet 作为兜底色（不会强行覆盖所有 span）
         self._message_label.setStyleSheet(f"color: {level_color};")
         self._task_label.setStyleSheet(f"font-weight: 600; color: {level_color};")
-        self._time_label.setStyleSheet("font-size: 11px; opacity: 0.75;")
+        self._time_label.setStyleSheet(f"font-size: 11px; color: {timestamp};")
         # 等级文字：用颜色区分，不用背景色
         self._level_label.setStyleSheet(
             f"font-size: 11px; font-weight: 700; color: {level_color};"

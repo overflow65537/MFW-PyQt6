@@ -13,13 +13,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel,
     CaptionLabel,
-    IconWidget,
-    IndeterminateProgressRing,
     PrimaryPushButton,
     PushButton,
-    SimpleCardWidget,
     isDarkTheme,
     qconfig,
 )
@@ -35,11 +31,23 @@ from app.presentation.monitor.controls import MonitorControls
 from app.utils.logger import logger
 from app.view.monitor import MonitorSession
 from app.view.monitor.preview_feed import PreviewFeed
+from app.view.monitor.preview_placeholder import PreviewPlaceholder
 from app.view.monitor.recognition_roi_store import RecognitionRoiStore
 from app.view.monitor.roi_overlay import draw_roi_on_pixmap
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
     panel_outer_margins,
+)
+from app.widget.motion import preferences
+from app.widget.visual import (
+    CAPTION,
+    SECONDARY,
+    SUCCESS,
+    WARNING,
+    PanelCard,
+    SectionIcon,
+    SectionTitle,
+    color,
 )
 
 
@@ -116,8 +124,9 @@ class MonitorInterface(QWidget):
 
     def _render_controls(self):
         self.monitor_control_button.setEnabled(not self.controls.busy)
-        self._set_loading(self.controls.starting)
+        self.feed.set_loading(self.controls.waiting_for_frame)
         self._set_monitor_control_running(self.controls.running)
+        self._update_empty_state()
 
     @property
     def frame(self):
@@ -128,6 +137,7 @@ class MonitorInterface(QWidget):
         return self.controls.monitor
 
     async def release_preview(self):
+        self.feed.set_loading(False)
         await self.controls.close()
 
     def _is_recognition_roi_enabled(self) -> bool:
@@ -162,9 +172,9 @@ class MonitorInterface(QWidget):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
 
-        self._title_icon = IconWidget(FIF.VIDEO, self)
+        self._title_icon = SectionIcon(FIF.VIDEO, self)
         self._title_icon.setFixedSize(QSize(22, 22))
-        self._title_label = BodyLabel(self.tr("Monitor"))
+        self._title_label = SectionTitle(self.tr("Monitor"))
         self._title_label.setStyleSheet("font-size: 20px;")
         self._status_badge = CaptionLabel(self.tr("Idle"), self)
         header_layout.addWidget(self._title_icon, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -181,7 +191,7 @@ class MonitorInterface(QWidget):
         )
         self.main_layout.addWidget(self._subtitle_label)
 
-        self.preview_card = SimpleCardWidget(self)
+        self.preview_card = PanelCard(self)
         self.preview_card.setClickEnabled(False)
         self.preview_card.setBorderRadius(8)
         self.preview_card.setSizePolicy(
@@ -237,17 +247,11 @@ class MonitorInterface(QWidget):
         )
         self._fps_overlay.setWordWrap(False)
 
-        self._loading_overlay = QWidget(self.preview_container)
-        self._loading_overlay.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        self._loading_overlay = PreviewPlaceholder(
+            self.preview_container, self.feed, has_hint=True
         )
-        loading_layout = QHBoxLayout(self._loading_overlay)
-        loading_layout.setContentsMargins(0, 0, 0, 0)
-        loading_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._loading_indicator = IndeterminateProgressRing(self._loading_overlay)
-        self._loading_indicator.setFixedSize(36, 36)
-        loading_layout.addWidget(self._loading_indicator)
-        self._loading_overlay.hide()
+        self._empty_hint.raise_()
+        self._fps_overlay.raise_()
 
         info_layout = QHBoxLayout()
         info_layout.setContentsMargins(0, 0, 0, 0)
@@ -260,7 +264,7 @@ class MonitorInterface(QWidget):
         info_layout.addWidget(self._capture_rate_label)
         self.main_layout.addLayout(info_layout)
 
-        self.control_card = SimpleCardWidget(self)
+        self.control_card = PanelCard(self)
         self.control_card.setClickEnabled(False)
         self.control_card.setBorderRadius(8)
         control_layout = QHBoxLayout(self.control_card)
@@ -307,12 +311,11 @@ class MonitorInterface(QWidget):
         self._last_fps_overlay_update: float | None = None
 
         qconfig.themeChanged.connect(self._apply_theme_styles)
+        preferences().changed.connect(self._apply_theme_styles)
         self._apply_theme_styles()
 
     def _apply_theme_styles(self, *_args) -> None:
-        muted = (
-            "rgba(128, 128, 128, 0.92)" if isDarkTheme() else "rgba(96, 96, 96, 0.95)"
-        )
+        muted = color(CAPTION).name()
         for label in (
             self._subtitle_label,
             self._resolution_label,
@@ -347,25 +350,20 @@ class MonitorInterface(QWidget):
             }
             """
         )
-        self._loading_overlay.setStyleSheet(
-            "background-color: rgba(0, 0, 0, 0.35); border-radius: 8px;"
-        )
         self._update_monitor_status()
 
     def _apply_status_badge_style(self, state: str) -> None:
-        styles = {
-            "idle": ("rgba(128, 128, 128, 0.22)", "rgba(160, 160, 160, 0.95)"),
-            "connecting": ("rgba(227, 179, 65, 0.22)", "#e3b341"),
-            "running": ("rgba(80, 200, 120, 0.22)", "#50c878"),
-        }
-        bg, fg = styles.get(state, styles["idle"])
+        role = {"running": SUCCESS, "connecting": WARNING}.get(state, SECONDARY)
+        ink = color(role)
+        fg = ink.name()
+        bg = f"rgba({ink.red()}, {ink.green()}, {ink.blue()}, 0.08)"
         self._status_badge.setStyleSheet(
             f"background-color: {bg}; color: {fg}; "
             "border-radius: 10px; padding: 4px 10px;"
         )
 
     def _update_monitor_status(self) -> None:
-        if self.controls.starting:
+        if self.controls.starting or (self.feed.loading and not self.controls.running):
             self._status_badge.setText(self.tr("Connecting"))
             self._apply_status_badge_style("connecting")
         elif self.controls.running:
@@ -393,6 +391,15 @@ class MonitorInterface(QWidget):
         visible = self._preview_pixmap is None or self._preview_pixmap.isNull()
         self._empty_hint.setVisible(visible)
         if visible:
+            if self.feed.loading:
+                hint = (
+                    self.tr("Waiting for the first frame")
+                    if self.controls.running
+                    else self.tr("Connecting")
+                )
+            else:
+                hint = self.tr("Preview will appear when monitoring starts")
+            self._empty_hint.setText(hint)
             self._reposition_preview_overlays()
 
     def _reposition_preview_overlays(self) -> None:
@@ -411,11 +418,6 @@ class MonitorInterface(QWidget):
                 max(0, (container_size.height() - hint_height) // 2),
             )
 
-        if self._loading_overlay.isVisible():
-            self._loading_overlay.setGeometry(
-                0, 0, container_size.width(), container_size.height()
-            )
-
         if self._fps_overlay and self.preview_label.width() > 0:
             preview_pos = self.preview_label.mapTo(self.preview_container, QPoint(0, 0))
             margin = 12
@@ -431,20 +433,8 @@ class MonitorInterface(QWidget):
             x = max(x, preview_pos.x())
             self._fps_overlay.move(x, y)
 
-    def _set_loading(self, loading: bool) -> None:
-        if self.feed.loading == loading:
-            return
-        self.feed.set_loading(loading)
-        if loading:
-            self._loading_overlay.show()
-            self._loading_indicator.start()
-        else:
-            self._loading_overlay.hide()
-            self._loading_indicator.stop()
-        self._update_monitor_status()
-        self._reposition_preview_overlays()
-
     def _clear_preview_widgets(self) -> None:
+        self.feed.clear()
         self._display_frame = None
         self._preview_pixmap = None
         self._current_pil_image = None
@@ -459,7 +449,6 @@ class MonitorInterface(QWidget):
         self._update_fps_overlay(None)
         self._update_resolution_label()
         self._update_empty_state()
-        self.feed.clear()
 
     def _refresh_preview_image(self) -> None:
         if not self._preview_pixmap:

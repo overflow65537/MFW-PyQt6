@@ -1,8 +1,15 @@
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QPointF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap, QRadialGradient
+from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QPainter,
+    QPixmap,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QSizePolicy,
@@ -14,17 +21,12 @@ from qfluentwidgets import (
     BodyLabel,
     CheckBox,
     IconWidget,
-    IndeterminateProgressRing,
     LineEdit,
     ListWidget,
-    MessageBox,
-    MessageBoxBase,
-    ProgressRing,
     RoundMenu,
     SubtitleLabel,
     TransparentToolButton,
     qconfig,
-    themeColor,
 )
 from qfluentwidgets import (
     FluentIcon as FIF,
@@ -34,7 +36,20 @@ from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTIO
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.presentation.task.config_list import ConfigRow
 from app.presentation.task.task_list import TaskRow
+from app.widget.activity_ring import ActivityRing
+from app.widget.dialogs import MessageBox, MessageBoxBase
 from app.widget.marquee_label import OptionLabel
+from app.widget.motion import Transition
+from app.widget.visual import (
+    ERROR,
+    INFO,
+    SECONDARY,
+    SUCCESS,
+    TEXT,
+    accent,
+    alpha,
+    color,
+)
 
 
 class ClickableLabel(BodyLabel):
@@ -59,9 +74,9 @@ class BaseListItem(QWidget):
 
     def _apply_name_color(self):
         if self._interface_allowed:
-            self.name_label.setTextColor("#202020", "#f5f5f5")
+            self.name_label.setTextColor(*TEXT)
         else:
-            self.name_label.setTextColor("#d32f2f", "#d32f2f")
+            self.name_label.setTextColor(*ERROR)
 
     def _init_ui(self):
         # 基础UI布局设置
@@ -207,17 +222,52 @@ class _NewOptionsDot(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         center = QPointF(8, 8)
-        color = themeColor()
+        color = accent()
         glow = QRadialGradient(center, 8)
         halo = QColor(color)
-        halo.setAlphaF(0.38)
+        halo.setAlphaF(0.18)
         glow.setColorAt(0.4, halo)
         halo.setAlpha(0)
         glow.setColorAt(1.0, halo)
         painter.setBrush(glow)
         painter.drawEllipse(center, 8, 8)
         painter.setBrush(color)
-        painter.drawEllipse(center, 3.5, 3.5)
+        painter.drawEllipse(center, 3, 3)
+
+
+class _ResultIcon(IconWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(20, 20)
+        self.emphasis = Transition(self)
+
+    def present(self, glyph, role, animate):
+        self.role = role
+        self.setIcon(glyph)
+        self.show()
+        self.emphasis.to(0, 150, start=float(animate))
+
+    def paintEvent(self, event):
+        ink = color(self.role)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(alpha(ink, 0.09 + 0.18 * self.emphasis.value))
+            if self._icon == FIF.CLOSE:
+                painter.drawRoundedRect(self.rect(), 5, 5)
+            else:
+                painter.drawEllipse(self.rect())
+            if self._icon == FIF.SKIP_FORWARD:
+                # Fluent's media glyph contains “30”. A task skip has no duration.
+                painter.setBrush(ink)
+                painter.drawPolygon(
+                    QPolygonF([QPointF(5, 4.5), QPointF(12.5, 10), QPointF(5, 15.5)])
+                )
+                painter.drawRoundedRect(QRectF(13, 4.5, 2, 11), 1, 1)
+            else:
+                self._icon.render(
+                    painter, QRectF(self.rect()).adjusted(3, 3, -3, -3), fill=ink.name()
+                )
 
 
 class TaskListItem(BaseListItem):
@@ -385,7 +435,7 @@ class TaskListItem(BaseListItem):
         font = label.font()
         font.setPixelSize(11)
         label.setFont(font)
-        label.setTextColor("#808080", "#9a9a9a")
+        label.setTextColor(*SECONDARY)
         # 禁用文本选择，让所有事件（点击、拖动等）直接作用于父组件 ListItem
         label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
 
@@ -456,90 +506,50 @@ class TaskListItem(BaseListItem):
         self._status_layout = status_layout
         return widget
 
-    def update_status(self, status: str):
-        """更新任务状态显示
-
-        Args:
-            status: 状态字符串，可选值:
-                "running", "completed", "failed", "restart_success",
-                "waiting", "skipped", "cancelled", ""(清除状态)
-        """
-        # 基础任务不显示状态标志
+    def update_status(self, status: str, *, animate=True):
         if self.task.is_base_task():
-            self.status_widget.hide()
+            status = ""
+        if status == self._current_status:
             return
-
         self._current_status = status
-
-        # 清除之前的状态组件
-        if self._status_icon:
-            self._status_layout.removeWidget(self._status_icon)
-            self._status_icon.deleteLater()
-            self._status_icon = None
         if self._status_progress:
-            self._status_layout.removeWidget(self._status_progress)
-            # 只对 IndeterminateProgressRing 调用 stop() 方法
-            if isinstance(self._status_progress, IndeterminateProgressRing):
-                self._status_progress.stop()
-            self._status_progress.deleteLater()
-            self._status_progress = None
+            self._status_progress.stop()
+            self._status_progress.hide()
+        if self._status_icon:
+            self._status_icon.hide()
 
-        # 根据状态显示不同的图标
         if status == "running":
-            # 显示加载动画
-            self._status_progress = IndeterminateProgressRing(self.status_widget)
-            self._status_progress.setFixedSize(20, 20)
-            # 设置进度环宽度为更细
-            self._status_progress.setStrokeWidth(2)
-            self._status_layout.addWidget(self._status_progress)
+            label = self.tr("Running")
+            if self._status_progress is None:
+                self._status_progress = ActivityRing(self.status_widget, row=self)
+                self._status_progress.setFixedSize(20, 20)
+                self._status_progress.setStrokeWidth(2)
+                self._status_layout.addWidget(self._status_progress)
+            self._status_progress.show()
             self._status_progress.start()
-            self.status_widget.show()
-        elif status == "completed":
-            # 显示完成图标
-            self._status_icon = IconWidget(FIF.ACCEPT, self.status_widget)
-            self._status_icon.setFixedSize(20, 20)
-            self._status_layout.addWidget(self._status_icon)
-            self.status_widget.show()
-        elif status == "failed":
-            # 显示错误图标
-            self._status_icon = IconWidget(FIF.CLOSE, self.status_widget)
-            self._status_icon.setFixedSize(20, 20)
-            self._status_layout.addWidget(self._status_icon)
-            self.status_widget.show()
-        elif status == "restart_success":
-            # 显示信息图标（重启后成功）
-            self._status_icon = IconWidget(FIF.ROTATE, self.status_widget)
-            self._status_icon.setFixedSize(20, 20)
-            self._status_layout.addWidget(self._status_icon)
-            self.status_widget.show()
-        elif status == "skipped":
-            # 因 speedrun 被跳过：使用与完成相同的图标
-            self._status_icon = IconWidget(FIF.ACCEPT, self.status_widget)
-            self._status_icon.setFixedSize(20, 20)
-            self._status_layout.addWidget(self._status_icon)
-            self.status_widget.show()
-        elif status == "cancelled":
-            # 任务被用户取消：显示取消图标
-            self._status_icon = IconWidget(FIF.CANCEL, self.status_widget)
-            self._status_icon.setFixedSize(20, 20)
-            self._status_layout.addWidget(self._status_icon)
-            self.status_widget.show()
-        elif status == "waiting":
-            # 显示等待图标：使用进度环显示 100% 进度，颜色为灰色
-            self._status_progress = ProgressRing(self.status_widget)
-            self._status_progress.setFixedSize(20, 20)
-            # 设置进度环宽度为更细
-            self._status_progress.setStrokeWidth(2)
-            # 设置进度为 100%
-            self._status_progress.setValue(100)
-            # 设置颜色为灰色（使用相同的灰色作为前景和背景色）
-            gray_color = QColor(128, 128, 128)  # 灰色
-            self._status_progress.setCustomBarColor(gray_color, gray_color)
-            self._status_layout.addWidget(self._status_progress)
-            self.status_widget.show()
         else:
-            # 清除状态，隐藏组件
-            self.status_widget.hide()
+            outcome = {
+                "completed": (FIF.ACCEPT, SUCCESS, self.tr("Completed")),
+                "skipped": (FIF.SKIP_FORWARD, SECONDARY, self.tr("Skipped")),
+                "failed": (FIF.CLOSE, ERROR, self.tr("Failed")),
+                "cancelled": (FIF.CANCEL, SECONDARY, self.tr("Cancelled")),
+                "restart_success": (FIF.ROTATE, INFO, self.tr("Restarted")),
+                "waiting": (FIF.HISTORY, SECONDARY, self.tr("Waiting")),
+            }.get(status)
+            if not outcome:
+                self.status_widget.hide()
+                self.status_widget.setAccessibleName("")
+                self.status_widget.setToolTip("")
+                return
+            glyph, role, label = outcome
+            if self._status_icon is None:
+                self._status_icon = _ResultIcon(self.status_widget)
+                self._status_layout.addWidget(self._status_icon)
+            self.status_widget.show()
+            self._status_icon.present(glyph, role, animate and status != "waiting")
+        self.status_widget.setAccessibleName(label)
+        self.status_widget.setToolTip(label)
+        self.status_widget.show()
 
     def _create_setting_button(self):
         """重写基类方法，创建删除按钮"""
@@ -657,7 +667,9 @@ class ConfigListItem(BaseListItem):
         self.name_label = self._create_name_label()
         layout.addWidget(self.name_label)
 
-        self.runtime_indicator = IndeterminateProgressRing(self)
+        self.runtime_indicator = ActivityRing(self, row=self)
+        self.runtime_indicator.setAccessibleName(self.tr("Active configuration"))
+        self.runtime_indicator.setToolTip(self.tr("Active configuration"))
         self.runtime_indicator.setFixedSize(20, 20)
         self.runtime_indicator.setStrokeWidth(2)
         self.runtime_indicator.hide()

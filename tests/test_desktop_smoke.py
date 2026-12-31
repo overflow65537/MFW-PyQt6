@@ -215,8 +215,10 @@ def _exercise_window():
             # The fallback cover stays dark even when the application goes light.
             dashboard = w.pages.home
             dashboard._apply_hero_palette(None)
+            w.appearance.set_mica(False)
             for theme in (Theme.DARK, Theme.LIGHT):
                 setTheme(theme)
+                assert (w.backgroundColor.lightness() < 128) == (theme == Theme.DARK)
                 await asyncio.sleep(0)
                 title = dashboard.title_label
                 ink = title.palette().color(QPalette.ColorRole.WindowText)
@@ -308,7 +310,7 @@ def _exercise_window():
             )
             await wait_for(
                 lambda: (
-                    not rows._pending_refresh
+                    rows.rows.current
                     and not rows._loading_tasks
                     and "T" in rows._task_widgets
                 ),
@@ -383,7 +385,7 @@ def _exercise_window():
             await wait_for(lambda: not monitor.is_monitoring, "B preview stopped")
             await wait_for(
                 lambda: (
-                    not rows._pending_refresh
+                    rows.rows.current
                     and not rows._loading_tasks
                     and "T" in rows._task_widgets
                     and rows._task_widgets["T"].checkbox.isEnabled()

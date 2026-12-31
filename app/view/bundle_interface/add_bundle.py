@@ -5,13 +5,13 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout
 from qfluentwidgets import (
     BodyLabel,
     LineEdit,
-    MessageBoxBase,
     SubtitleLabel,
     ToolButton,
 )
 from qfluentwidgets import FluentIcon as FIF
 
 from app.common.signal_bus import signalBus
+from app.widget.dialogs import MessageBoxBase
 
 
 class AddBundleDialog(MessageBoxBase):

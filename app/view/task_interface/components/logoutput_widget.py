@@ -1,44 +1,91 @@
-from html import escape
-import math
 import re
-import time
+from html import escape
 from typing import Any
 
-from PySide6.QtCore import Qt, QSize, QTimer, QByteArray, QBuffer, QIODevice, QEvent
-from PySide6.QtGui import QFont, QPalette, QImage, QIcon, QColor, QResizeEvent
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QSize, Qt, QTimer
+from PySide6.QtGui import QFont, QIcon, QImage, QPainter, QPen, QResizeEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QSizePolicy,
-    QWidget,
     QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
-    BodyLabel,
-    ScrollArea,
-    SimpleCardWidget,
-    PushButton,
-    IconWidget,
     FluentIcon as FIF,
-    isDarkTheme,
+)
+from qfluentwidgets import (
+    PushButton,
+    ScrollArea,
     qconfig,
 )
 
-from app.common.signal_bus import signalBus
 from app.common.config import cfg
-from app.utils.logger import logger
+from app.common.signal_bus import signalBus
 from app.desktop.coordinator import ServiceCoordinator
 from app.desktop.log_archive import LiveImage
 from app.presentation.task.logs import RuntimeLogBinding
+from app.utils.logger import logger
+from app.utils.markdown_helper import render_markdown
+from app.view.task_interface.components.log_item_widget import (
+    LogItemData,
+    LogItemWidget,
+)
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
     panel_column_margins,
 )
-from app.utils.markdown_helper import render_markdown
-from app.view.task_interface.components.log_item_widget import LogItemWidget, LogItemData
+from app.widget.motion import Transition, can_animate, preferences
+from app.widget.visual import (
+    ERROR,
+    TEXT,
+    WARNING,
+    PanelCard,
+    SectionIcon,
+    SectionTitle,
+    alpha,
+    color,
+)
+
+
+class _ArchiveButton(PushButton):
+    def _postInit(self):
+        self.mark = Transition(self)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.mark.value:
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(QPen(alpha(color(ERROR), self.mark.value), 2))
+                painter.drawRoundedRect(self.rect().adjusted(2, 2, -2, -2), 4, 4)
+
+
+class _RecentLog(Transition):
+    """A single clock for the newest visible entry, even during a burst."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.item = None
+        self.pending = False
+
+    def clear(self):
+        self.settle()
+        self.item = None
+        self.pending = False
+
+    def show_latest(self, item):
+        if self.pending and item.isVisible() and not item.visibleRegion().isEmpty():
+            self.clear()
+            self.item = item
+            self.to(0, 150, start=1)
+
+    def _draw(self, value):
+        self.value = value
+        if self.item is not None:
+            self.item.highlight(value)
 
 
 class LogoutputWidget(QWidget):
@@ -76,20 +123,13 @@ class LogoutputWidget(QWidget):
         self._log_items: list[LogItemWidget] = []
         self._pending_scroll_to_bottom = False
         self._scroll_to_bottom_retry_count = 0
-        self._error_flash_timer = QTimer(self)
-        self._error_flash_timer.setInterval(40)
-        self._error_flash_timer.timeout.connect(self._update_log_zip_attention_effect)
-        self._error_flash_effect: QGraphicsDropShadowEffect | None = None
-        self._error_flash_active = False
-        self._error_flash_stop_requested = False
-        self._error_flash_started_at = 0.0
-        self._error_flash_previous_phase = 0.0
-        self._error_flash_cycle_seconds = 1.8
+        self._recent = _RecentLog(self)
         self._user_event_filter_installed = False
         self._init_log_output()
         self.log_list_layout.addStretch()
         self._apply_theme_colors()
         qconfig.themeChanged.connect(self._apply_theme_colors)
+        preferences().changed.connect(self._apply_theme_colors)
         self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(*panel_column_margins("log"))
         self.main_layout.setSpacing(PANEL_SECTION_SPACING)
@@ -101,9 +141,9 @@ class LogoutputWidget(QWidget):
             monitor_title_layout.setContentsMargins(0, 0, 0, 0)
             monitor_title_layout.setSpacing(8)
 
-            self.monitor_title_icon = IconWidget(FIF.VIDEO, self)
+            self.monitor_title_icon = SectionIcon(FIF.VIDEO, self)
             self.monitor_title_icon.setFixedSize(QSize(22, 22))
-            self.monitor_title_label = BodyLabel(self.tr("Monitor"))
+            self.monitor_title_label = SectionTitle(self.tr("Monitor"))
             self.monitor_title_label.setStyleSheet("font-size: 20px;")
             monitor_title_layout.addWidget(
                 self.monitor_title_icon, 0, Qt.AlignmentFlag.AlignVCenter
@@ -119,7 +159,7 @@ class LogoutputWidget(QWidget):
             self._monitor_width = 344
             self._monitor_height = 194
 
-            self.monitor_card = SimpleCardWidget()
+            self.monitor_card = PanelCard()
             self.monitor_card.setClickEnabled(False)
             self.monitor_card.setBorderRadius(8)
             self.monitor_card.setSizePolicy(
@@ -198,20 +238,13 @@ class LogoutputWidget(QWidget):
     def _apply_theme_colors(self, *_):
         """根据当前主题调整日志文本颜色"""
         base_text_color = self._resolve_base_text_color()
-        if isDarkTheme():
-            self._level_color = {
-                "INFO": base_text_color,
-                "WARNING": "#e3b341",
-                "ERROR": "#ff4b42",
-                "CRITICAL": "#b63923",
-            }
-        else:
-            self._level_color = {
-                "INFO": base_text_color,
-                "WARNING": "#a05a00",
-                "ERROR": "#c62828",
-                "CRITICAL": "#8b1f16",
-            }
+        self._recent.clear()
+        self._level_color = {
+            "INFO": base_text_color,
+            "WARNING": color(WARNING).name(),
+            "ERROR": color(ERROR).name(),
+            "CRITICAL": color(ERROR).name(),
+        }
         self._refresh_log_colors()
 
     def _refresh_log_colors(self):
@@ -225,18 +258,7 @@ class LogoutputWidget(QWidget):
             item.apply_theme(base_text_color=base_color, level_color=color)
 
     def _resolve_base_text_color(self) -> str:
-        """获取当前可读的基础文本颜色，亮色主题下避免纯白"""
-        # 优先使用日志容器的调色板，如果不存在则退回自身调色板
-        palette = (
-            self.log_container.palette()
-            if hasattr(self, "log_container")
-            else self.palette()
-        )
-        color = palette.color(QPalette.ColorRole.WindowText)
-        # 当亮度过高时（接近白色），在浅色主题下使用较深的默认色
-        if not isDarkTheme() and color.lightness() > 220:
-            return "#202020"
-        return color.name()
+        return color(TEXT).name()
 
     def _init_log_output(self):
         """初始化日志输出区域"""
@@ -268,7 +290,7 @@ class LogoutputWidget(QWidget):
             scroll_bar.rangeChanged.connect(self._on_log_scroll_range_changed)
 
         # 日志卡片
-        self.log_output_widget = SimpleCardWidget()
+        self.log_output_widget = PanelCard()
         self.log_output_widget.setClickEnabled(False)
         self.log_output_widget.setBorderRadius(8)
         self.log_output_widget.setSizePolicy(
@@ -297,18 +319,17 @@ class LogoutputWidget(QWidget):
         """初始化日志输出标题"""
 
         # 日志输出标题（图标 + 文案）
-        self.log_output_title_icon = IconWidget(FIF.COMMAND_PROMPT, self)
+        self.log_output_title_icon = SectionIcon(FIF.COMMAND_PROMPT, self)
         self.log_output_title_icon.setFixedSize(QSize(22, 22))
-        self.log_output_title = BodyLabel(self.tr("Log Output"))
+        self.log_output_title = SectionTitle(self.tr("Log Output"))
 
         # 设置字体大小
         self.log_output_title.setStyleSheet("font-size: 20px;")
 
         # 生成日志压缩包按钮
-        self.generate_log_zip_button = PushButton(self.tr("Export logs"), self)
+        self.generate_log_zip_button = _ArchiveButton(self.tr("Export logs"), self)
         self.generate_log_zip_button.setIcon(FIF.FEEDBACK)
         self.generate_log_zip_button.setIconSize(QSize(18, 18))
-        self._init_log_zip_attention_effect()
 
         # 日志输出区域标题栏总体布局
         self.log_output_title_layout = QHBoxLayout()
@@ -339,6 +360,8 @@ class LogoutputWidget(QWidget):
 
     def _clear_log_widgets(self):
         """Clear only rendered widgets while switching runtime contexts."""
+        self._recent.clear()
+        self._finish_log_zip_attention_effect()
         for widget in self._log_items:
             self.log_list_layout.removeWidget(widget)
             widget.retire()
@@ -348,6 +371,7 @@ class LogoutputWidget(QWidget):
 
     def _on_runtime_log_entry(self, entry: Any) -> None:
         self._render_runtime_log_entry(entry, capture_image=True)
+        self._recent.pending = can_animate(self)
 
     def _render_runtime_log_entry(
         self, entry: Any, *, capture_image: bool
@@ -387,62 +411,21 @@ class LogoutputWidget(QWidget):
             return normalized
         return "INFO"
 
-    def _init_log_zip_attention_effect(self) -> None:
-        effect = QGraphicsDropShadowEffect(self.generate_log_zip_button)
-        effect.setBlurRadius(32)
-        effect.setOffset(0, 0)
-        effect.setColor(QColor(255, 48, 48, 0))
-        effect.setEnabled(False)
-        self.generate_log_zip_button.setGraphicsEffect(effect)
-        self._error_flash_effect = effect
-
-    def _start_log_zip_attention_effect(self) -> None:
-        if self._error_flash_active:
+    def _start_log_zip_attention_effect(self):
+        if not self.isVisible() or self._user_event_filter_installed:
             return
-        self._error_flash_active = True
-        self._error_flash_stop_requested = False
-        self._error_flash_started_at = time.perf_counter()
-        self._error_flash_previous_phase = 0.0
-        if self._error_flash_effect is not None:
-            self._error_flash_effect.setBlurRadius(32)
-            self._error_flash_effect.setEnabled(True)
+        self.generate_log_zip_button.mark.to(0.68, 150, start=1.0)
         self._install_user_event_filter()
-        self._error_flash_timer.start()
 
-    def _request_stop_log_zip_attention_effect(self) -> None:
-        if not self._error_flash_active:
-            return
-        self._error_flash_stop_requested = True
+    def _finish_log_zip_attention_effect(self):
+        if self._user_event_filter_installed:
+            self._remove_user_event_filter()
+            self.generate_log_zip_button.mark.to(0, start=0)
 
-    def _finish_log_zip_attention_effect(self) -> None:
-        self._error_flash_timer.stop()
-        self._error_flash_active = False
-        self._error_flash_stop_requested = False
-        self._error_flash_previous_phase = 0.0
-        if self._error_flash_effect is not None:
-            self._error_flash_effect.setColor(QColor(255, 48, 48, 0))
-            self._error_flash_effect.setBlurRadius(32)
-            self._error_flash_effect.setEnabled(False)
-        self._remove_user_event_filter()
-
-    def _update_log_zip_attention_effect(self) -> None:
-        if not self._error_flash_active or self._error_flash_effect is None:
-            self._finish_log_zip_attention_effect()
-            return
-
-        elapsed = max(0.0, time.perf_counter() - self._error_flash_started_at)
-        phase = (elapsed % self._error_flash_cycle_seconds) / self._error_flash_cycle_seconds
-        intensity = 0.5 - 0.5 * math.cos(phase * 2 * math.pi)
-
-        color = QColor(255, 36, 36)
-        color.setAlpha(int(55 + 190 * intensity))
-        self._error_flash_effect.setColor(color)
-
-        if self._error_flash_stop_requested and phase < self._error_flash_previous_phase:
-            self._finish_log_zip_attention_effect()
-            return
-
-        self._error_flash_previous_phase = phase
+    def hideEvent(self, event):
+        self._finish_log_zip_attention_effect()
+        self._recent.clear()
+        super().hideEvent(event)
 
     def _install_user_event_filter(self) -> None:
         app = QApplication.instance()
@@ -459,7 +442,7 @@ class LogoutputWidget(QWidget):
         self._user_event_filter_installed = False
 
     def eventFilter(self, obj, event):
-        if self._error_flash_active and event is not None:
+        if self._user_event_filter_installed and event is not None:
             if event.type() in {
                 QEvent.Type.MouseButtonPress,
                 QEvent.Type.MouseButtonDblClick,
@@ -467,7 +450,7 @@ class LogoutputWidget(QWidget):
                 QEvent.Type.KeyPress,
                 QEvent.Type.TouchBegin,
             }:
-                self._request_stop_log_zip_attention_effect()
+                self._finish_log_zip_attention_effect()
         return super().eventFilter(obj, event)
 
     def _add_log_row(
@@ -503,6 +486,8 @@ class LogoutputWidget(QWidget):
         item = None
         while len(self._log_items) >= limit:
             oldest = self._log_items.pop(0)
+            if self._recent.item is oldest:
+                self._recent.clear()
             self.log_list_layout.removeWidget(oldest)
             if item is None and oldest.can_reuse():
                 item = oldest
@@ -653,12 +638,14 @@ class LogoutputWidget(QWidget):
         if v_bar:
             v_bar.setValue(v_bar.maximum())
 
+        self._recent.show_latest(last_item)
         if self._scroll_to_bottom_retry_count > 0:
             self._scroll_to_bottom_retry_count -= 1
             QTimer.singleShot(0, self, self._perform_scroll_to_bottom)
             return
 
         self._pending_scroll_to_bottom = False
+        self._recent.pending = False
 
     def _on_log_scroll_range_changed(self, _minimum: int, maximum: int) -> None:
         """滚动区域高度变化后补一次滚动，避免新日志被挡在视口外。"""

@@ -1,9 +1,31 @@
-from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 from qfluentwidgets import FluentIcon as FIF
-from qfluentwidgets import ToolButton
 
 from app.widget.elided_combo_box import ElidedComboBox
+from app.widget.loading import LoadingFeedback
+from app.widget.visual import ActionButton, accent
+
+
+class _SearchButton(ActionButton):
+    def _postInit(self):
+        super()._postInit()
+        self.loading = LoadingFeedback(self)
+
+    def _drawIcon(self, icon, painter, rect):
+        if not self.loading.showing:
+            return super()._drawIcon(icon, painter, rect)
+        painter.setOpacity(1)
+        pen = QPen(accent(), 2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        sweep = self.loading.sweep
+        angle = 90
+        if sweep.state() == sweep.State.Running:
+            angle -= int(720 * sweep.currentLoopTime() / sweep.duration())
+        painter.drawArc(rect.adjusted(1, 1, -1, -1), angle * 16, 260 * 16)
 
 
 class DeviceFinderWidget(QWidget):
@@ -34,7 +56,8 @@ class DeviceFinderWidget(QWidget):
         )
         layout.addWidget(self.combo_box, stretch=1)
 
-        self.search_button = ToolButton(FIF.SEARCH)
+        self.search_button = _SearchButton(FIF.SEARCH)
+        self._set_searching(False)
         self.search_button.setFixedWidth(35)
         self.search_button.clicked.connect(self._on_search_clicked)
 
@@ -45,7 +68,7 @@ class DeviceFinderWidget(QWidget):
             self._search.cancel()
             self._binding = target
             self._profile = profile
-            self.search_button.setEnabled(True)
+            self._set_searching(False)
             self.device_mapping = {}
         self._selected = selected
         self._render()
@@ -61,10 +84,24 @@ class DeviceFinderWidget(QWidget):
 
     def _on_search_clicked(self):
         if self._binding and self._search.start(self._binding, self._profile):
-            self.search_button.setEnabled(False)
+            self._set_searching(True)
+
+    def _set_searching(self, busy):
+        button = self.search_button
+        button.setEnabled(not busy)
+        if busy:
+            button.loading.begin()
+            label = self.tr("Searching for devices")
+        else:
+            button.loading.end()
+            label = QCoreApplication.translate(
+                "ControllerSettingWidget", "Search Device"
+            )
+        button.setAccessibleName(label)
+        button.setToolTip(label)
 
     def _finished(self, devices):
-        self.search_button.setEnabled(True)
+        self._set_searching(False)
         if not devices:
             self.no_device_found.emit(self._profile.kind)
             return

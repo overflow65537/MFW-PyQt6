@@ -2,10 +2,11 @@
 
 from PySide6.QtCore import QObject, Qt, Slot
 from PySide6.QtWidgets import QDialog
-from qfluentwidgets import InfoBar, InfoBarPosition, MessageBox
+from qfluentwidgets import InfoBarPosition
 
 from app.common.signal_bus import signalBus
 from app.utils.logger import logger
+from app.widget.dialogs import InfoBar, MessageBox
 from app.widget.resource_run_confirm_dialog import ResourceRunConfirmDialog
 
 

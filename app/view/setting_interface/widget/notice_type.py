@@ -8,7 +8,6 @@ from qfluentwidgets import (
     CheckBox,
     ComboBox,
     LineEdit,
-    MessageBoxBase,
     PasswordLineEdit,
     PushButton,
     SubtitleLabel,
@@ -20,6 +19,7 @@ from app.common.signal_bus import signalBus
 from app.utils.crypto import crypto_manager
 from app.utils.logger import logger
 from app.utils.notice import send_thread
+from app.widget.dialogs import MessageBoxBase
 
 
 class BaseNoticeType(MessageBoxBase):

@@ -4,7 +4,8 @@ import asyncio
 from unittest.mock import Mock, patch
 
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app.common.config import cfg
@@ -249,3 +250,119 @@ def test_notification_worker_reports_failures_and_releases_queue(preferences):
     QApplication.processEvents()
     assert completed == ["first"]
     assert not sender.add_task("offline", {}, True, request_id="late")
+
+
+def test_header_buttons_have_clear_icon_spacing_and_no_idle_frame(make_page):
+    page = make_page()
+    page.resize(1170, 760)
+    page.show()
+    QApplication.processEvents()
+    header = page.header
+
+    # Test the first paint. A theme change can replace a conflicting stylesheet.
+    def check_button(button):
+        button.clearFocus()
+        image = QImage(button.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        # Leave the icon slot empty so any text or border painted there is visible.
+        icons = []
+        with patch.object(
+            button, "_drawIcon", lambda icon, painter, rect: icons.append(rect)
+        ):
+            button.render(image, QPoint(), renderFlags=QWidget.RenderFlag.DrawChildren)
+        assert len(icons) == 1
+        ink = [
+            x
+            for x in range(image.width())
+            if any(image.pixelColor(x, y).alpha() for y in range(image.height()))
+        ]
+        assert ink and ink[0] >= icons[0].right() + 4, button.text()
+        assert ink[-1] < button.width() - 4, button.text()
+
+    check_button(header.license_button)
+    check_button(header.github_button)
+    check_button(header.update_button)
+    check_button(header.update_log_button)
+
+
+def test_progress_belongs_to_active_operation(editor, make_page, tmp_path):
+    from dataclasses import replace
+    from unittest.mock import PropertyMock
+
+    from app.desktop.contracts import (
+        UpdateKind,
+        UpdateProgress,
+        UpdateSource,
+        UpdateTarget,
+    )
+    from app.widget.motion import preferences as visual_preferences
+
+    page = make_page()
+    page.resize(1170, 760)
+    page.show()
+    QApplication.processEvents()
+    header = page.header
+    progress = header.progress_bar
+    stack = header.progress_stack
+    label = header.progress_info_label
+    updates = editor[0].updates
+    first = UpdateTarget(
+        "first",
+        UpdateSource.MANUAL,
+        UpdateKind.APPLICATION,
+        "A",
+        "app",
+        tmp_path,
+        "",
+        "",
+    )
+    second = replace(first, operation_id="next", kind=UpdateKind.PROJECT)
+    mb = 1024 * 1024
+
+    with patch.object(
+        type(updates), "progress_snapshot", new_callable=PropertyMock
+    ) as rows:
+
+        def show(*states):
+            rows.return_value = states
+            updates.changed.emit()
+
+        show(UpdateProgress(first))
+        assert label.text() == header.update_model.application.text
+        assert progress.maximum() == 0 and progress.fill.value == 0
+        assert header.update_button.isEnabled()
+
+        show(UpdateProgress(first, active=True, received=mb))
+        assert label.text().startswith("1.00/-- MB")
+        assert progress.maximum() == 0 and progress.fill.value == 0
+        show(UpdateProgress(first, active=True, received=3 * mb, total=4 * mb))
+        assert progress.value() == 75 and label.text().startswith("3.00/4.00 MB")
+        if not visual_preferences().reduced:
+            progress.fill.setCurrentTime(100)
+            assert 0.25 < progress.fill.value < 0.75
+        show(UpdateProgress(first, active=True, received=3 * mb, total=12 * mb))
+        assert progress.value() == 25 and progress.fill.value <= 0.25
+
+        show(UpdateProgress(first, active=True, cancelling=True))
+        assert label.text() == header.update_model.application.text
+        assert not header.update_button.isEnabled()
+        show()
+        assert stack.currentWidget() is header.progress_placeholder
+        assert not label.text()
+        show(UpdateProgress(second, active=True, received=mb, total=8 * mb))
+        progress.fill.finished.emit()
+        assert stack.currentWidget() is header.progress_content_widget
+        assert (
+            label.text().startswith("1.00/8.00 MB") and header.update_button.isEnabled()
+        )
+        assert progress.fill.value <= 0.125
+        try:
+            visual_preferences().set_static(True)
+            show(UpdateProgress(second, active=True, received=8 * mb, total=8 * mb))
+            assert progress.fill.value == 1 and progress.value() == 100
+            assert header._shown_operation == second
+            assert stack.currentWidget() is header.progress_content_widget
+            show()
+            assert progress.fill.value == 0 and not label.text()
+        finally:
+            visual_preferences().set_static(False)

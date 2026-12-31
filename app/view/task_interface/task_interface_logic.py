@@ -1,12 +1,9 @@
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import QWidget
-from qfluentwidgets import (
-    FluentIcon as FIF,
-)
 
-from app.common.signal_bus import signalBus
 from app.common.constants import _CONTROLLER_
+from app.common.signal_bus import signalBus
 from app.view.task_interface.task_interface_ui import UI_TaskInterface
 
 
@@ -75,8 +72,7 @@ class TaskInterface(UI_TaskInterface, QWidget):
     def _render_run_controls(self, state):
         button = self.start_bar.run_button
         stop = state.action == "stop"
-        button.setText(self.tr("Stop") if stop else self.tr("Start"))
-        button.setIcon(FIF.CLOSE if stop else FIF.PLAY)
+        button.show_action(self.tr("Stop") if stop else self.tr("Start"), stop)
         button.setEnabled(state.enabled)
         button.setToolTip(self._run_reason(state.reason))
         self._set_task_list_editable(state.editable, not stop and state.enabled)

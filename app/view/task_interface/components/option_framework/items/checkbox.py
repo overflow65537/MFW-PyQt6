@@ -4,7 +4,7 @@ Checkbox 选项项
 """
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QEasingCurve, QSignalBlocker
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import FlowLayout, TogglePushButton
 
@@ -52,8 +52,7 @@ class CheckBoxOptionItem(OptionItemBase):
         flow_container.setStyleSheet(
             "QWidget#checkboxFlowContainer { background: transparent; }"
         )
-        flow_layout = FlowLayout(flow_container, needAni=True)
-        flow_layout.setAnimation(250, QEasingCurve.Type.OutQuad)
+        flow_layout = FlowLayout(flow_container, needAni=False)
         flow_layout.setContentsMargins(0, 2, 0, 0)
         flow_layout.setHorizontalSpacing(10)
         flow_layout.setVerticalSpacing(10)
@@ -177,24 +176,7 @@ class CheckBoxOptionItem(OptionItemBase):
                     if is_selected:
                         visible_any = True
 
-        animator = self._children_animator
-        use_animation = (
-            self._animation_enabled and not skip_animation and animator is not None
-        )
-
-        if visible_any:
-            if use_animation and animator is not None:
-                animator.expand()
-            else:
-                self.children_wrapper.setVisible(True)
-                self.children_wrapper.setMaximumHeight(16777215)
-        else:
-            if use_animation and animator is not None:
-                animator.collapse(on_finished=self._hide_all_children)
-            else:
-                self._hide_all_children()
-                self.children_wrapper.setVisible(False)
-                self.children_wrapper.setMaximumHeight(0)
+        self._show_children(visible_any, skip_animation)
 
     def set_value(self, value: Any, skip_animation: bool = True):
         """设置选项的值"""

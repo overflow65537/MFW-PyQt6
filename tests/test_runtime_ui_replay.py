@@ -166,6 +166,111 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.preview = lambda: endpoint
         self.signals.active_runtime_changed.emit("A" if state is self.a else "B")
 
+    async def test_two_previews_share_manual_delay_until_first_frame(self):
+        from PIL import Image
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from app.view.task_interface.components.monitor_widget import MonitorWidget
+
+        page = MonitorInterface(
+            SimpleNamespace(runtime=self.runtime, view_signals=self.signals)
+        )
+        mini = MonitorWidget(page.feed)
+        page.resize(980, 680)
+        page.show()
+        mini.show()
+        self.app.processEvents()
+        try:
+            self.first.gate.clear()
+            page.controls.toggle()
+            started = page.feed.loading_since
+            self.assertIsNotNone(started)
+            overlays = [p._loading_overlay for p in (page, mini)]
+            for overlay in overlays:
+                self.assertEqual(overlay.loading.started, started)
+                self.assertFalse(overlay.loading.showing)
+                self.assertTrue(
+                    overlay.testAttribute(
+                        Qt.WidgetAttribute.WA_TransparentForMouseEvents
+                    )
+                )
+                overlay.loading.clock = lambda: started + 0.151
+            # Deliver the existing debounce without sleeping or changing the backend.
+            page.controls._timer.stop()
+            page.controls.start_manual()
+            await self.first.entered.wait()
+            self.assertTrue(page.controls.starting)
+            self.first.gate.set()
+            await self.settle()
+            self.assertTrue(page.controls.running)
+            self.assertFalse(page.controls.starting)
+            self.assertTrue(page.monitor_control_button.isEnabled())
+            self.assertEqual(page.feed.loading_since, started)
+            for overlay in overlays:
+                overlay.loading.refresh()
+                self.assertTrue(overlay.loading.showing)
+                self.assertFalse(overlay.grab().isNull())
+            mini.hide()
+            self.assertFalse(overlays[1].loading.showing)
+            mini.show()
+            self.assertTrue(overlays[1].loading.showing)
+            visits = []
+            page.feed.open_requested.connect(lambda: visits.append(1))
+            QTest.mouseClick(mini.preview_label, Qt.MouseButton.LeftButton)
+            self.assertEqual(visits, [1])
+            page._on_preview_clicked(10, 10)
+            self.first.click.assert_not_called()
+            delivered = []
+            page.feed.loading_changed.connect(delivered.append)
+            for _ in range(2):
+                frame = SimpleNamespace(
+                    connection_id="A", size=(160, 90), image=Image.new("RGB", (160, 90))
+                )
+                await self.first.frames.put(frame)
+                await self.settle()
+                self.assertIs(page.frame, frame)
+                self.assertIsNotNone(mini._preview_pixmap)
+                self.assertFalse(page.feed.loading)
+            self.assertEqual(delivered, [False])
+            self.assertTrue(
+                all(o.isHidden() and not o.loading.showing for o in overlays)
+            )
+            old = page.controls.current
+            self.switch(self.b, self.second)
+            old.capture(frame.image)
+            await self.settle()
+            self.assertIsNone(page._display_frame)
+            self.assertIsNone(mini._preview_pixmap)
+        finally:
+            self.first.gate.set()
+            await page.release_preview()
+            mini.close()
+            page.close()
+            mini.deleteLater()
+            page.deleteLater()
+
+    async def test_preview_wait_clears_on_failure_switch_and_stop_without_frame(self):
+        controls = self.controls
+        self.first.subscribe = AsyncMock(side_effect=RuntimeError("offline"))
+        controls.start_manual()
+        self.assertTrue(controls.waiting_for_frame)
+        await self.settle()
+        self.assertFalse(controls.waiting_for_frame)
+        controls.toggle()
+        self.assertTrue(controls.waiting_for_frame)
+        self.switch(self.b, self.second)
+        self.assertFalse(controls.waiting_for_frame)
+        controls.start_manual()
+        await self.settle()
+        self.assertTrue(controls.waiting_for_frame)
+        self.assertFalse(controls.busy)
+        controls.toggle()
+        self.assertFalse(controls.waiting_for_frame)
+        await self.settle()
+        self.assertFalse(controls.running)
+        self.assertEqual(len(self.second.releases), 1)
+
     async def test_manual_preview_survives_end_of_run(self):
         self.controls.start_manual()
         await self.settle()

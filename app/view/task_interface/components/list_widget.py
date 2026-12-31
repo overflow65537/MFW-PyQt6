@@ -1,25 +1,21 @@
+from time import monotonic
+
 from PySide6.QtCore import (
-    QEasingCurve,
-    QParallelAnimationGroup,
     QPoint,
-    QPropertyAnimation,
+    QRectF,
     QSignalBlocker,
     QSize,
     Qt,
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QGraphicsOpacityEffect,
-    QHBoxLayout,
     QListWidgetItem,
-    QSizePolicy,
-    QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import IndeterminateProgressRing, ListWidget, SimpleCardWidget
+from qfluentwidgets import ListWidget, qconfig
 
 from app.common.constants import _CONTROLLER_, _RESOURCE_
 from app.common.signal_bus import signalBus
@@ -29,6 +25,9 @@ from app.presentation.task.config_list import ConfigListViewModel
 from app.presentation.task.task_list import TaskListViewModel, TaskRow
 from app.utils.logger import logger
 from app.view.task_interface.components.list_item import ConfigListItem, TaskListItem
+from app.widget.loading import LoadingFeedback
+from app.widget.motion import Transition
+from app.widget.visual import accent, alpha
 
 
 class BaseListWidget(ListWidget):
@@ -41,6 +40,11 @@ class BaseListWidget(ListWidget):
     def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
         super().__init__(parent)
         self.service_coordinator = service_coordinator
+        self._hover = Transition(self)
+        self._last_hover = -1
+        qconfig.themeColorChanged.connect(self._refresh_color)
+        qconfig.themeChanged.connect(self._refresh_color)
+        self._refresh_color()
         # 调低滚动步幅，避免一次滚动移动过多
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(self._SCROLL_SINGLE_STEP)
@@ -50,6 +54,11 @@ class BaseListWidget(ListWidget):
         self.model().rowsInserted.connect(self.updateSelectedRows)
         self.model().rowsRemoved.connect(self.updateSelectedRows)
         self.model().rowsMoved.connect(self.updateSelectedRows)
+
+    def _refresh_color(self):
+        ink = accent()
+        self.setCheckedColor(ink, ink)
+        self.viewport().update()
 
     def _on_item_selected(self, current, previous):
         """选中项变化时发出 item_id 信号"""
@@ -93,8 +102,43 @@ class BaseListWidget(ListWidget):
                 return
         if self.delegate.hoverRow == row:
             return
-        self.delegate.setHoverRow(row)
-        self.viewport().update()
+        self._setHoverRow(row)
+
+    def _setHoverRow(self, row):
+        if self.delegate.hoverRow == row:
+            return
+        self._last_hover = self.delegate.hoverRow
+        super()._setHoverRow(row)
+        self._hover.to(1, start=0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        ink = accent()
+        with QPainter(self.viewport()) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for row in {self.currentRow(), self.delegate.hoverRow, self._last_hover}:
+                if row < 0 or row >= self.count():
+                    continue
+                item = self.item(row)
+                if not self.itemWidget(item):
+                    continue
+                rect = QRectF(self.visualItemRect(item)).adjusted(1, 2, -1, -2)
+                selected = item.isSelected()
+                hover = (
+                    self._hover.value
+                    if row == self.delegate.hoverRow
+                    else (1 - self._hover.value if row == self._last_hover else 0)
+                )
+                if not selected and not hover:
+                    continue
+                # Fluent already darkens/lightens hovered selections. Avoid
+                # stacking two tints behind the small option summary.
+                painter.setBrush(alpha(ink, 0.04 if selected else 0.035 * hover))
+                if self.hasFocus() and selected:
+                    painter.setPen(QPen(ink, 1.5))
+                else:
+                    painter.setPen(alpha(ink, 0.2 * selected))
+                painter.drawRoundedRect(rect, 6, 6)
 
     def wheelEvent(self, event):
         """缩小滚轮滚动幅度，提升细腻度"""
@@ -109,32 +153,6 @@ class BaseListWidget(ListWidget):
         super().wheelEvent(event)
 
 
-class SkeletonBar(QWidget):
-    """用于模拟骨架占位的矩形条"""
-
-    def __init__(self, parent=None, height: int = 10):
-        super().__init__(parent)
-        self.setFixedHeight(height)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet(
-            "background-color: rgba(255, 255, 255, 0.25); border-radius: 5px;"
-        )
-
-
-class TaskSkeletonWidget(SimpleCardWidget):
-    """qfluentwidgets 风格的骨架占位器，用于在大量任务加载时缓解卡顿"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setBorderRadius(8)
-        layout = QVBoxLayout(self)
-        layout.setSpacing(6)
-        layout.setContentsMargins(12, 12, 12, 12)
-
-        layout.addWidget(SkeletonBar(self, height=12))
-        layout.addWidget(SkeletonBar(self, height=12))
-
-
 class TaskDragListWidget(BaseListWidget):
     """任务拖拽列表组件：支持拖动排序、添加、修改、删除任务（基础任务禁止删除/拖动）"""
 
@@ -146,7 +164,7 @@ class TaskDragListWidget(BaseListWidget):
     _DRAG_SCROLL_TIMER_INTERVAL_MS = 16
     _DRAG_SCROLL_MIN_STEP = 6
     _DRAG_SCROLL_MAX_STEP = 18
-    _REORDER_ANIMATION_DURATION_MS = 180
+    _BATCH_SECONDS = 0.005
 
     def __init__(
         self,
@@ -164,37 +182,17 @@ class TaskDragListWidget(BaseListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
 
-        self._fade_effect = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(self._fade_effect)
-        self._fade_effect.setOpacity(1.0)
-        self._fade_out = QPropertyAnimation(self._fade_effect, b"opacity", self)
-        self._fade_out.setDuration(80)
-        self._fade_out.setStartValue(1.0)
-        self._fade_out.setEndValue(0.0)
-        self._fade_out.setEasingCurve(QEasingCurve.Type.InQuad)
-        self._fade_in = QPropertyAnimation(self._fade_effect, b"opacity", self)
-        self._fade_in.setDuration(100)
-        self._fade_in.setStartValue(0.0)
-        self._fade_in.setEndValue(1.0)
-        self._fade_in.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._fade_out.finished.connect(self._on_fade_out_finished)
-        self._fade_in.finished.connect(self._on_fade_in_finished)
-        self._pending_refresh = False
-        # 资源/控制器变更触发列表刷新后，恢复对应任务的选中态
+        self._loading = LoadingFeedback(self)
+        self._highlight = Transition(self)
+        self._changed_rows = set()
+        self._request_started = None
+        self._selection = None
         self._pending_restore_item_id: str | None = None
         self._list_render_generation: int = 0
         # 刷新渲染期间抑制选中通知，避免中途落到 resource 再被 restore 拉回
-        self._suppress_selection_notify: bool = False
-
-        # 维护 task_id -> widget 的映射，避免重复遍历列表
         self._task_widgets: dict[str, TaskListItem] = {}
-        self._skeleton_items: list[QListWidgetItem] = []
-        self._pending_tasks: list[TaskRow] = []
-        self._render_index: int = 0
-        self._loading_tasks: bool = False
-
-        self._init_loading_overlay()
-
+        self._pending_tasks: dict[int, TaskRow] = {}
+        self._loading_tasks = False
         self.item_selected.connect(self._on_item_selected_to_service)
         self.itemClicked.connect(self._on_task_opened)
         self.service_coordinator.view_signals.config_changed.connect(
@@ -224,7 +222,6 @@ class TaskDragListWidget(BaseListWidget):
         self._drag_scroll_direction = 0  # -1: 向上, 1: 向下, 0: 不滚动
         self._drag_scroll_step = self._DRAG_SCROLL_MIN_STEP
         self._is_dragging = False
-        self._reorder_animation_group: QParallelAnimationGroup | None = None
 
         self.update_list()
 
@@ -232,8 +229,8 @@ class TaskDragListWidget(BaseListWidget):
         """切换配置后按批次创建的新行也必须遵守当前的编辑状态。"""
         self._editable = enabled
         self._can_start = can_start
-        self.setDragEnabled(enabled)
-        self.setAcceptDrops(enabled)
+        self.setDragEnabled(enabled and not self._loading_tasks)
+        self.setAcceptDrops(enabled and not self._loading_tasks)
         if not enabled:
             self._cancel_bulk_toggle()
         for widget in self._task_widgets.values():
@@ -247,13 +244,13 @@ class TaskDragListWidget(BaseListWidget):
         widget.setting_button.setEnabled(editable)
 
     def _on_item_selected_to_service(self, item_id: str):
-        if self._suppress_selection_notify or self._loading_tasks:
-            return
-        self.rows.select(item_id)
+        if item_id in self._task_widgets and self.rows.current:
+            self._pending_restore_item_id = None
+            self.rows.select(item_id)
 
     def _on_task_opened(self, item):
         """仅响应用户点击和键盘选择，恢复高亮或勾选任务不算查看。"""
-        if self._suppress_selection_notify or self._loading_tasks or item is None:
+        if item is None:
             return
         widget = self.itemWidget(item)
         if (
@@ -271,12 +268,6 @@ class TaskDragListWidget(BaseListWidget):
             Qt.Key.Key_Enter,
         ):
             self._on_task_opened(self.currentItem())
-
-    def _on_item_selected(self, current, previous):
-        """选中项变化时发出 item_id 信号；刷新渲染期间忽略，防止中途切到 resource。"""
-        if self._suppress_selection_notify or self._loading_tasks:
-            return
-        super()._on_item_selected(current, previous)
 
     def dragMoveEvent(self, event):
         """拖拽移动事件：检测鼠标位置并触发自动滚动，同时允许滚轮滚动"""
@@ -370,9 +361,11 @@ class TaskDragListWidget(BaseListWidget):
         super().dragLeaveEvent(event)
 
     def dropEvent(self, event):
+        if self._loading_tasks or not self.rows.current or not self._editable:
+            event.ignore()
+            return
         previous_tasks = self._collect_task_items()
         previous_order = [task.item_id for task in previous_tasks]
-        previous_positions = self._capture_task_widget_positions()
         protected = self._protected_positions(previous_tasks)
 
         self._stop_drag_scroll()
@@ -383,16 +376,13 @@ class TaskDragListWidget(BaseListWidget):
             return
 
         super().dropEvent(event)
-        self._handle_drop_result(
-            previous_tasks, previous_order, protected, previous_positions, event
-        )
+        self._handle_drop_result(previous_tasks, previous_order, protected, event)
 
     def _handle_drop_result(
         self,
         previous_tasks: list[TaskRow],
         previous_order: list[str],
         protected: dict[int, str],
-        previous_positions: dict[str, QPoint],
         event,
     ) -> None:
         """统一处理 drop 后的校验、回滚、持久化与动画。"""
@@ -415,7 +405,11 @@ class TaskDragListWidget(BaseListWidget):
             self.update_list()
             event.ignore()
             return
-        self._animate_reorder(previous_positions)
+        self._highlight_rows(
+            i
+            for i, (before, after) in enumerate(zip(previous_order, current_order))
+            if before != after
+        )
 
     def _is_valid_drop_result(
         self, current_tasks: list[TaskRow], protected: dict[int, str]
@@ -433,20 +427,17 @@ class TaskDragListWidget(BaseListWidget):
             target_row = self.count() - 1
         return target_row in protected
 
+    def selection_committed(self, target, started):
+        # Config changes are delivered on the next event loop turn.
+        self._selection = (target, started)
+
     def _on_config_changed(self, config_id: str) -> None:
-        """Reload tasks when user switches configuration."""
-        self._cancel_bulk_toggle()
-        self._list_render_generation += 1
         self._pending_restore_item_id = None
-        if self._fade_out.state() == QPropertyAnimation.State.Running:
-            self._pending_refresh = True
-            return
-        if self._fade_in.state() == QPropertyAnimation.State.Running:
-            self._fade_in.stop()
-        self._pending_refresh = True
-        self._show_loading_overlay()
-        self._fade_out.start()
-        self.clearSelection()
+        request, self._selection = self._selection, None
+        started = (
+            request[1] if request and request[0] == self.rows.tasks.target else None
+        )
+        self.update_list(started=started)
 
     def _on_resource_changed(self, options: dict) -> None:
         """当选项变化时，更新任务列表显示"""
@@ -463,137 +454,85 @@ class TaskDragListWidget(BaseListWidget):
             if key and self.rows.current:
                 self._refresh_row(key)
 
-    def _on_fade_out_finished(self) -> None:
-        if not self._pending_refresh:
-            self._fade_in.start()
-            return
-        pending = self._pending_refresh
-        self._pending_refresh = False
-
-        if pending:
-            self.update_list()
-        self._fade_in.start()
-
-    def _on_fade_in_finished(self) -> None:
-        self._hide_loading_overlay()
-
-    def update_list(self):
-        """刷新任务列表UI（先显示骨架占位，再逐项渲染）"""
+    def update_list(self, *, started=None):
+        """Reserve the final row heights, then build real widgets in short batches."""
         self._cancel_bulk_toggle()
         self._stop_drag_scroll()
-        self._stop_reorder_animation()
-        # 整段重建期间屏蔽选中信号，避免逐项变可选时短暂选中 resource
-        self._suppress_selection_notify = True
-        self.blockSignals(True)
-        self.clear()
-        self.setCurrentRow(-1)
-        self._task_widgets.clear()
-        self._skeleton_items.clear()
-        task_list = self.rows.load()
-        self._pending_tasks = task_list
-        self._render_index = 0
-        self._loading_tasks = bool(task_list)
+        self._loading.end()
+        self._highlight.to(0, start=0)
+        self._changed_rows.clear()
         self._list_render_generation += 1
-        render_generation = self._list_render_generation
-        self._add_task_skeletons(len(task_list))
-        if self._pending_tasks:
-            QTimer.singleShot(
-                5, self, lambda: self._render_pending_task(render_generation)
-            )
+        self._request_started = monotonic() if started is None else started
+        tasks = self.rows.load()
+        self._pending_tasks = dict(enumerate(tasks))
+        self._loading_tasks = bool(tasks)
+        with QSignalBlocker(self):
+            self.clear()
+            self.setCurrentRow(-1)
+            self._task_widgets.clear()
+            for _ in tasks:
+                item = QListWidgetItem()
+                item.setSizeHint(QSize(0, self._TASK_ITEM_HEIGHT))
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
+                self.addItem(item)
+        self.set_editable(self._editable, self._can_start)
+        if self._loading_tasks:
+            self._queue_batch(self._list_render_generation)
         else:
-            self._loading_tasks = False
             self._restore_pending_selection()
 
-    def _restore_pending_selection(self) -> None:
-        """列表刷新完成后，恢复控制器/资源选中态。
-
-        服务层已是目标任务时仅恢复列表高亮，避免重复 select_task 触发
-        options_loaded 重建右侧面板。
-        """
-        item_id = self._pending_restore_item_id
-        self._pending_restore_item_id = None
+    def _restore_pending_selection(self):
+        """Preserve resource/controller selection without reopening an existing form."""
+        key, self._pending_restore_item_id = self._pending_restore_item_id, None
         self._loading_tasks = False
+        self._loading.end()
+        self.setDragEnabled(self._editable)
+        self.setAcceptDrops(self._editable)
+        if not key or key not in self._task_widgets:
+            return
+        if self.service_coordinator.options.current_task_id == key:
+            with QSignalBlocker(self):
+                self.select_item(key)
+        else:
+            self.select_item(key)
 
-        target_item = None
-        if item_id:
-            for i in range(self.count()):
-                li = self.item(i)
-                widget = self.itemWidget(li)
-                if (
-                    widget
-                    and isinstance(widget, TaskListItem)
-                    and widget.item.item_id == item_id
-                ):
-                    target_item = li
+    def _visible_rows(self):
+        view = self.viewport()
+        if not view.isVisible():
+            return range(0)
+        first = max(0, self.indexAt(QPoint(1, 0)).row())
+        last = self.indexAt(QPoint(1, view.height() - 1)).row()
+        return range(first, last + 1 if last >= first else self.count())
+
+    def _queue_batch(self, generation):
+        waiting = any(i in self._pending_tasks for i in self._visible_rows())
+        if waiting and self._loading.started is None:
+            self._loading.begin(self._request_started)
+        elif not waiting:
+            self._loading.end()
+        QTimer.singleShot(0, self, lambda: self._render_pending_task(generation))
+
+    def _render_pending_task(self, generation: int):
+        if generation != self._list_render_generation or not self.rows.current:
+            return
+        deadline = monotonic() + self._BATCH_SECONDS
+        visible = iter(self._visible_rows())
+        with QSignalBlocker(self):
+            while self._pending_tasks:
+                index = next((i for i in visible if i in self._pending_tasks), None)
+                if index is None:
+                    index = next(iter(self._pending_tasks))
+                task = self._pending_tasks.pop(index)
+                self._render_task_at_index(index, task)
+                if monotonic() >= deadline:
                     break
-
-        current_task_id = self.service_coordinator.options.current_task_id
-        if target_item is not None and current_task_id == item_id:
-            # 仍保持屏蔽：只恢复高亮，不通知服务层
-            self.setCurrentItem(target_item)
-            self.scrollToItem(
-                target_item, QAbstractItemView.ScrollHint.PositionAtCenter
-            )
-            self.blockSignals(False)
-            self._suppress_selection_notify = False
-            return
-
-        self.blockSignals(False)
-        self._suppress_selection_notify = False
-        if target_item is not None and item_id:
-            self.select_item(item_id)
-
-    def _add_task_skeletons(self, count: int):
-        """根据任务数量先添加骨架占位，避免一次性渲染卡顿"""
-        for _ in range(count):
-            list_item = QListWidgetItem()
-            list_item.setSizeHint(QSize(0, self._TASK_ITEM_HEIGHT))
-            list_item.setFlags(Qt.ItemFlag.NoItemFlags)
-            skeleton = TaskSkeletonWidget(self)
-            self.addItem(list_item)
-            self.setItemWidget(list_item, skeleton)
-            self._skeleton_items.append(list_item)
-
-    def _render_pending_task(self, render_generation: int):
-        """逐项替换骨架为真实任务组件，确保 UI 不被阻塞"""
-        if render_generation != self._list_render_generation or not self.rows.current:
-            return
-        if self._render_index >= len(self._pending_tasks):
-            self._pending_tasks = []
-            self._skeleton_items.clear()
+        if self._pending_tasks:
+            self._queue_batch(generation)
+        else:
             self._restore_pending_selection()
-            return
-
-        task = self._pending_tasks[self._render_index]
-        self._render_task_at_index(self._render_index, task)
-        # 目标项一渲染完就先视觉选中（信号仍屏蔽），减少空白闪烁
-        if (
-            self._pending_restore_item_id
-            and task.item_id == self._pending_restore_item_id
-        ):
-            widget = self._task_widgets.get(task.item_id)
-            if widget is not None:
-                for i in range(self.count()):
-                    li = self.item(i)
-                    if self.itemWidget(li) is widget:
-                        self.setCurrentItem(li)
-                        break
-        self._render_index += 1
-        QTimer.singleShot(5, self, lambda: self._render_pending_task(render_generation))
 
     def _render_task_at_index(self, index: int, task: TaskRow):
-        if index < len(self._skeleton_items):
-            list_item = self._skeleton_items[index]
-        else:
-            list_item = QListWidgetItem()
-            list_item.setSizeHint(QSize(0, self._TASK_ITEM_HEIGHT))
-            self.addItem(list_item)
-            self._skeleton_items.append(list_item)
-
-        placeholder = self.itemWidget(list_item)
-        if isinstance(placeholder, TaskSkeletonWidget):
-            placeholder.deleteLater()
-
+        list_item = self.item(index)
         task_widget = self._make_row(task)
 
         flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
@@ -609,7 +548,7 @@ class TaskDragListWidget(BaseListWidget):
 
         status = self.service_coordinator.runtime.task_status(task.item_id)
         if status:
-            task_widget.update_status(status)
+            task_widget.update_status(status, animate=False)
 
     def _make_row(self, task):
         widget = TaskListItem(task, self.rows.target)
@@ -640,14 +579,13 @@ class TaskDragListWidget(BaseListWidget):
             widget.render(task)
             self._apply_row_editability(widget)
         elif self._loading_tasks:
-            for index, row in enumerate(self._pending_tasks):
+            for index, row in self._pending_tasks.items():
                 if row.item_id == key:
                     self._pending_tasks[index] = task
                     return
             self.update_list()
         else:
             self.rows.refresh_order()
-            self._stop_reorder_animation()
             item = QListWidgetItem()
             item.setSizeHint(QSize(0, self._TASK_ITEM_HEIGHT))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsDragEnabled)
@@ -656,6 +594,7 @@ class TaskDragListWidget(BaseListWidget):
             self.insertItem(self.rows.visible_ids.index(key), item)
             self.setItemWidget(item, widget)
             self._task_widgets[key] = widget
+            self._highlight_rows([self.row(item)])
 
     def remove_task(self, task_id: str):
         if not self.rows.current:
@@ -663,13 +602,13 @@ class TaskDragListWidget(BaseListWidget):
         if self._loading_tasks:
             self.update_list()
             return
-        self._stop_reorder_animation()
         self.rows.refresh_order()
         index = self._find_row_by_task_id(task_id)
         if index >= 0:
             widget = self._task_widgets.pop(task_id)
             self.takeItem(index)
             widget.deleteLater()
+            self._highlight_rows([min(index, self.count() - 1)])
 
     def _collect_task_items(self) -> list[TaskRow]:
         """Collect visible rows from current widgets for ordering checks."""
@@ -700,7 +639,6 @@ class TaskDragListWidget(BaseListWidget):
 
     def _restore_order(self, order: list[str]) -> None:
         """Restore original order if a drop violates base task constraints."""
-        self._stop_reorder_animation()
         for target_index, task_id in enumerate(order):
             current_index = self._find_row_by_task_id(task_id)
             if current_index == -1 or current_index == target_index:
@@ -721,95 +659,43 @@ class TaskDragListWidget(BaseListWidget):
                 return row
         return -1
 
-    def _capture_task_widget_positions(self) -> dict[str, QPoint]:
-        """记录当前可见任务项的位置，用于 drop 后平滑过渡。"""
-        positions: dict[str, QPoint] = {}
-        for row in range(self.count()):
-            item = self.item(row)
-            widget = self.itemWidget(item)
-            if isinstance(widget, TaskListItem):
-                positions[widget.task.item_id] = widget.pos()
-        return positions
+    def _highlight_rows(self, changed):
+        # Do not move live children over another row's hit area during a drop.
+        self._changed_rows = set(changed).intersection(self._visible_rows())
+        if self._changed_rows:
+            self._highlight.to(0, 180, start=1)
 
-    def _animate_reorder(self, previous_positions: dict[str, QPoint]) -> None:
-        """对发生位移的可见任务项执行平滑移动动画。"""
-        self._stop_reorder_animation()
-
-        group = QParallelAnimationGroup(self)
-        for row in range(self.count()):
-            item = self.item(row)
-            widget = self.itemWidget(item)
-            if not isinstance(widget, TaskListItem):
-                continue
-
-            start_pos = previous_positions.get(widget.task.item_id)
-            end_pos = widget.pos()
-            if start_pos is None or start_pos == end_pos:
-                continue
-
-            animation = QPropertyAnimation(widget, b"pos", group)
-            animation.setDuration(self._REORDER_ANIMATION_DURATION_MS)
-            animation.setStartValue(start_pos)
-            animation.setEndValue(end_pos)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            group.addAnimation(animation)
-
-        if group.animationCount() == 0:
-            group.deleteLater()
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._highlight.value and not self._loading.showing:
             return
-
-        self._reorder_animation_group = group
-
-        def _cleanup() -> None:
-            if self._reorder_animation_group is group:
-                self._reorder_animation_group = None
-            group.deleteLater()
-
-        group.finished.connect(_cleanup)
-        group.start()
-
-    def _stop_reorder_animation(self) -> None:
-        """停止仍在进行的重排动画，避免刷新与拖拽互相覆盖。"""
-        if self._reorder_animation_group is None:
-            return
-        group = self._reorder_animation_group
-        self._reorder_animation_group = None
-        group.stop()
-        group.deleteLater()
-
-    def _init_loading_overlay(self) -> None:
-        self._loading_overlay = QWidget(self)
-        self._loading_overlay.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents
-        )
-        self._loading_overlay.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self._loading_overlay.setStyleSheet(
-            "background-color: rgba(0, 0, 0, 60); border-radius: 8px;"
-        )
-        layout = QHBoxLayout(self._loading_overlay)
-        layout.setContentsMargins(24, 16, 24, 16)
-        layout.setSpacing(0)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self._loading_indicator = IndeterminateProgressRing(self._loading_overlay)
-        self._loading_indicator.setFixedSize(28, 28)
-        layout.addWidget(self._loading_indicator)
-
-        self._loading_overlay.hide()
-
-    def _show_loading_overlay(self) -> None:
-        self._loading_overlay.setGeometry(self.viewport().geometry())
-        self._loading_overlay.show()
-        self._loading_indicator.start()
-
-    def _hide_loading_overlay(self) -> None:
-        self._loading_overlay.hide()
-        self._loading_indicator.stop()
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        if hasattr(self, "_loading_overlay"):
-            self._loading_overlay.setGeometry(self.viewport().geometry())
+        with QPainter(self.viewport()) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            brush = self._loading.brush(QRectF(self.viewport().rect()))
+            for i in self._visible_rows():
+                rect = QRectF(self.visualItemRect(self.item(i))).adjusted(1, 2, -1, -2)
+                if self._highlight.value and i in self._changed_rows:
+                    painter.setPen(QPen(alpha(accent(), self._highlight.value), 1.5))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 5, 5)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                task = self._pending_tasks.get(i)
+                if not (task and self._loading.showing):
+                    continue
+                painter.setBrush(brush)
+                cy = rect.center().y()
+                painter.drawRoundedRect(QRectF(13, cy - 10, 20, 20), 5, 5)
+                start = 82 if task.icon else 52
+                available = max(0, rect.width() - start - 44)
+                if task.icon:
+                    painter.drawRoundedRect(QRectF(47, cy - 11, 22, 22), 6, 6)
+                y = cy - (12 if task.summary else 5)
+                painter.drawRoundedRect(QRectF(start, y, available * 0.65, 10), 4, 4)
+                if task.summary:
+                    painter.drawRoundedRect(
+                        QRectF(start, cy + 5, available * 0.4, 7), 3, 3
+                    )
 
     def _on_task_checkbox_changed(self, target, task_id: str, is_checked: bool):
         widget = self._task_widgets.get(task_id)
@@ -863,6 +749,7 @@ class TaskDragListWidget(BaseListWidget):
     def _bind_statuses(self):
         if self._runtime_events is not None:
             self._cancel_bulk_toggle()
+            self._loading.end()
         events = self.service_coordinator.runtime.events
         if self._runtime_events is events:
             return
@@ -885,6 +772,7 @@ class ConfigListWidget(BaseListWidget):
     """配置拖拽列表组件：只支持添加/删除配置项，无复选框"""
 
     _CONFIG_ITEM_HEIGHT = 44
+    selection_committed = Signal(object, float)
 
     def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
         self._permissions = None
@@ -929,7 +817,14 @@ class ConfigListWidget(BaseListWidget):
                 item.setFlags(flags)
 
     def _on_item_selected_to_service(self, item_id: str):
-        if not self.configs.select(item_id, self._permissions):
+        if item_id == self.configs.current:
+            return
+        started = monotonic()
+        if self.configs.select(item_id, self._permissions):
+            self.selection_committed.emit(
+                self.service_coordinator.tasks.target, started
+            )
+        else:
             self._select_config_by_id(self.configs.current)
             if self._permissions is None or self._permissions.can_select(item_id):
                 signalBus.info_bar_requested.emit(

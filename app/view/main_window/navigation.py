@@ -6,6 +6,7 @@ from qfluentwidgets import NavigationItemPosition
 
 from app.common.config import cfg
 from app.utils.logger import logger
+from app.widget.page_arrival import PageArrival
 
 
 class WindowNavigation(QObject):
@@ -17,6 +18,10 @@ class WindowNavigation(QObject):
         self.window = window
         self._select = select
         self._pages = {}
+        self._arrival = None
+        stack = window.stackedWidget
+        if hasattr(stack, "setAnimationEnabled"):
+            stack.setAnimationEnabled(False)
 
     def add(self, key, page, icon, text, **kwargs):
         if key in self._pages:
@@ -64,6 +69,10 @@ class WindowNavigation(QObject):
         if key == "last":
             key = cfg.get(cfg.last_active_page)
         self.open(key if key in self._startup_pages and key in self._pages else "home")
+        if self._arrival is None and hasattr(
+            self.window.stackedWidget, "setAnimationEnabled"
+        ):
+            self._arrival = PageArrival(self.window.stackedWidget)
 
     def remember(self):
         current = self.window.stackedWidget.currentWidget()

@@ -170,3 +170,64 @@ def test_switch_while_click_queued_cannot_retarget_the_home_button(editor):
     finally:
         controls.unbind()
         dispose(page)
+
+
+def test_shortcut_press_and_child_click_each_dispatch_only_once(editor):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    navigate, start = Mock(), Mock()
+    page = DashboardInterface(editor[0], open_task=navigate, start_task=start)
+    try:
+        page.resize(1100, 700)
+        page.show()
+        QApplication.processEvents()
+        button = page.actions.start_button
+        card = button.parentWidget()
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=QPoint(22, 55))
+        navigate.assert_called_once_with()
+        start.assert_not_called()
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        start.assert_called_once_with(editor[0].tasks.target)
+        navigate.assert_called_once_with()
+        QTest.mouseClick(card, Qt.MouseButton.RightButton, pos=QPoint(22, 55))
+        navigate.assert_called_once_with()
+    finally:
+        page.close()
+        dispose(page)
+
+
+def test_cover_text_contrast_includes_hover_and_final_composited_gradient(editor):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor
+
+    from app.view.dashboard_interface.surface import LiquidGlassHeroCard, hero_palette
+    from app.widget.visual import luminance
+
+    card = LiquidGlassHeroCard()
+    try:
+        card.resize(920, 210)
+        card.show()
+        QApplication.processEvents()
+        card._glow_pos = QPointF(0.15, 0.46)
+        card._hover.to(1, start=1)
+        for covers in [
+            ("#fefefe", "#fafafa", "#ffffff"),
+            ("#060409", "#343634", "#07171f"),
+            ("#172627", "#ffefc2", "#FFFFFF"),
+            ("#ff0066", "#dcffe1", "#23a2eb"),
+            ("#7e7e7e", "#918282", "#808080"),
+        ]:
+            ink, palette = hero_palette(tuple(map(QColor, covers)))
+            card.set_palette(*palette, QColor("#999999"))
+            image = card.grab().toImage()
+            ratio = image.devicePixelRatio()
+            text = luminance(ink)
+            for x in range(26, 894, 17):
+                for y in range(25, 185, 11):
+                    bg = luminance(image.pixelColor(round(x * ratio), round(y * ratio)))
+                    assert (max(bg, text) + 0.05) / (min(bg, text) + 0.05) >= 4.5
+        card.hide()
+        assert card._hover.value == 0
+    finally:
+        dispose(card)

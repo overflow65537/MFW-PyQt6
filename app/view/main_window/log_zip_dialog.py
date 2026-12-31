@@ -8,7 +8,6 @@ from qfluentwidgets import (
     BodyLabel,
     CheckBox,
     ComboBox,
-    MessageBoxBase,
     PrimaryPushButton,
     PushButton,
     ScrollArea,
@@ -17,6 +16,7 @@ from qfluentwidgets import (
 )
 
 from app.desktop.log_archive import LogZipOptions, LogZipPreview, TimeRangeValue
+from app.widget.dialogs import MessageBoxBase
 
 
 class LogZipDialog(MessageBoxBase):

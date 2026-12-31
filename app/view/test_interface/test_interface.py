@@ -2,10 +2,11 @@
 
 from PySide6.QtCore import Slot
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, PlainTextEdit, PrimaryPushButton
+from qfluentwidgets import PlainTextEdit
 
 from app.common.signal_bus import signalBus
 from app.presentation.task.logs import RuntimeLogBinding
+from app.widget.visual import PanelGroup, PrimaryAction, SectionTitle
 
 
 class TestInterface(QWidget):
@@ -35,15 +36,17 @@ class TestInterface(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
-        self.header = BodyLabel(self)
+        self.header = SectionTitle(self)
         self.header.setStyleSheet("font-weight: 600; font-size: 18px;")
         layout.addWidget(self.header)
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
-        self.switch_button = PrimaryPushButton(self.tr("Switch configuration"))
-        self.run_button = PrimaryPushButton(self.tr("Start"))
-        self.restart_button = PrimaryPushButton(self.tr("Restart task flow"))
-        self.replay_button = PrimaryPushButton(self.tr("Replay tutorial"))
+        self.switch_button = PrimaryAction(self.tr("Switch configuration"))
+        self.run_button = PrimaryAction(self.tr("Start"))
+        self.restart_button = PrimaryAction(self.tr("Restart task flow"))
+        self.replay_button = PrimaryAction(self.tr("Replay tutorial"))
+        self.switch_button.role = self.replay_button.role = "secondary"
+        self.restart_button.role = "restart"
         for button in (
             self.switch_button,
             self.run_button,
@@ -54,6 +57,7 @@ class TestInterface(QWidget):
         layout.addLayout(buttons)
 
         self.log_view = PlainTextEdit(self)
+        PanelGroup(self, {self.log_view: 5})
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(500)
         self.log_view.setPlaceholderText(self.tr("Runtime logs"))

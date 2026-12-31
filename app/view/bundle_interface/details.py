@@ -1,6 +1,6 @@
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, MessageBox, ScrollArea, TitleLabel
+from qfluentwidgets import BodyLabel, ScrollArea, TitleLabel
 
 from app.common.signal_bus import signalBus
 from app.desktop.bundles import BundleError
@@ -8,7 +8,9 @@ from app.utils.logger import logger
 from app.utils.markdown_helper import render_markdown
 from app.utils.release_notes import load_release_notes
 from app.utils.rich_text_helper import apply_rich_text_html, configure_rich_text_label
+from app.widget.dialogs import MessageBox
 from app.widget.notice_message import NoticeMessageBox
+from app.widget.visual import SECONDARY, TEXT
 
 
 class BundleDetailWidget(QWidget):
@@ -39,6 +41,7 @@ class BundleDetailWidget(QWidget):
         section_layout.setContentsMargins(0, 0, 0, 0)
 
         title = TitleLabel(self.tr("Description"), self)
+        title.setTextColor(*TEXT)
         section_layout.addWidget(title)
 
         description_text = (
@@ -47,6 +50,7 @@ class BundleDetailWidget(QWidget):
             or self.tr("No description available")
         )
         description_label = BodyLabel(self)
+        description_label.setTextColor(*SECONDARY)
         description_label.setWordWrap(True)
         apply_rich_text_html(description_label, render_markdown(description_text))
         section_layout.addWidget(description_label)
@@ -60,12 +64,14 @@ class BundleDetailWidget(QWidget):
         section_layout.setContentsMargins(0, 0, 0, 0)
 
         title = TitleLabel(self.tr("Contact"), self)
+        title.setTextColor(*TEXT)
         section_layout.addWidget(title)
 
         contact_text = self.interface_data.get("contact", "") or self.tr(
             "No contact information available"
         )
         contact_label = BodyLabel(self)
+        contact_label.setTextColor(*SECONDARY)
         contact_label.setWordWrap(True)
         apply_rich_text_html(contact_label, render_markdown(contact_text))
         section_layout.addWidget(contact_label)

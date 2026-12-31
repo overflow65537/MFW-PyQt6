@@ -82,12 +82,24 @@ def test_reverse_and_empty_results_preserve_current_candidates(
     search = api.device_search()
     widget = DeviceFinderWidget(search)
     widget.bind(api.binding, profile_for(a), "Saved")
+    widget.show()
+    qapp.processEvents()
+    button = widget.search_button
+    idle = button.accessibleName()
+    now = [100.0]
+    button.loading.clock = lambda: now[0]
     selected = []
     widget.selected.connect(lambda name, _: selected.append(name))
     widget.search_button.click()
     assert len(scheduled) == 1
+    assert button.accessibleName() != idle
+    assert not button.loading.showing
+    now[0] += 0.2
+    button.loading.refresh()
+    assert button.loading.showing and not button.grab().isNull()
     assert api.update_controller_selection(api.binding, b["name"])
     widget.bind(api.binding, profile_for(b), "Previously selected")
+    assert button.accessibleName() == idle and button.loading.started is None
     widget.search_button.click()
     assert len(scheduled) == 2
     scheduled[0].deliver({"stale": {}})
@@ -97,6 +109,7 @@ def test_reverse_and_empty_results_preserve_current_candidates(
     scheduled[1].deliver({"new": {"address": "good"}})
     qapp.processEvents()
     assert widget.search_button.isEnabled()
+    assert button.loading.started is None and not button.loading.delay.isActive()
     assert list(widget.device_mapping) == ["new"]
     assert not selected
     widget.search_button.click()

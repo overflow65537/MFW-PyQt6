@@ -394,3 +394,82 @@ def test_bundle_actions_are_inert_before_enable(editor, tmp_path, monkeypatch):
         assert repo.load_main_config() == before
     finally:
         dispose(page)
+
+
+def test_bundle_selection_and_progress_stay_local(catalog, editor):
+    from dataclasses import replace
+    from unittest.mock import PropertyMock
+
+    from app.desktop.contracts import (
+        UpdateKind,
+        UpdateProgress,
+        UpdateSource,
+        UpdateTarget,
+    )
+    from app.view.bundle_interface import BundleInterface
+
+    page = BundleInterface(editor[0])
+    page.resize(1170, 760)
+    page.show()
+    QApplication.processEvents()
+    try:
+        a, b = page.rows["A"], page.rows["B"]
+        for i in range(20):
+            page.list_widget.setCurrentRow(i % 2)
+            assert page.detail_card.key == page.model.current.key
+            assert (a.selection.goal, b.selection.goal) == (1 - i % 2, i % 2)
+        old = page.detail
+        page.list_widget.setCurrentRow(0)
+        assert old.isHidden() and page.detail_card.key == "A"
+        assert a.height() == b.height() == 64
+        buttons = (a.update_button, a.update_log_button, a.delete_button)
+        rects = [button.geometry() for button in buttons]
+        target = UpdateTarget(
+            "old",
+            UpdateSource.MANUAL,
+            UpdateKind.BUNDLE,
+            "A",
+            "A",
+            catalog.get("A").directory,
+            "",
+            "",
+        )
+        with patch.object(
+            type(editor[0].updates), "progress_snapshot", new_callable=PropertyMock
+        ) as snapshot:
+
+            def show(*states):
+                snapshot.return_value = states
+                editor[0].updates.changed.emit()
+                QApplication.processEvents()
+                assert page.rows["B"] is b and b.progress.goal == 0
+                assert b.version_label.text() == b.bundle_version
+                assert [button.geometry() for button in buttons] == rects
+
+            show(
+                UpdateProgress(
+                    replace(target, source=UpdateSource.CHECK),
+                    True,
+                    received=5,
+                    total=10,
+                )
+            )
+            assert a.progress.goal == 0 and a.delete_button.isEnabled()
+            show(UpdateProgress(target))
+            assert not a.delete_button.isEnabled() and a.update_button.isEnabled()
+            show(UpdateProgress(target, True, received=8, total=10))
+            assert a.progress.goal == 0.8 and a.version_label.text() == "80%"
+            show(UpdateProgress(target, True, cancelling=True))
+            assert not a.update_button.isEnabled() and a.progress.goal == 0
+            show(
+                UpdateProgress(
+                    replace(target, operation_id="new"), True, received=1, total=20
+                )
+            )
+            assert a.progress.value <= 0.05 and a.version_label.text() == "5%"
+            assert a.update_button.isEnabled()
+            show()
+            assert a.progress.value == 0 and a.version_label.text() == a.bundle_version
+            assert a.delete_button.isEnabled() and page.detail_card.key == "A"
+    finally:
+        dispose(page)

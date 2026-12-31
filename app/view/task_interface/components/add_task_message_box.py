@@ -2,7 +2,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEasingCurve, QEvent, QSignalBlocker, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QSignalBlocker, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -15,10 +15,8 @@ from qfluentwidgets import (
     CaptionLabel,
     ComboBox,
     FlowLayout,
-    InfoBar,
     InfoBarPosition,
     LineEdit,
-    MessageBoxBase,
     ScrollArea,
     SimpleCardWidget,
     StrongBodyLabel,
@@ -38,6 +36,7 @@ from app.utils.config_share import (
     decode_share_payload,
     validate_share_for_import,
 )
+from app.widget.dialogs import InfoBar, MessageBoxBase
 
 
 class BaseAddDialog(MessageBoxBase):
@@ -450,8 +449,7 @@ class AddTaskDialog(BaseAddDialog):
         flow_container.setStyleSheet(
             "QWidget#taskFlowContainer { background: transparent; }"
         )
-        flow_layout = FlowLayout(flow_container, needAni=True)
-        flow_layout.setAnimation(250, QEasingCurve.Type.OutQuad)
+        flow_layout = FlowLayout(flow_container, needAni=False)
         flow_layout.setContentsMargins(0, 2, 0, 0)
         flow_layout.setHorizontalSpacing(10)
         flow_layout.setVerticalSpacing(10)

@@ -2,16 +2,18 @@ from __future__ import annotations
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QVBoxLayout
-from qfluentwidgets import BodyLabel, SimpleCardWidget
+from qfluentwidgets import BodyLabel
 
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html
+from app.widget.visual import CAPTION, SECONDARY, TEXT, PanelCard
 
 
-class LatestRelease(SimpleCardWidget):
+class LatestRelease(PanelCard):
     def __init__(self, note, parent=None):
         super().__init__(parent)
         self.setObjectName("V5SystemCard")
+        self.setBorderRadius(8)
         self.setClickEnabled(False)
 
         box = QVBoxLayout(self)
@@ -22,6 +24,7 @@ class LatestRelease(SimpleCardWidget):
             QCoreApplication.translate("DashboardInterface", "Update Log"), self
         )
         header.setObjectName("V5SectionTitle")
+        header.setTextColor(*TEXT)
         box.addWidget(header)
 
         self.version = BodyLabel(self)
@@ -41,10 +44,12 @@ class LatestRelease(SimpleCardWidget):
         )
         self.hint.setObjectName("V5InfoKey")
         self.hint.setWordWrap(True)
+        self.hint.setTextColor(*CAPTION)
         box.addWidget(self.hint)
         self.render_note(note)
 
     def render_note(self, note):
+        self.version.setTextColor(*(TEXT if note else SECONDARY))
         self.content.setVisible(note is not None)
         self.hint.setVisible(note is not None)
         if note is None:
