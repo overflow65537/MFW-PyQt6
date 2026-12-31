@@ -39,7 +39,7 @@ MFW.exe --direct-run --force-restart --config-id c_08b08298fcf340d8a028ee6350312
 | 单项保存和切换配置 | [contracts.py](../app/desktop/contracts.py)、[Facade](../app/desktop/facade/)、[coordinator.py](../app/desktop/coordinator.py) | `EditorTarget` 包含配置 ID 和修订号。切回同一配置也要重新校验。准备编辑上下文后，在写锁内比较原索引。外部已改动时保留旧选择 |
 | 表单、资源和控制器 | [presentation/options](../app/presentation/options/)、[option_framework](../app/view/task_interface/components/option_framework/)、[FormEdits](../app/desktop/form_edits.py) | 控件只提交变动字段。Desktop 校验当前绑定、合并和保存，成功后发布快照 |
 | 监控和日志 | [监控](../app/view/monitor/)、[日志绑定](../app/presentation/task/logs.py)、[归档](../app/desktop/log_archive.py) | 切换时断开旧绑定，在新订阅上回放。预览只接收当前连接的帧和点击。归档工作线程接收独立数据 |
-| 资源包、更新和启动 | [bundles.py](../app/desktop/bundles.py)、[updates.py](../app/desktop/updates.py)、[startup.py](../app/desktop/startup.py)、[resource_migration.py](../app/desktop/resource_migration.py) | 页面按操作 ID 读取进度。队列、安装交接、资源重载、迁移恢复及启动去重归 Desktop |
+| 资源包、更新和启动 | [bundles.py](../app/desktop/bundles.py)、[updates.py](../app/desktop/updates.py)、[startup.py](../app/desktop/startup.py)、[resource_migration.py](../app/desktop/resource_migration.py) | 页面按操作 ID 读取进度。Desktop 管理队列、资源重载、迁移恢复和启动去重，单次更新由独立引擎处理 |
 | 计划任务和退出 | [schedule.py](../app/presentation/schedule.py)、[schedule_service.py](../app/desktop/schedule_service.py)、[lifetime.py](../app/desktop/lifetime.py) | 计划表单收集本地时间，系统后端管理注册。应用退出时统一等待后台操作，页面重建不停止任务 |
 
 需要组合状态、协调异步工作或过滤迟到回调时才引入 ViewModel。`app/presentation` 使用数据契约、桌面公开接口、Core 的无副作用数据工具和必要的 QtCore 类型。新增模块应同时通过[依赖检查](../tests/test_presentation_boundaries.py)与[视图信号检查](../tests/test_view_core_signal_guard.py)。
@@ -108,6 +108,17 @@ python tests/desktop_entry_probe.py
 ```
 
 修改文案要保留 `tr` 上下文或同步更新三份 [TS 文件](../app/i18n/)。运行 `python tools/lrelease.py`，如已编译过资源或要打包，再运行 `python tools/rcc_resources.py`。`python -m pytest -q tests/test_ui_translations.py` 会检查翻译、占位符和启动对话框。截图、循环、无 Qt 的 CLI 与发行包检查见[验收记录](ui_rewrite_validation.md)。
+
+## 更新模块
+
+[重构计划与验收矩阵](update_refactor_plan.md)列出了两种来源的检查、下载和安装规则。改动时先确认属于哪一层。
+
+- [请求快照](../app/desktop/update_request.py)在入队时读取配置。`force_github` 开启或目标无 RID 时跳过 Mirror，不读取 CDK。只有 GitHub 使用应用内配置的 HTTP 或 SOCKS5 代理。
+- [策略](../app/update/policy.py)和[引擎](../app/update/engine.py)不依赖 Qt。`check()` 查版本和 CDK 状态，不传递直链。`update()` 按本次凭据独立请求，Mirror 确认目标后只回退到同一 GitHub tag。
+- [下载](../app/update/downloader.py)和[归档预检](../app/update/archives.py)只处理本次暂存副本。原地安装由[热更新事务](../app/update/hotfix.py)负责，需要重启时由[安装交接](../app/utils/local_update.py)发布包和元数据。
+- [工作线程](../app/desktop/update_worker.py)只传递进度、结果和取消请求。[展示状态](../app/desktop/update_state.py)用凭据修订号和 RID 隔离 CDK 提示。页面不得用检查缓存跳过或启动下载。
+
+离线测试从 [HTTP 替身](../tests/update_http.py)注入响应，保留两套来源适配器和真实文件操作。[端到端用例](../tests/test_update_end_to_end.py)还覆盖工作线程、队列和编辑器重载。不要在测试或日志中放入真实 CDK、Token 和签名下载地址。
 
 ## 打包
 
