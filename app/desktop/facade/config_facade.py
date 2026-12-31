@@ -4,11 +4,11 @@ from typing import Any
 
 from app.core.config.repository import ConfigLoadError
 from app.core.item import ConfigItem
+from app.desktop.config_creation import config_template
 from app.desktop.config_service import ConfigService
 from app.desktop.contracts import ConfigTemplate, EditorTarget
 from app.desktop.facade._snapshot import snapshot
 from app.desktop.interface_manager import InterfaceManager
-from app.utils.version_policy import resource_version_from_interface
 
 
 class ConfigFacade:
@@ -51,24 +51,7 @@ class ConfigFacade:
             if not path:
                 return None
             data = InterfaceManager().preview_interface(path)
-            for section in ("resource", "controller"):
-                entries = data.get(section)
-                if (
-                    not isinstance(entries, list)
-                    or not entries
-                    or not entries[0].get("name")
-                ):
-                    return None
-            presets = []
-            for item in data.get("preset") or ():
-                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-                    continue
-                key = item["name"].strip()
-                if key:
-                    presets.append((key, str(item.get("label") or key)))
-            return ConfigTemplate(
-                bundle, path, resource_version_from_interface(data), tuple(presets)
-            )
+            return config_template(bundle, path, data, self._service.get_current_config())
         except (
             OSError,
             AttributeError,

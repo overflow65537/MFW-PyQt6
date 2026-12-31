@@ -7484,6 +7484,10 @@ You can copy the detailed stack trace below and report it to the developer.</sou
     <context>
         <name>ConfigService</name>
         <message>
+            <source>Could not restore the editor. Editing has been disabled. Restart the application.</source>
+            <translation>エディターを復元できなかったため、編集を無効にしました。アプリを再起動してください。</translation>
+        </message>
+        <message>
             <location filename="../desktop/config_service.py" line="309" />
             <source>An unused configuration file remains at {0}</source>
             <translation>未使用の設定ファイルが {0} に残っています</translation>

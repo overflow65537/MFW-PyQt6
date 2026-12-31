@@ -6,7 +6,7 @@ from app.common.constants import _RESOURCE_
 from app.desktop.signals import EditorSignals
 from app.desktop.config_service import ConfigService, JsonConfigRepository
 from app.desktop.option_service import OptionService
-from app.desktop.task_service import TaskService
+from app.desktop.coordinator import open_editor_services
 
 
 @pytest.fixture
@@ -25,8 +25,7 @@ def services(tmp_path):
     }
     bus = EditorSignals()
     repo = JsonConfigRepository(tmp_path / "main.json", tmp_path / "configs", interface)
-    configs = ConfigService(repo, bus)
-    tasks = TaskService(configs, bus, interface)
+    configs, tasks = open_editor_services(repo, bus)
     return configs, tasks, OptionService(tasks, bus)
 
 
