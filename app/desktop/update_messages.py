@@ -1,5 +1,6 @@
 """Render safe, structured update errors only after an operation is settled."""
 
+import os
 from dataclasses import replace
 
 from PySide6.QtCore import QCoreApplication
@@ -18,12 +19,49 @@ def _failure_message(error: UpdateFailure) -> str:
             "Update",
             "Configure a MirrorChyan CDK or a GitHub repository to download updates.",
         )
+    if error.problem == Problem.TAG_UNAVAILABLE:
+        return QCoreApplication.translate(
+            "Update", "GitHub does not have release {version}."
+        ).format(version=error.version)
+    if error.problem == Problem.NO_PACKAGE:
+        return QCoreApplication.translate(
+            "Update", "No compatible package for {version} on {source}."
+        ).format(
+            version=error.version,
+            source="MirrorChyan" if error.origin == "mirror" else "GitHub",
+        )
+    if error.problem == Problem.BAD_ARCHIVE:
+        return QCoreApplication.translate(
+            "Update", "The downloaded package is damaged or incomplete."
+        )
+    if error.problem == Problem.CHECKSUM:
+        return QCoreApplication.translate(
+            "Update", "The package checksum is missing or does not match."
+        )
+    if error.problem == Problem.BUSY:
+        return QCoreApplication.translate(
+            "Update",
+            "Resource bundle is in use. Stop tasks and previews before updating.",
+        )
+    if error.problem == Problem.DISK:
+        return QCoreApplication.translate(
+            "Update", "Could not read or write update files. {error}"
+        ).format(
+            error=os.strerror(error.errno) if error.errno else "",
+        )
     if error.category and error.origin:
         return update_network_message(error.origin.value, error.category)
     return QCoreApplication.translate("Update", "Failed to update")
 
 
 def describe(result: UpdateResult) -> UpdateResult:
+    if result.recovery:
+        return replace(
+            result,
+            message=QCoreApplication.translate(
+                "Update", "Recovery incomplete. Original files saved in {path}"
+            ).format(path=result.recovery),
+        )
     if not result.failures or result.outcome != UpdateOutcome.FAILED:
         return result
     return replace(

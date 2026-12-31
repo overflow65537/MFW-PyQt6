@@ -7,7 +7,8 @@ from update_http import OfflineHttp, github, mirror, package, response
 
 from app.common.config import cfg
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
-from app.utils.update import Update, crypto_manager
+from app.utils.crypto import crypto_manager
+from app.utils.update import Update
 
 
 @pytest.fixture
@@ -94,7 +95,6 @@ def test_check_fallback_uses_github_latest(scenario, reply):
     assert http.paths[-1].endswith("/releases/latest")
 
 
-@pytest.mark.xfail(strict=True, reason="阶段 4 无 CDK 时独立下载只查 GitHub")
 def test_download_without_cdk_starts_on_github(scenario):
     run, http, _ = scenario
     http.replies.append(github("v1"))
@@ -103,7 +103,6 @@ def test_download_without_cdk_starts_on_github(scenario):
     assert result.outcome is UpdateOutcome.CURRENT
 
 
-@pytest.mark.xfail(strict=True, reason="阶段 4 重置留空版本且只接受全量包")
 def test_reset_rejects_incremental_and_locks_tag(scenario):
     run, http, _ = scenario
     http.replies.extend(
@@ -118,7 +117,6 @@ def test_reset_rejects_incremental_and_locks_tag(scenario):
     assert result.outcome is UpdateOutcome.FAILED
 
 
-@pytest.mark.xfail(strict=True, reason="阶段 4 损坏包清理并按同一版本回退")
 def test_corrupt_download_keeps_trusted_tag(scenario, tmp_path):
     run, http, _ = scenario
     http.replies.extend([mirror(content=b"broken"), b"broken", response({}, 404)])

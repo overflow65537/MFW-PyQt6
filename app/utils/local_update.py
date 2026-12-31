@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import tarfile
@@ -15,7 +16,8 @@ from uuid import uuid4
 
 from app.core.config.locks import write_lock
 from app.utils.archive_seven import import_py7zr, path_readable_by_py7zr
-from app.utils.logger import logger
+
+logger = logging.getLogger(__name__)
 
 _METADATA = "update_metadata.json"
 

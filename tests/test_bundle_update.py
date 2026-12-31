@@ -5,12 +5,13 @@ import json
 import shutil
 import threading
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
 from core_case import CoreCase
+from update_http import OfflineHttp, github
 
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
@@ -109,6 +110,9 @@ def hotfix(tmp_path, monkeypatch, request):
         f.writestr("demo/assets/res/added", "new")
         f.writestr("demo/agent/new.py", "pass")
 
+    http = OfflineHttp(monkeypatch)
+    (bundle / "CFA_setting.json").write_text('{"update_flag": "1"}')
+
     def create():
         target = UpdateTarget(
             uuid4().hex,
@@ -121,22 +125,10 @@ def hotfix(tmp_path, monkeypatch, request):
             "v1",
         )
         updater = request.param(target, interface)
-        updater.latest_update_version = "v2"
-        updater.check_update = Mock(
-            return_value={
-                "url": "local",
-                "source": "github",
-                "update_type": "incremental",
-            }
-        )
-        updater.check_for_hotfix = Mock(return_value=True)
-
-        def download(_, directory, *_args, **_kwargs):
-            assert directory == tmp_path / "update/staging" / target.operation_id
-            return Path(shutil.copy2(archive, directory / "update.zip")), None
-
-        updater.download_file = Mock(side_effect=download)
-        updater.get_proxy_data = Mock(return_value=None)
+        http.replies.append(github("v2", "demo.zip"))
+        if target.kind == UpdateKind.PROJECT:
+            http.replies.append({"update_flag": "1"})
+        http.replies.append(archive.read_bytes())
         return updater
 
     return create, bundle
@@ -236,14 +228,9 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
     other.write_text("keep")
     updater = create()
     if outcome == UpdateOutcome.CANCELLED:
-        download = updater.download_file.side_effect
-
-        def cancel(*args, **kwargs):
-            result = download(*args, **kwargs)
-            updater.stop()
-            return result
-
-        updater.download_file.side_effect = cancel
+        updater.progress.connect(
+            lambda done, total: updater.stop() if done and done == total else None
+        )
     with patch(
         "app.utils.update.sync_interface_after_hotfix",
         return_value=outcome != UpdateOutcome.FAILED,

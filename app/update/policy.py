@@ -8,6 +8,7 @@ from packaging.version import InvalidVersion, Version
 from .models import (
     Origin,
     Problem,
+    Stage,
     UpdateFailure,
     UpdateQuery,
     UpdateRequest,
@@ -55,13 +56,18 @@ def _origins(query: UpdateQuery, mirror: bool) -> tuple[Origin, ...]:
 
 
 def can_fallback(failure: UpdateFailure) -> bool:
-    return failure.origin == Origin.MIRROR and failure.problem in {
-        Problem.NETWORK,
-        Problem.BAD_RESPONSE,
-        Problem.NO_PACKAGE,
-        Problem.BAD_ARCHIVE,
-        Problem.CHECKSUM,
-    }
+    return (
+        failure.origin == Origin.MIRROR
+        and failure.stage != Stage.INSTALL
+        and failure.problem
+        in {
+            Problem.NETWORK,
+            Problem.BAD_RESPONSE,
+            Problem.NO_PACKAGE,
+            Problem.BAD_ARCHIVE,
+            Problem.CHECKSUM,
+        }
+    )
 
 
 def is_current(local: str, remote: str) -> bool:

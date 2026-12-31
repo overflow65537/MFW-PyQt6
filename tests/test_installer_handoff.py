@@ -8,8 +8,10 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
+from update_http import OfflineHttp, github, mirror
 
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
+from app.update.models import UpdateQuery, UpdateRequest
 from app.utils import local_update
 from app.utils.local_update import (
     AttemptsExceeded,
@@ -93,7 +95,7 @@ def test_missing_destination_recovers_after_interrupted_rename(existing, monkeyp
 
 
 @pytest.mark.parametrize("source", ["local", "github", "mirror"])
-def test_external_reader_sees_a_matching_pair(existing, source):
+def test_external_reader_sees_a_matching_pair(existing, source, monkeypatch):
     destination, replacement = existing
     if source == "local":
         stage_local_update_package(replacement, version="v2")
@@ -108,14 +110,18 @@ def test_external_reader_sees_a_matching_pair(existing, source):
             "MFW",
             "v1",
         )
-        worker = Update(target, {})
-        worker.check_ui_update = Mock(return_value={"url": "offline", "source": source})
-
-        def download(_, directory, *args, **kwargs):
-            worker.latest_update_version = "v2"
-            return Path(shutil.copy2(replacement, directory / "update.zip")), None
-
-        worker.download_file = download
+        http = OfflineHttp(monkeypatch)
+        data = replacement.read_bytes()
+        query = UpdateQuery("MFW-PyQt6", "test/demo", os="win", arch="x86_64")
+        if source == "mirror":
+            http.replies.append(mirror(content=data))
+        else:
+            http.replies.append(github("v2", "MFW-PyQt6-win-x86_64-v2.zip"))
+        http.replies.append(data)
+        request = UpdateRequest(
+            target, query, cdk="dummy" if source == "mirror" else ""
+        )
+        worker = Update(target, {}, request=request)
         worker.run()
         assert worker.result.outcome == UpdateOutcome.RESTART
         assert worker.files_released

@@ -1,16 +1,21 @@
 """MirrorChyan metadata. CDK rejection takes precedence over attached version data."""
 
+import re
 from dataclasses import replace
 from urllib.parse import quote
 
+from app.update.assets import download_url
 from app.update.models import (
     CdkState,
     CdkStatus,
+    DownloadPlan,
     Origin,
     Problem,
     ReleaseInfo,
     Stage,
     UpdateFailure,
+    UpdateKind,
+    UpdateSource,
 )
 from app.update.transport import (
     HttpClient,
@@ -43,6 +48,46 @@ class Mirror:
     def check(self) -> ReleaseInfo:
         release, _ = self._latest(self.client.request.target.version)
         return release
+
+    def for_update(self) -> tuple[ReleaseInfo, dict]:
+        target = self.client.request.target
+        # The in-place bundle installer replaces entire pipelines. A delta could
+        # omit unchanged files in those directories, so request a full tree.
+        full = target.source == UpdateSource.RESET or target.kind == UpdateKind.BUNDLE
+        return self._latest("" if full else target.version)
+
+    def plan(self, release: ReleaseInfo, data: dict) -> DownloadPlan:
+        target = self.client.request.target
+        in_place = target.kind == UpdateKind.BUNDLE
+        kind = data.get("update_type")
+        url = download_url(data.get("url"))
+        if (
+            not url
+            or kind not in ("full", "incremental")
+            or (kind != "full" and (in_place or target.source == UpdateSource.RESET))
+        ):
+            raise UpdateError(
+                UpdateFailure(
+                    Origin.MIRROR,
+                    Stage.PACKAGE,
+                    Problem.NO_PACKAGE,
+                    version=release.version,
+                )
+            )
+        sha256 = data.get("sha256")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
+            raise UpdateError(
+                UpdateFailure(Origin.MIRROR, Stage.PACKAGE, Problem.CHECKSUM)
+            )
+        size = data.get("filesize")
+        return DownloadPlan(
+            release,
+            url,
+            in_place,
+            kind == "incremental",
+            sha256.lower(),
+            size if type(size) is int and size > 0 else None,
+        )
 
     def reject(self, code: int, http_status: int, stage: Stage) -> UpdateError:
         if self.client.request.cdk and code in _CDK_STATES:

@@ -7216,6 +7216,36 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <source>Configure a MirrorChyan CDK or a GitHub repository to download updates.</source>
             <translation>更新をダウンロードするには MirrorChyan CDK または GitHub リポジトリを設定してください。</translation>
         </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="23" />
+            <source>GitHub does not have release {version}.</source>
+            <translation>GitHub にリリース {version} がありません。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="25" />
+            <source>No compatible package for {version} on {source}.</source>
+            <translation>{source} にはこの環境に対応する {version} のパッケージがありません。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="29" />
+            <source>The downloaded package is damaged or incomplete.</source>
+            <translation>ダウンロードしたパッケージが破損しているか不完全です。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="31" />
+            <source>The package checksum is missing or does not match.</source>
+            <translation>パッケージのチェックサムがないか、一致しません。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="35" />
+            <source>Could not read or write update files. {error}</source>
+            <translation>更新ファイルの読み書きができません。{error}</translation>
+        </message>
+        <message>
+            <location filename="../utils/update.py" line="147" />
+            <source>Already up to date.</source>
+            <translation>すでに最新バージョンです。</translation>
+        </message>
     </context>
     <context>
         <name>WebhookNoticeType</name>

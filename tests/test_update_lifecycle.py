@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from PySide6.QtCore import QEvent, QObject
@@ -131,13 +131,14 @@ def test_real_worker_cancel_before_start_does_not_download(workers):
     service, _ = workers
     target = service.application(UpdateSource.MANUAL)
     worker = Update(target, {})
-    worker.check_update = Mock()
+    network = Mock()
     worker.stop()
     assert worker.result is None
-    worker.run()
+    with patch("requests.get", network):
+        worker.run()
     assert worker.result.outcome == UpdateOutcome.CANCELLED
     assert worker.files_released
-    worker.check_update.assert_not_called()
+    network.assert_not_called()
 
 
 def entries(tmp_path):
