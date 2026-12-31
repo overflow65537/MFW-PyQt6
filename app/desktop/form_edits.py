@@ -85,9 +85,11 @@ class FormEdits:
             ("resource", _RESOURCE_),
             ("controller", _CONTROLLER_),
         ):
-            return service.scoped_form(area), task.task_option.get(
-                area + "_options", {}
-            )
+            schema = service.scoped_form(area)
+            saved = task.task_option.get(area + "_options", {})
+            if area == "resource":
+                saved = {**{k: task.task_option[k] for k in schema if k in task.task_option}, **saved}
+            return schema, saved
         raise InvalidField
 
     def values(self, target, area="task", saved=None):

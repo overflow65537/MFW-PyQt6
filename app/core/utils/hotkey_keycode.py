@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import logging
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -224,12 +223,17 @@ def split_hotkey_combo(value: str) -> tuple[str, list[str]]:
 def hotkey_key_to_code(key_name: str, controller_type: str | None = None) -> int | None:
     """将按键名称映射为控制器支持的虚拟键码。"""
     normalized_type = str(controller_type or "").strip().lower()
-    if normalized_type == "linux":
+    # Both mobile bridges consume Android keycodes. Their native controllers
+    # perform the final mapping to supported hardware keys.
+    if normalized_type in ("ios", "harmonyos"):
+        normalized_type = "adb"
+    elif normalized_type == "linux":
         normalized_type = "wlroots"
-
-    key_map = HOTKEY_KEY_MAP.get(normalized_type)
-    if key_map is None and normalized_type != "macos":
-        key_map = HOTKEY_KEY_MAP["win32"]
+    elif normalized_type in ("browser", "win32childsession"):
+        normalized_type = "win32"
+    elif normalized_type in ("playcover", "gamepad", "custom"):
+        return None
+    key_map = HOTKEY_KEY_MAP.get(normalized_type, HOTKEY_KEY_MAP["win32"])
 
     normalized_key = str(key_name or "").strip().upper().replace(" ", "")
     normalized_key = _KEY_ALIASES.get(normalized_key, normalized_key)
@@ -237,14 +241,13 @@ def hotkey_key_to_code(key_name: str, controller_type: str | None = None) -> int
     if key_code is None:
         logger.warning(
             "未知热键按键，无法映射到虚拟键码"
-            f" | key_name={key_name}"
             f" | controller_type={controller_type or '(fallback: Win32)'}"
         )
     return key_code
 
 
 def resolve_controller_type(
-    interface: dict[str, Any], controller_name: str | None
+    interface: dict[str, Any], controller_name: str | None, settings: dict | None = None,
 ) -> str | None:
     """根据 PI controller.name 解析 controller.type。"""
     normalized_name = str(controller_name or "").strip().lower()
@@ -255,6 +258,12 @@ def resolve_controller_type(
             continue
         if str(controller.get("name", "")).strip().lower() == normalized_name:
             controller_type = str(controller.get("type", "")).strip()
+            if controller_type.lower() in ("linux", "wlroots"):
+                saved = (settings or {}).get(controller["name"], {})
+                default = controller.get("linux", {}).get("use_win32_vk_code")
+                use_vk = saved.get("use_win32_vk_code", default)
+                if str(use_vk).strip().lower() in ("1", "true", "yes", "on"):
+                    return "Win32"
             return controller_type or None
     return None
 

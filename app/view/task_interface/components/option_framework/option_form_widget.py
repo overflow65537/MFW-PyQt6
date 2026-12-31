@@ -9,6 +9,7 @@ from typing import Any
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from app.core.utils.option_values import input_payload, switch_key
 from app.desktop.contracts import FormField
 from app.utils.logger import logger
 from app.view.task_interface.components.option_framework.items import (
@@ -87,13 +88,7 @@ class OptionFormWidget(QWidget):
                 child.hide()
             item.children_wrapper.hide()
         if key in config:
-            value = config[key]
-            if isinstance(value, dict) and "value" in value:
-                item.set_value(value["value"])
-                if value.get("branches"):
-                    self._apply_children_config(item, value["branches"])
-            else:
-                item.set_value(value)
+            self._restore_value(item, config[key])
         if item.current_value is not None:
             if item.config_type in ("combobox", "switch"):
                 item._update_children_visibility(
@@ -102,12 +97,20 @@ class OptionFormWidget(QWidget):
             elif item.config_type == "checkbox":
                 item._update_children_for_checkbox(skip_animation=True)
 
+    def _restore_value(self, item, value):
+        if item.config.get("inputs") or item.config.get("hotkeys"):
+            item.set_value(input_payload(value, item.config))
+        elif isinstance(value, dict) and "value" in value:
+            item.set_value(value["value"])
+            if value.get("branches"):
+                self._apply_children_config(item, value["branches"])
+        else:
+            item.set_value(value)
+
     def _apply_children_config(
         self, option_item: "OptionItemBase", children_config: dict[str, Any]
     ):
         """按分支和子选项名恢复预加载的控件，避免隐藏项的默认值覆盖用户配置。"""
-        from app.core.utils.active_options import switch_key
-
         if not isinstance(children_config, dict):
             return
         for branch_value, branch_cfg in children_config.items():
@@ -121,15 +124,7 @@ class OptionFormWidget(QWidget):
                 child = option_item.child_options.get(key) if key is not None else None
                 if child is None or payload is None:
                     continue
-                if isinstance(payload, dict) and "value" in payload:
-                    child.set_value(payload["value"])
-                    if payload.get("branches"):
-                        self._apply_children_config(child, payload["branches"])
-                elif not isinstance(payload, dict) or child.config_type in (
-                    "input",
-                    "inputs",
-                ):
-                    child.set_value(payload)
+                self._restore_value(child, payload)
 
     def bind_fields(self, submit, *, area="task", items=None):
         """Bind after initial fill. Each signal reports only its own changed input."""

@@ -5,15 +5,19 @@ from __future__ import annotations
 import base64
 import json
 import zlib
-from copy import deepcopy
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-import jsonc
-
 from app.core.item import ConfigItem
-from app.core.run_rule import LEGACY_STATE_KEY, STATE_KEY
+from app.core.run_rule import LEGACY_STATE_KEY, STATE_KEY, normalize_run_rule_config
+from app.core.utils.option_secret import password_field_names
+from app.core.utils.option_values import (
+    input_payload,
+    option_names,
+    saved_branch,
+    selected_cases,
+    set_selection,
+)
 from app.utils.version_policy import resource_version_from_interface
 
 MAGIC = "MFWCFG1:"
@@ -40,51 +44,66 @@ class ConfigSharePayload:
     tasks: list[dict[str, Any]]
 
 
-def load_bundle_interface(bundle_path: str) -> dict[str, Any] | None:
-    """从 bundle 路径加载 interface.json(c)。"""
-    path = Path(bundle_path or "./")
-    if not path.is_absolute():
-        path = Path.cwd() / path
-
-    interface_path = None
-    for candidate in (path / "interface.jsonc", path / "interface.json"):
-        if candidate.exists():
-            interface_path = candidate
-            break
-    if interface_path is None:
-        return None
-
-    try:
-        with open(interface_path, "r", encoding="utf-8") as handle:
-            data = jsonc.load(handle)
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def resolve_bundle_resource_version(config_service, bundle_name: str) -> str:
-    """根据 bundle 名称解析 interface 版本号。"""
-    if not bundle_name:
-        return ""
-    try:
-        bundle_raw = config_service.get_bundle(bundle_name)
-    except FileNotFoundError:
-        return ""
-    path = str(bundle_raw.get("path", "./") or "./")
-    interface = load_bundle_interface(path)
-    return resource_version_from_interface(interface)
-
-
-def shareable_options(options: dict[str, Any]) -> dict[str, Any]:
-    """分享执行规则，成功记录仅属于本地任务实例。"""
+def _public_inputs(definition: dict, entry: Any) -> dict:
+    private = password_field_names(definition)
     return {
-        key: deepcopy(value)
-        for key, value in options.items()
-        if key not in (STATE_KEY, LEGACY_STATE_KEY)
+        key: value
+        for key, value in input_payload(entry, definition).items()
+        if key not in private and isinstance(value, (str, bool, int, float))
     }
 
 
-def extract_shareable_tasks(config: ConfigItem) -> list[dict[str, Any]]:
+def _public_group(names, saved: dict, definitions: dict) -> dict:
+    """Only declared data can travel, including values on inactive branches."""
+    result = {}
+    for name in option_names(names):
+        definition = definitions.get(name)
+        if name not in saved or not isinstance(definition, dict):
+            continue
+        entry = saved[name]
+        kind = str(definition.get("type", "select")).lower()
+        if kind in ("input", "hotkey"):
+            public = _public_inputs(definition, entry)
+            if public:
+                result[name] = {"value": public}
+            continue
+        if kind not in ("checkbox", "switch", "select"):
+            continue
+        value = entry.get("value", entry) if isinstance(entry, dict) else entry
+        choices = [case["name"] for case in selected_cases(definition, value)]
+        if kind != "checkbox" and not choices:
+            continue
+        node = {}
+        branches = entry.get("branches") if isinstance(entry, dict) else None
+        if isinstance(branches, dict):
+            for case in definition.get("cases", []):
+                key = saved_branch(branches, definition, case["name"])
+                group = branches.get(key)
+                if isinstance(group, dict):
+                    children = _public_group(case.get("option"), group, definitions)
+                    if children:
+                        node.setdefault("branches", {})[key] = children
+        set_selection(node, definition, choices if kind == "checkbox" else choices[0])
+        result[name] = node
+    return result
+
+
+def shareable_options(options: dict, *, interface: dict, task_name: str) -> dict:
+    """Apply the same privacy policy on export and when importing old share codes."""
+    task = next(
+        (t for t in interface.get("task", []) if t.get("name") == task_name), {}
+    )
+    public = _public_group(task.get("option"), options, interface.get("option", {}))
+    if "_speedrun_config" in options:
+        public["_speedrun_config"] = normalize_run_rule_config(
+            options["_speedrun_config"]
+        )
+    return public
+
+
+def extract_shareable_tasks(
+    config: ConfigItem, interface: dict
+) -> list[dict[str, Any]]:
     """从配置中提取可分享的任务列表（排除基础任务）。"""
     tasks: list[dict[str, Any]] = []
     for task in config.tasks:
@@ -93,7 +112,9 @@ def extract_shareable_tasks(config: ConfigItem) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {
             "name": task.name,
             "is_checked": task.is_checked,
-            "task_option": shareable_options(task.task_option),
+            "task_option": shareable_options(
+                task.task_option, interface=interface, task_name=task.name
+            ),
         }
         if task.task_source != "resource":
             entry["task_source"] = task.task_source
@@ -103,22 +124,17 @@ def extract_shareable_tasks(config: ConfigItem) -> list[dict[str, Any]]:
     return tasks
 
 
-def encode_config_tasks(
-    config: ConfigItem,
-    *,
-    bundle: str,
-    resource_version: str,
-) -> str:
+def encode_config_tasks(config: ConfigItem, *, interface: dict) -> str:
     """将配置中的任务序列化为可分享的压缩编码字符串。"""
-    bundle_name = (bundle or "").strip()
+    bundle_name = (config.bundle or "").strip()
     if not bundle_name:
         raise ConfigShareError("missing bundle")
 
-    tasks = extract_shareable_tasks(config)
+    tasks = extract_shareable_tasks(config, interface)
     payload = {
         "v": FORMAT_VERSION,
         "bundle": bundle_name,
-        "resource_version": str(resource_version or ""),
+        "resource_version": resource_version_from_interface(interface),
         "tasks": tasks,
     }
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -144,7 +160,11 @@ def _normalize_tasks(tasks: Any) -> list[dict[str, Any]]:
         item: dict[str, Any] = {
             "name": name.strip(),
             "is_checked": bool(entry.get("is_checked", True)),
-            "task_option": shareable_options(task_option),
+            "task_option": {
+                key: value
+                for key, value in task_option.items()
+                if key not in (STATE_KEY, LEGACY_STATE_KEY)
+            },
         }
         task_source = entry.get("task_source")
         if isinstance(task_source, str) and task_source.strip():

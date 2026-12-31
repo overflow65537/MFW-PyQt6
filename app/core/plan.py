@@ -22,10 +22,9 @@ from app.core.utils.option_checkbox import collect_checkbox_violations
 from app.core.utils.option_secret import mask_option_tree
 from app.core.utils.pipeline_helper import (
     _deep_merge_dict,
-    get_controller_option_pipeline_override,
-    get_pipeline_override_from_task_option,
+    merge_overrides,
 )
-from app.core.utils.task_options import sync_task_options, with_option_defaults
+from app.core.utils.task_options import sync_task_options
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,32 +121,23 @@ def _check(options: dict, interface: dict) -> None:
         )
 
 
-def _base_override(resolver: OptionResolver, controller: dict, resource: dict) -> dict:
+def _base_override(
+    resolver: OptionResolver, controller: dict, resource: dict, keymap: str | None
+) -> dict:
     interface = resolver.interface
     settings = resolver.settings(resource.get("setting_options", {}))
-    values = resolver.for_scope("resource", resource.get("resource_options", {}))
+    # Legacy resource values may still be at the root, until the first edit.
+    values = resolver.for_scope("resource", {**resource, **resource.get("resource_options", {})})
     control = resolver.for_scope("controller", controller.get("controller_options", {}))
+    merged = {}
     for options in (settings, values, control):
         _check(options, interface)
-    merged = get_pipeline_override_from_task_option(
-        interface,
-        {"resource_options": values},
-        _RESOURCE_,
-        settings,
-        controller_type=resolve_controller_type(interface, resolver.controller),
-    )
-    _deep_merge_dict(
-        merged,
-        get_controller_option_pipeline_override(
-            interface,
-            {"controller_type": resolver.controller, "controller_options": control},
-        ),
-    )
+        merge_overrides(merged, interface.get("option", {}), options, keymap)
     return merged
 
 
 def compile_task(
-    task: TaskItem, resolver: OptionResolver, defaults: dict
+    task: TaskItem, resolver: OptionResolver, defaults: dict, keymap: str | None
 ) -> PreparedTask:
     """One implementation for both preview and execution, including nested options."""
     if task.is_builtin_task():
@@ -162,17 +152,7 @@ def compile_task(
     override = definition.get("pipeline_override")
     if isinstance(override, dict):
         _deep_merge_dict(merged, override)
-    _deep_merge_dict(
-        merged,
-        get_pipeline_override_from_task_option(
-            resolver.interface,
-            options,
-            task.item_id,
-            controller_type=resolve_controller_type(
-                resolver.interface, resolver.controller
-            ),
-        ),
-    )
+    merge_overrides(merged, resolver.interface.get("option", {}), options, keymap)
     saved = task.task_option.get("_speedrun_config")
     rule = rule_config(definition.get("speedrun"), saved)
     migrate_task_state(task.task_option, saved)
@@ -187,16 +167,13 @@ def _pretasks(resolver: OptionResolver, saved: dict):
         exe = str(item.get("exec") or "").strip()
         if not exe:
             continue
-        entry = values[index] if index < len(values) else {}
+        entry = values[index] if index < len(values) and isinstance(values[index], dict) else {}
+        if not entry.get("enabled", True):
+            continue
         names = item.get("option")
         options = None
         if names:
-            if isinstance(names, str):
-                names = [names]
-            saved_options = with_option_defaults(
-                names, entry.get("options", {}), resolver.interface.get("option", {})
-            )
-            options = resolver.resolve(names, saved_options)
+            options = resolver.effective(names, entry.get("options", {}))
             _check(options, resolver.interface)
         args = item.get("args")
         yield PreTask(
@@ -230,7 +207,8 @@ def build_plan(
     resolver = OptionResolver(
         interface, device.controller["name"], device.resource["name"]
     )
-    overrides = _base_override(resolver, device.settings, by_id[_RESOURCE_].task_option)
+    keymap = resolve_controller_type(interface, resolver.controller, device.settings)
+    overrides = _base_override(resolver, device.settings, by_id[_RESOURCE_].task_option, keymap)
     pre = tuple(_pretasks(resolver, by_id[_PRETASK_].task_option))
     warnings = []
     start = mode.start_from
@@ -251,7 +229,7 @@ def build_plan(
         if task.is_base_task() or (mode.task_id and task.item_id != mode.task_id):
             continue
         if task.is_checked and not task.is_hidden:
-            selected.append(compile_task(task, resolver, overrides))
+            selected.append(compile_task(task, resolver, overrides, keymap))
 
     raw = interface.get("agent") or []
     agents = [raw] if isinstance(raw, dict) else raw

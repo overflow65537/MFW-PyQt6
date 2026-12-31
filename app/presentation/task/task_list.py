@@ -8,9 +8,9 @@ from app.core.utils.active_options import (
     OptionResolver,
     is_applicable,
     selection_name,
-    switch_key,
 )
 from app.core.utils.option_secret import mask_secret_text, password_field_names
+from app.core.utils.option_values import switch_key
 from app.desktop.contracts import EditorTarget
 
 

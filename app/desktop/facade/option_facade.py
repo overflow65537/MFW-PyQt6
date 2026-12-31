@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.common.constants import _CONTROLLER_, _RESOURCE_
+from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_
 from app.core.item import TaskItem
 from app.desktop.contracts import FormField, FormTarget
 from app.desktop.controller_fields import (
@@ -189,6 +189,13 @@ class OptionFacade:
 
     def scoped_form(self, area: str) -> dict:
         return snapshot(self._service.scoped_form(area))
+
+    def set_pretask_enabled(self, target: FormTarget, index: int, enabled: bool) -> bool:
+        if target.task_id != _PRETASK_:
+            return False
+        return self._edits.command(
+            target, "PreTask", self._service.set_pretask_enabled, index, enabled
+        )
 
     def pretask_form(self):
         return snapshot(self._service.pretask_form())

@@ -3438,6 +3438,17 @@ interface.name 字段可能与 multi_config.json 中的包键不匹配。请检�
         </message>
     </context>
     <context>
+        <name>PIOptionInput</name>
+        <message>
+            <source>Select Folder</source>
+            <translation>选择文件夹</translation>
+        </message>
+        <message>
+            <source>All Files (*)</source>
+            <translation>所有文件 (*)</translation>
+        </message>
+    </context>
+    <context>
         <name>PathLineEdit</name>
         <message>
             <location filename="../widget/path_line_edit.py" line="60" />

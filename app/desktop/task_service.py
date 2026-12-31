@@ -2,24 +2,18 @@ from collections import defaultdict, deque
 from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
-from app.utils.logger import logger
+from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
 from app.core.builtin_i18n_defaults import DEFAULT_BUILTIN_TRANSLATIONS
-from app.core.config.repository import merge_edits
-from app.desktop.config_service import ConfigService
-from app.core.service.i18n_service import I18nService
-from app.core.utils.active_options import OptionResolver, selection_name, switch_key
-from app.core.utils.task_options import build_option_defaults, option_paths, sync_task_options
-from app.core.item import ConfigItem, TaskItem
-from app.core.plan import build_plan, refresh_visibility, rule_config
-from app.core.model import CoreError, RunMode
-from app.desktop.signals import EditorSignals
-from app.desktop.contracts import EditorTarget
 from app.core.builtin_task_loader import (
-    build_effective_interface,
     TASK_SOURCE_BUILTIN,
     BuiltinTaskDefinition,
     BuiltinTaskLoader,
+    build_effective_interface,
 )
+from app.core.config.repository import merge_edits
+from app.core.item import ConfigItem, TaskItem
+from app.core.model import CoreError, RunMode
+from app.core.plan import build_plan, refresh_visibility, rule_config
 from app.core.run_rule import (
     LEGACY_STATE_KEY,
     STATE_KEY,
@@ -27,7 +21,19 @@ from app.core.run_rule import (
     migrate_task_state,
     normalize_run_rule_config,
 )
-from app.common.constants import _PRETASK_, _RESOURCE_, _CONTROLLER_, POST_ACTION
+from app.core.service.i18n_service import I18nService
+from app.core.utils.active_options import OptionResolver, selection_name
+from app.core.utils.option_presets import apply_pretask_preset, preset_options
+from app.core.utils.option_secret import encrypt_option_tree, password_field_names
+from app.core.utils.task_options import (
+    build_option_defaults,
+    option_paths,
+    sync_task_options,
+)
+from app.desktop.config_service import ConfigService
+from app.desktop.contracts import EditorTarget
+from app.desktop.signals import EditorSignals
+from app.utils.logger import logger
 
 
 class TaskService:
@@ -119,6 +125,15 @@ class TaskService:
         if not config.interface_task_list_materialized:
             self._append_default_tasks(config, self.interface)
             changed = True
+        # Older clients may have saved cleartext before a field became a password.
+        # Do this on the editor's own document, never when compiling a preview.
+        definitions = self.interface.get("option", {})
+        if any(password_field_names(spec) for spec in definitions.values()):
+            for task in config.tasks:
+                sealed = encrypt_option_tree(task.task_option, definitions)
+                if sealed != task.task_option:
+                    task.task_option = sealed
+                    changed = True
         if changed and not self.config_service.update_config(config_id, config):
             logger.warning("保存任务配置失败: %s", config_id)
             return False
@@ -173,6 +188,11 @@ class TaskService:
             self._append_default_tasks(config, interface)
             return
 
+        if shared_tasks is None:
+            apply_pretask_preset(config.tasks[0].task_option, preset or {}, interface)
+        elif not any(t.get("builtin") for t in interface.get("task", ())):
+            interface = self.build_effective_interface(interface, self.builtin_task_loader)
+
         definitions = {
             t["name"]: t for t in interface.get("task", [])
             if isinstance(t, dict) and t.get("name")
@@ -193,7 +213,8 @@ class TaskService:
             source = (entry.get("task_source") or "resource") if shared else "resource"
             builtin_key = (entry.get("builtin_key") or "") if shared else ""
             if source == TASK_SOURCE_BUILTIN:
-                if not builtin_key or not self.builtin_task_loader.get_by_key(builtin_key):
+                builtin = self.builtin_task_loader.get_by_key(builtin_key)
+                if not builtin or builtin.name != name:
                     logger.warning("跳过未知内置任务: %s", builtin_key)
                     continue
             elif not definition:
@@ -201,7 +222,9 @@ class TaskService:
                 continue
             if shared:
                 raw = entry.get("task_option")
-                values = shareable_options(raw) if isinstance(raw, dict) else {}
+                values = shareable_options(
+                    raw, interface=interface, task_name=name
+                ) if isinstance(raw, dict) else {}
             else:
                 values = self.gen_single_task_default_option(definition, interface)
             task = TaskItem(
@@ -213,7 +236,9 @@ class TaskService:
                 builtin_key=builtin_key,
             )
             if not shared and isinstance(entry.get("option"), dict):
-                self._apply_preset_option(task, entry["option"], interface.get("option", {}))
+                task.task_option = preset_options(
+                    definition, values, entry["option"], interface.get("option", {})
+                )
             additions.append(task)
         if shared_tasks is not None:
             sync_task_options(additions, interface)
@@ -244,256 +269,57 @@ class TaskService:
             return False
         return self._initialize_current(shared_tasks=shared_tasks)
 
-    def apply_preset(self, preset: Dict[str, Any]) -> bool:
-        """在已有任务列表上按 preset 的 ``task`` 顺序应用勾选与选项。
-
-        对每条非基础任务，按 preset 中**同名任务的出现顺序**依次消费一行预设；
-        preset 中某名多于当前配置里该名的行数时，在「完成后」前**插入**新任务行。
-        既不在 preset 中出现、且已无待消费预设行的任务会被取消勾选。
-        若希望配置中**仅含** preset 列出的任务，请用 ``init_config_from_preset``。
-
-        Args:
-            preset: 预设配置字典，包含 name, task 等字段。
-                preset["task"] 是一个列表，每个元素包含:
-                - name: 对应 interface task 的 name
-                - enabled: 可选，是否勾选（默认 True）
-                - option: 可选，该任务各配置项的预设值
-
-        Returns:
-            是否成功应用预设
-        """
-        if not preset or not isinstance(preset, dict):
+    def apply_preset(self, preset: dict) -> bool:
+        """Keep existing row identities, matching repeated names in occurrence order."""
+        if not isinstance(preset, dict) or not preset or not isinstance(preset.get("task", []), list):
             return False
-
-        preset_tasks = preset.get("task", [])
-        if not isinstance(preset_tasks, list):
-            return False
-
         config_id = self.config_service.current_config_id
-        if not config_id:
-            return False
-        config = self.config_service.get_config(config_id)
+        config = self.config_service.get_config(config_id) if config_id else None
         if not config:
             return False
 
-        queues: Dict[str, deque] = defaultdict(deque)
-        for pt in preset_tasks:
-            if not isinstance(pt, dict):
-                continue
-            raw = pt.get("name")
-            if not isinstance(raw, str) or not raw.strip():
-                continue
-            queues[raw.strip()].append(pt)
+        existing = defaultdict(deque)
+        for task in config.tasks:
+            if task.item_id == _PRETASK_:
+                apply_pretask_preset(task.task_option, preset, self.interface)
+            elif not task.is_base_task():
+                task.is_checked = False
+                existing[task.name].append(task)
 
-        interface_by_name: Dict[str, Dict[str, Any]] = {
-            t["name"]: t
-            for t in self.interface.get("task", [])
-            if isinstance(t, dict) and isinstance(t.get("name"), str)
-        }
-        interface_options = self.interface.get("option", {}) if self.interface else {}
-
-        for task in list(config.tasks):
-            if task.is_base_task():
+        definitions = {task["name"]: task for task in self.interface.get("task", [])}
+        additions = []
+        for row in preset.get("task", []):
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str):
                 continue
-            q = queues.get(task.name)
-            if q:
-                pt = q.popleft()
-                task.is_checked = bool(pt.get("enabled", True))
-                preset_option = pt.get("option")
-                if isinstance(preset_option, dict) and isinstance(task.task_option, dict):
-                    self._apply_preset_option(task, preset_option, interface_options)
+            name = row["name"].strip()
+            definition = definitions.get(name)
+            if not definition:
+                continue
+            if existing[name]:
+                task = existing[name].popleft()
             else:
-                if task.is_checked:
-                    task.is_checked = False
-
-        for name, q in list(queues.items()):
-            while q:
-                pt = q.popleft()
-                task_def = interface_by_name.get(name)
-                if not task_def:
-                    logger.warning(
-                        "apply_preset: preset 中多余行引用了 interface 中不存在的任务: %s",
-                        name,
-                    )
-                    continue
-                new_task = TaskItem(
+                task = TaskItem(
                     name=name,
                     item_id=TaskItem.generate_id(),
-                    is_checked=bool(pt.get("enabled", True)),
-                    task_option=self.gen_single_task_default_option(task_def),
+                    is_checked=True,
+                    task_option=self.gen_single_task_default_option(definition),
                 )
-                preset_option = pt.get("option")
-                if isinstance(preset_option, dict) and isinstance(new_task.task_option, dict):
-                    self._apply_preset_option(new_task, preset_option, interface_options)
-                insert_at = next(
-                    (
-                        i
-                        for i, t in enumerate(config.tasks)
-                        if t.is_base_task() and t.item_id == POST_ACTION
-                    ),
-                    len(config.tasks),
+                additions.append(task)
+            task.is_checked = bool(row.get("enabled", True))
+            if isinstance(row.get("option"), dict):
+                task.task_option = preset_options(
+                    definition, task.task_option, row["option"], self.interface.get("option", {})
                 )
-                config.tasks.insert(insert_at, new_task)
 
-        ok = self.config_service.update_config(config_id, config)
-        if ok:
-            self._set_current_tasks(config.tasks)
-        return bool(ok)
-
-    def _apply_preset_option(
-        self,
-        task: TaskItem,
-        preset_option: Dict[str, Any],
-        interface_options: Dict[str, Any],
-    ) -> None:
-        """将预设的选项值应用到任务的 task_option 中。
-
-        preset_option 的格式:
-            键: 对应 interface option 中的键名
-            值: 取决于 option.type:
-                - select/switch: string (case.name)
-                - checkbox: string[] (case.name 数组)
-                - input/hotkey: record<string, string> (字段 name → 值)
-
-        Args:
-            task: 要修改的任务
-            preset_option: 预设的选项值
-            interface_options: interface 中定义的所有选项模板
-        """
-        if not isinstance(task.task_option, dict):
-            task.task_option = {}
-
-        for option_key, preset_value in preset_option.items():
-            if option_key not in task.task_option:
-                # 该选项在当前任务中不存在，跳过
-                continue
-
-            option_template = interface_options.get(option_key, {})
-            option_type = (option_template.get("type") or "select").lower()
-
-            current_option = task.task_option[option_key]
-            if not isinstance(current_option, dict):
-                current_option = {}
-                task.task_option[option_key] = current_option
-
-            if option_type == "checkbox":
-                # checkbox 类型：preset_value 应为 string[]（case.name 数组）
-                if isinstance(preset_value, list):
-                    from app.core.utils.option_checkbox import clamp_checkbox_selection
-
-                    clamped = clamp_checkbox_selection(preset_value, option_template)
-                    current_option["value"] = list(clamped)
-                    # 更新 children 的 hidden 状态
-                    self._update_children_visibility_checkbox(
-                        current_option, clamped, option_template
-                    )
-            elif option_type in ("select", "switch"):
-                # select/switch：规范为 case.name 字符串；兼容 JSON 中的数字/布尔
-                scalar: str | None = None
-                if isinstance(preset_value, str):
-                    scalar = preset_value
-                elif isinstance(preset_value, (int, float, bool)):
-                    scalar = str(preset_value)
-                if scalar is not None:
-                    current_option["value"] = scalar
-                    self._update_children_visibility_select(
-                        current_option, scalar, option_template
-                    )
-            elif option_type in ("input", "hotkey"):
-                # input/hotkey 类型：preset_value 应为 record<string, string>
-                if isinstance(preset_value, dict):
-                    from app.core.utils.option_secret import (
-                        strip_password_fields_from_preset,
-                    )
-
-                    safe_preset = (
-                        strip_password_fields_from_preset(option_template, preset_value)
-                        if option_type == "input"
-                        else preset_value
-                    )
-                    if not isinstance(safe_preset, dict):
-                        continue
-                    if not isinstance(current_option.get("value"), dict):
-                        current_option["value"] = {}
-                    current_option["value"].update(safe_preset)
-
-    def _update_children_visibility_select(
-        self,
-        option_data: Dict[str, Any],
-        selected_case_name: str,
-        option_template: Dict[str, Any],
-    ) -> None:
-        """更新 select/switch 类型选项的子选项可见性。"""
-        branches = option_data.get("branches")
-        if not isinstance(branches, dict):
-            return
-
-        cases = option_template.get("cases", [])
-        for case in cases:
-            case_name = case.get("name", "")
-            option_values = case.get("option")
-            if not option_values:
-                continue
-
-            if isinstance(option_values, str):
-                child_keys = [option_values]
-            elif isinstance(option_values, list):
-                child_keys = [v for v in option_values if isinstance(v, str)]
-            else:
-                continue
-
-            grouped_children = branches.get(case_name)
-            if not isinstance(grouped_children, dict):
-                continue
-            for child_option_key in child_keys:
-                nested_value = grouped_children.get(child_option_key)
-                if not isinstance(nested_value, dict):
-                    continue
-                if case_name == selected_case_name or (
-                    str(option_template.get("type", "")).lower() == "switch"
-                    and switch_key(case_name) == switch_key(selected_case_name)
-                ):
-                    nested_value.pop("hidden", None)
-                else:
-                    nested_value["hidden"] = True
-
-    def _update_children_visibility_checkbox(
-        self,
-        option_data: Dict[str, Any],
-        selected_case_names: List[str],
-        option_template: Dict[str, Any],
-    ) -> None:
-        """更新 checkbox 类型选项的子选项可见性。"""
-        branches = option_data.get("branches")
-        if not isinstance(branches, dict):
-            return
-
-        selected_set = set(selected_case_names)
-        cases = option_template.get("cases", [])
-        for case in cases:
-            case_name = case.get("name", "")
-            option_values = case.get("option")
-            if not option_values:
-                continue
-
-            if isinstance(option_values, str):
-                child_keys = [option_values]
-            elif isinstance(option_values, list):
-                child_keys = [v for v in option_values if isinstance(v, str)]
-            else:
-                continue
-
-            grouped_children = branches.get(case_name)
-            if not isinstance(grouped_children, dict):
-                continue
-            for child_option_key in child_keys:
-                nested_value = grouped_children.get(child_option_key)
-                if not isinstance(nested_value, dict):
-                    continue
-                if case_name in selected_set:
-                    nested_value.pop("hidden", None)
-                else:
-                    nested_value["hidden"] = True
+        before_post = next(
+            (i for i, task in enumerate(config.tasks) if task.item_id == POST_ACTION),
+            len(config.tasks),
+        )
+        config.tasks[before_post:before_post] = additions
+        if not self.config_service.update_config(config_id, config):
+            return False
+        self.publish_config(config)
+        return True
 
     def reload_interface(self, interface: Dict[str, Any]):
         """刷新 interface 数据，用于热更新后同步"""

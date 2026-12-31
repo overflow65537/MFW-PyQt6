@@ -8,6 +8,7 @@ from PySide6.QtCore import QSignalBlocker
 from qfluentwidgets import ComboBox
 
 from app.utils.logger import logger
+
 from .base import OptionItemBase, TooltipComboBox
 
 
@@ -58,12 +59,9 @@ class ComboBoxOptionItem(OptionItemBase):
             self.control_widget.addItem(
                 label,
                 icon_to_use,
-                None,
+                name,
                 option_description,
             )
-
-            self._option_map[label] = name
-            self._reverse_option_map[name] = label
 
         self.main_option_layout.addWidget(self.control_widget)
 
@@ -71,20 +69,17 @@ class ComboBoxOptionItem(OptionItemBase):
         self._preload_child_options()
 
         # 连接信号（在预创建子选项后）
-        self.control_widget.currentTextChanged.connect(self._on_combobox_changed)
+        self.control_widget.currentIndexChanged.connect(self._on_combobox_changed)
 
     def init_config(self):
         """初始化配置值"""
-        if isinstance(self.control_widget, ComboBox):
-            current_label = self.control_widget.currentText()
-            self.current_value = self._option_map.get(current_label, current_label)
-            # 触发初始子选项显示（跳过动画）
-            self._update_children_visibility(self.current_value, skip_animation=True)
+        if self.control_widget.count():
+            self.set_value(self.config.get("default_case", self.control_widget.itemData(0)))
 
-    def _on_combobox_changed(self, label: str):
-        """下拉框值改变处理"""
-        # 获取实际值（name）
-        actual_value = self._option_map.get(label, label)
+    def _on_combobox_changed(self, index: int):
+        if index < 0:
+            return
+        actual_value = self.control_widget.itemData(index)
         self.current_value = actual_value
 
         # 处理子选项显示/隐藏
@@ -108,11 +103,9 @@ class ComboBoxOptionItem(OptionItemBase):
             logger.warning("combobox 值类型不正确: %s", type(value).__name__)
             return
 
-        # 尝试从反向映射获取 label
-        label = self._reverse_option_map.get(str(value), str(value))
         if isinstance(self.control_widget, ComboBox):
             combobox = self.control_widget
-            index = combobox.findText(label)
+            index = combobox.findData(str(value))
             if index >= 0:
                 with QSignalBlocker(combobox):
                     combobox.setCurrentIndex(index)

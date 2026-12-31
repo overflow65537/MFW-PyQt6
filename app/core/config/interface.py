@@ -3,17 +3,17 @@
 import logging
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 import jsonc
 
+from app.core.service.i18n_service import I18nService
 from hotfix_extract import (
     CFA_SETTING_FILENAME,
     LEGACY_UPDATE_FLAG_FILENAME,
     apply_cfa_embedded_to_interface,
     read_cfa_setting,
 )
-from app.core.service.i18n_service import I18nService
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def interface_path(bundle: Path) -> Path:
 class InterfaceDocument:
     _file_text_fields = {"contact", "license", "welcome", "description"}
 
-    def __init__(self, path: Path | str, language: str = "zh_cn"):
+    def __init__(self, path: Path | str, language: str = "zh_cn", *, strict_imports: bool = False):
         self._interface_path = interface_path(Path(path).resolve())
         self._interface_dir = self._interface_path.parent
         self._current_language = language
@@ -46,7 +46,7 @@ class InterfaceDocument:
         apply_cfa_embedded_to_interface(
             self._original_interface, self._resolve_cfa_bundle_path()
         )
-        self._resolve_imports()
+        self._resolve_imports(strict_imports)
         self._load_translations()
         self._translate_interface()
 
@@ -103,6 +103,8 @@ class InterfaceDocument:
         if isinstance(data, dict):
             # 递归翻译字典中的每个固定值
             for key, value in data.items():
+                if key == "pipeline_override":
+                    continue
                 # 特殊处理 label, icon, description, title, welcome, contact, "doc", "pattern_msg"等需要翻译的字段
                 if key in (
                     "label",
@@ -134,6 +136,8 @@ class InterfaceDocument:
         """
         if isinstance(data, dict):
             for key, value in data.items():
+                if key == "pipeline_override":
+                    continue
                 if key in self._file_text_fields and isinstance(value, str):
                     data[key] = self._try_load_text_from_path(value)
                 else:
@@ -183,20 +187,6 @@ class InterfaceDocument:
                 return f.read()
         except (OSError, UnicodeDecodeError):
             return value
-
-    def _deep_merge_option(
-        self, base: Dict[str, Any], override: Dict[str, Any]
-    ) -> None:
-        """
-        将 override 深度合并到 base（仅合并 option 结构：同键为 dict 则递归，否则 override 覆盖）。
-        """
-        for key, ov_val in override.items():
-            if key not in base:
-                base[key] = deepcopy(ov_val)
-            elif isinstance(base[key], dict) and isinstance(ov_val, dict):
-                self._deep_merge_option(base[key], ov_val)
-            else:
-                base[key] = deepcopy(ov_val)
 
     def _resolve_cfa_bundle_path(self) -> Path:
         """解析 CFA_setting.json 所在资源包根目录（interface 目录或其上级）。"""
@@ -275,13 +265,43 @@ class InterfaceDocument:
         self._original_interface["setting"] = sections
         self._original_interface.pop("global_option", None)
 
-    def _resolve_imports(self) -> None:
+    @staticmethod
+    def _check_fragment(data: dict) -> None:
+        """Sharing must have complete declarations, including imported input fields."""
+        options = data.get("option", {})
+        if not isinstance(options, dict) or not all(isinstance(v, dict) for v in options.values()):
+            raise ValueError("Invalid Interface option declarations")
+        for definition in options.values():
+            for key in ("inputs", "hotkeys", "cases"):
+                fields = definition.get(key, [])
+                if not isinstance(fields, list) or not all(
+                    isinstance(field, dict)
+                    and isinstance(field.get("name"), str)
+                    and field["name"].strip()
+                    for field in fields
+                ):
+                    raise ValueError(f"Invalid Interface {key} declarations")
+        for key in ("task", "preset", "group", "setting", "pretask"):
+            items = data.get(key, [])
+            if key == "pretask" and isinstance(items, dict):
+                continue
+            if not isinstance(items, list) or not all(isinstance(v, dict) for v in items):
+                raise ValueError(f"Invalid Interface {key} declarations")
+        names = data.get("global_option", [])
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise ValueError("Invalid Interface global_option")
+
+    def _resolve_imports(self, strict: bool = False) -> None:
         """
         解析 interface 的 import 字段并合并 PI 片段。
         v2.8: global_option 合并后转入 setting，runtime 不再单独消费 global_option。
         v2.7: pretask 合并为有序列表：主文件先，再按 import 顺序依次追加。
         """
-        import_paths = self._original_interface.get("import")
+        import_paths = self._original_interface.get("import", [])
+        if strict:
+            self._check_fragment(self._original_interface)
+            if not isinstance(import_paths, list):
+                raise ValueError("Invalid Interface import list")
         merged_global_options: list[str] = []
         self._merge_global_option_names(
             merged_global_options, self._original_interface.get("global_option")
@@ -290,32 +310,21 @@ class InterfaceDocument:
             self._original_interface.get("pretask")
         )
 
-        if not isinstance(import_paths, list):
-            self._normalize_setting_from_global_option(merged_global_options)
-            self._apply_normalized_pretask(merged_pretasks)
-            return
-        to_remove = []
-        for i, item in enumerate(import_paths):
-            if not isinstance(item, str):
-                to_remove.append(i)
-        for i in reversed(to_remove):
-            import_paths.pop(i)
-
-        for rel_path in import_paths:
-            path_str = (rel_path or "").strip()
-            if not path_str:
-                continue
-            target = Path(path_str)
-            if not target.is_absolute():
-                target = (self._interface_dir / target).resolve()
-            if not target.exists() or not target.is_file():
-                logger.warning(f"import 文件不存在或不是文件，已跳过: {target}")
-                continue
+        for rel_path in import_paths if isinstance(import_paths, list) else ():
             try:
-                with open(target, "r", encoding="utf-8") as f:
-                    imported = jsonc.load(f)
-            except (OSError, UnicodeDecodeError, jsonc.JSONDecodeError) as e:
-                logger.warning(f"加载 import 文件失败 {target}: {e}")
+                if not isinstance(rel_path, str) or not rel_path.strip():
+                    raise ValueError("Invalid Interface import path")
+                target = self._interface_dir / rel_path.strip()
+                with target.open(encoding="utf-8") as file:
+                    imported = jsonc.load(file)
+                if not isinstance(imported, dict):
+                    raise TypeError("Invalid Interface fragment")
+                if strict:
+                    self._check_fragment(imported)
+            except (OSError, TypeError, ValueError, jsonc.JSONDecodeError) as exc:
+                if strict:
+                    raise
+                logger.warning("跳过无效的 Interface 导入 %s (%s)", rel_path, type(exc).__name__)
                 continue
 
             if isinstance(imported.get("task"), list):
@@ -329,7 +338,7 @@ class InterfaceDocument:
                 if not isinstance(base_option, dict):
                     base_option = {}
                     self._original_interface["option"] = base_option
-                self._deep_merge_option(base_option, imported["option"])
+                base_option.update(imported["option"])
             if isinstance(imported.get("preset"), list):
                 base_preset = self._original_interface.setdefault("preset", [])
                 if not isinstance(base_preset, list):
@@ -376,12 +385,13 @@ class InterfaceDocument:
         """
         if isinstance(data, dict):
             # 如果有name字段但没有label字段，用name填充
-            if "name" in data and ("label" not in data or not data["label"]):
+            if isinstance(data.get("name"), str) and not data.get("label"):
                 data["label"] = data["name"]
 
             # 递归处理字典中的每个值
             for key, value in data.items():
-                self._auto_fill_label(value)
+                if key != "pipeline_override":
+                    self._auto_fill_label(value)
 
         elif isinstance(data, list):
             # 递归处理列表中的每个元素

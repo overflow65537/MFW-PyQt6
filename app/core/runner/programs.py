@@ -16,8 +16,12 @@ import psutil
 
 from app.core.model import CoreError
 from app.core.plan import PreTask
-from app.core.utils.active_options import switch_key
-from app.core.utils.option_secret import decrypt_option_tree
+from app.core.utils.option_secret import (
+    PASSWORD_MASK,
+    decrypt_option_tree,
+    password_field_names,
+)
+from app.core.utils.option_values import switch_key
 
 
 def _stop_program(proc: subprocess.Popen):
@@ -92,6 +96,20 @@ def _option_values(options: dict, definitions: dict) -> dict:
     return values
 
 
+def _redactions(values: dict, definitions: dict, payload: str) -> list[str]:
+    """A child may echo the full argument, a single field or re-encoded JSON."""
+    private = {payload}
+    for name, fields in values.items():
+        if not isinstance(fields, dict):
+            continue
+        for key in password_field_names(definitions.get(name)):
+            if secret := fields.get(key):
+                private.add(secret)
+                private.add(json.dumps(secret, ensure_ascii=False)[1:-1])
+                private.add(json.dumps(secret)[1:-1])
+    return sorted(private, key=len, reverse=True)
+
+
 async def run_pretask(
     entry: PreTask, bundle: Path, definitions: dict, stop: Event, emit
 ):
@@ -100,13 +118,14 @@ async def run_pretask(
     if Path(command).name == command and not executable.is_file():
         executable = shutil.which(command) or executable
     args = [arg.replace("{PROJECT_DIR}", str(bundle)) for arg in entry.args]
-    payload = None
+    private = []
     if entry.options is not None:
         values = _option_values(
             decrypt_option_tree(entry.options, definitions), definitions
         )
         payload = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
         args.append(payload)
+        private = _redactions(values, definitions, payload)
     emit("pretask", index=entry.index)
     try:
         code, out, err = await asyncio.to_thread(
@@ -116,8 +135,8 @@ async def run_pretask(
         raise CoreError("PRETASK_START_FAILED", index=entry.index) from exc
     for stream, level in ((out, "INFO"), (err, "WARNING")):
         text = stream.decode("utf-8", "replace")
-        if payload is not None:
-            text = text.replace(payload, "******")
+        for token in private:
+            text = text.replace(token, PASSWORD_MASK)
         for line in text.splitlines():
             if line.strip():
                 emit("log", level=level, text=f"[PreTask{entry.index}] {line.strip()}")

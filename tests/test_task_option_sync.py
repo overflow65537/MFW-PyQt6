@@ -117,7 +117,7 @@ class TaskOptionSyncTests(unittest.TestCase):
         nested = manual["flags"]["branches"]
         self.assertTrue(nested["a"]["collect"]["hidden"])
         self.assertNotIn("hidden", nested["b"]["count"])
-        self.assertEqual(3, nested["b"]["count"]["value"]["num"])
+        self.assertEqual("3", nested["b"]["count"]["value"]["num"])
         self.assertEqual({"one": "", "two": "B"}, task.task_option["keys"]["value"])
         self.assertFalse(task.task_option["old"])
         self.assertEqual({"enabled": False}, task.task_option["_speedrun_config"])

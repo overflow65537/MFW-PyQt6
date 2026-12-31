@@ -1,11 +1,16 @@
 """Resolve one path against the current schema before changing a copied tree."""
 
-import re
 from copy import deepcopy
 
-from app.core.utils.active_options import switch_key
 from app.core.utils.option_checkbox import get_checkbox_limits
 from app.core.utils.option_secret import encrypt_secret_text
+from app.core.utils.option_values import (
+    branch_key,
+    is_wrapped_input,
+    saved_branch,
+    set_selection,
+    valid_input,
+)
 from app.desktop.contracts import FormField
 
 
@@ -21,10 +26,13 @@ def _active(spec, value):
     if value is None:
         value = spec.get("default_case")
     if value is None:
-        value = next((o["name"] for o in spec.get("options", [])), None)
-    normalize = switch_key if spec.get("type") == "switch" else str
+        value = (
+            []
+            if spec.get("type") == "checkbox"
+            else next((o["name"] for o in spec.get("options", [])), None)
+        )
     values = value if isinstance(value, list) else [value]
-    return {normalize(v) for v in values}
+    return {branch_key(spec, v) for v in values}
 
 
 def _entry(group, name):
@@ -45,17 +53,18 @@ def locate(schema: dict, values: dict, field: FormField):
     for case, name in zip(path[1::2], path[2::2], strict=True):
         if not isinstance(spec, dict) or case not in _active(spec, node.get("value")):
             raise InvalidField
+        # A scoped parent may still be showing its implicit default. Persist
+        # that selection with its first child so the branch can be reopened.
+        if "value" not in node and "default_case" in spec:
+            node["value"] = deepcopy(spec["default_case"])
         child = spec.get("children", {}).get(case)
         children = child if isinstance(child, list) else [child]
         branches = node.setdefault("branches", {})
-        if spec["type"] == "switch" and case not in branches:
-            alias = next((key for key in branches if switch_key(key) == case), None)
-            if alias is not None:
-                branches[case] = branches.pop(alias)
+        saved_key = saved_branch(branches, spec, case)
         spec = next(
             (x for x in children if isinstance(x, dict) and x.get("name") == name), None
         )
-        node = _entry(branches.setdefault(case, {}), name)
+        node = _entry(branches.setdefault(saved_key, {}), name)
     if not isinstance(spec, dict) or not field.kind or spec.get("type") != field.kind:
         raise InvalidField
     inputs = spec.get("inputs", spec.get("hotkeys", []))
@@ -72,18 +81,15 @@ def locate(schema: dict, values: dict, field: FormField):
 def _validate(spec, part, value):
     kind = spec["type"]
     if kind in ("input", "inputs", "hotkey"):
-        pattern = part.get("verify")
-        if not isinstance(value, str) or (
-            value and pattern and not re.match(pattern, value)
-        ):
+        if not valid_input(part, value):
             raise InvalidInput
         return
     names = [v["name"] for v in spec.get("options", [])]
     if kind == "checkbox":
         if not isinstance(value, list) or not all(v in names for v in value):
             raise InvalidField
-        minimum, maximum = get_checkbox_limits({**spec, "cases": spec["options"]})
-        if len(value) != len(set(value)) or len(value) < minimum:
+        _, maximum = get_checkbox_limits(spec)
+        if len(value) != len(set(value)):
             raise InvalidField
         if maximum is not None and len(value) > maximum:
             raise InvalidField
@@ -106,24 +112,13 @@ def patch_value(schema, values, field, value, *, display=False):
         group = node.get("value")
         if not isinstance(group, dict):
             # Legacy inputs can be stored directly or as one scalar.
-            group = {
-                k: node.pop(k)
-                for k in list(node)
-                if k not in ("hidden", "value", "branches")
-            }
+            metadata = {"hidden", "branches"}
+            if is_wrapped_input(node, spec):
+                metadata.add("value")
+            group = {k: node.pop(k) for k in list(node) if k not in metadata}
         group[field.part] = value
         node["value"] = group
     else:
-        node["value"] = value
-        active = _active(spec, value)
-        for key, branch in node.get("branches", {}).items():
-            if spec["type"] == "switch":
-                key = switch_key(key)
-            for child in branch.values():
-                if isinstance(child, dict):
-                    if key in active:
-                        child.pop("hidden", None)
-                    else:
-                        child["hidden"] = True
+        set_selection(node, spec, value)
     node.pop("hidden", None)
     return patch

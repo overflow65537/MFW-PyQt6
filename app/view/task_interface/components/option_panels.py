@@ -22,18 +22,37 @@ class PreTaskPanel(QWidget):
     def __init__(self, options, state):
         super().__init__()
         layout = _column(self)
-        schema = options.pretask_form()
-        if not schema:
+        entries = state.structure.get("entries", ())
+        self.toggles = {}
+        if not entries:
             layout.addWidget(BodyLabel(self.tr("No pretask configured")))
             return
         self.form = OptionFormWidget()
         layout.addWidget(self.form)
         binding = state.binding
         values = options.form_values(binding, "pretask", options.pretask_values())
-        self.form.build_from_structure(schema, values)
+        saved = state.values.get("pretask_entries", [])
+        for item in entries:
+            index = item["index"]
+            entry = saved[index] if index < len(saved) else {}
+            toggle = CheckBox(item["label"])
+            toggle.setChecked(bool(entry.get("enabled", True)))
+            if item.get("description"):
+                apply_fluent_tooltip(toggle, item["description"])
+            self.form.main_layout.addWidget(toggle)
+            self.toggles[index] = toggle
+            for key, spec in item["options"].items():
+                self.form.append_field(key, spec, values)
+            toggle.toggled.connect(lambda checked, i=index: self._toggle(options, binding, i, checked))
         self.form.bind_fields(
             lambda key, value: options.edit(binding, key, value), area="pretask"
         )
+
+    def _toggle(self, options, binding, index, checked):
+        if not options.set_pretask_enabled(binding, index, checked):
+            toggle = self.toggles[index]
+            with QSignalBlocker(toggle):
+                toggle.setChecked(not checked)
 
 
 class ResourcePanel(QWidget):

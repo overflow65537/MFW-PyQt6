@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any, Callable, Mapping
 
 from app.core.utils.option_checkbox import resolve_option_name
+from app.core.utils.option_values import is_wrapped_input
 
 PASSWORD_MASK = "******"
 _OPTION_CONTAINERS = frozenset(
@@ -50,8 +51,10 @@ def encrypt_secret_text(value: Any) -> Any:
     if value is None:
         return ""
     text = str(value)
+    if not text:
+        return ""
     manager = _crypto_manager()
-    if not text or manager.is_encrypted_text(text):
+    if manager.is_encrypted_text(text):
         return text
     return manager.encrypt_text(text)
 
@@ -96,7 +99,7 @@ def _transform_option_entry(
     interface_options: Mapping[str, Any],
     transform: Callable[[Any], Any],
 ) -> Any:
-    option_name = resolve_option_name(option_key)
+    option_name = option_key if option_key in interface_options else resolve_option_name(option_key)
     option_def = interface_options.get(option_name, {})
     if not isinstance(option_def, Mapping):
         option_def = {}
@@ -105,11 +108,11 @@ def _transform_option_entry(
 
     if isinstance(option_value, dict):
         result = dict(option_value)
-        if field_names and option_type == "input" and "value" in result:
+        if field_names and option_type == "input" and is_wrapped_input(result, option_def):
             result["value"] = _transform_input_payload(
                 result["value"], field_names, transform
             )
-        elif field_names and option_type == "input" and "value" not in result:
+        elif field_names and option_type == "input":
             result = _transform_input_payload(result, field_names, transform)
         branches = result.get("branches")
         if isinstance(branches, dict):

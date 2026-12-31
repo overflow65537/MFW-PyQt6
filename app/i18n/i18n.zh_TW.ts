@@ -3375,6 +3375,17 @@ interface.name 欄位可能與 multi_config.json 中的套件金鑰不符。請�
         </message>
     </context>
     <context>
+        <name>PIOptionInput</name>
+        <message>
+            <source>Select Folder</source>
+            <translation>選擇資料夾</translation>
+        </message>
+        <message>
+            <source>All Files (*)</source>
+            <translation>所有檔案 (*)</translation>
+        </message>
+    </context>
+    <context>
         <name>PathLineEdit</name>
         <message>
             <location filename="../widget/path_line_edit.py" line="60" />
