@@ -6,7 +6,7 @@ from qfluentwidgets import PlainTextEdit
 
 from app.common.signal_bus import signalBus
 from app.presentation.task.logs import RuntimeLogBinding
-from app.widget.visual import PrimaryAction, SectionTitle
+from app.widget.visual import PanelGroup, PrimaryAction, SectionTitle
 
 
 class TestInterface(QWidget):
@@ -57,6 +57,7 @@ class TestInterface(QWidget):
         layout.addLayout(buttons)
 
         self.log_view = PlainTextEdit(self)
+        PanelGroup(self, {self.log_view: 5})
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(500)
         self.log_view.setPlaceholderText(self.tr("Runtime logs"))

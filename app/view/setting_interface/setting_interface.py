@@ -1,7 +1,7 @@
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import ExpandLayout, ScrollArea
+from qfluentwidgets import ExpandLayout, ExpandSettingCard, ScrollArea, SettingCard
 from qfluentwidgets.common.style_sheet import setCustomStyleSheet
 
 from app.common.config import cfg
@@ -18,7 +18,7 @@ from app.view.setting_interface.preferences import (
 )
 from app.view.setting_interface.shortcuts import ShortcutSettings
 from app.view.setting_interface.update_header import UpdateHeader
-from app.widget.visual import SECONDARY, TEXT, paint_title
+from app.widget.visual import SECONDARY, TEXT, PanelGroup, paint_title
 
 
 class _GroupTitles(QObject):
@@ -80,6 +80,7 @@ class SettingInterface(QWidget):
             service_coordinator, self.header.reset_resource, self.groups
         )
         self.compatibility = CompatibilitySettings(service_coordinator, self.groups)
+        surfaces = {self.header: 12}
         for group in (
             self.startup,
             self.tasks,
@@ -91,7 +92,11 @@ class SettingInterface(QWidget):
             self.compatibility,
         ):
             group.titleLabel.installEventFilter(headings)
+            for card in group.children():
+                if isinstance(card, (SettingCard, ExpandSettingCard)):
+                    surfaces[card] = 6
             self.group_layout.addWidget(group)
+        PanelGroup(self, surfaces)
         self.main_layout.addWidget(self.scroll_area, 1)
         self.main_layout.addSpacing(10)
         cfg.appRestartSig.connect(self._restart_tip)

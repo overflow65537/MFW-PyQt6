@@ -1,8 +1,9 @@
 """Colors and in-place Fluent surfaces. Painting here never changes a size hint."""
 
 from functools import lru_cache
+from weakref import WeakKeyDictionary
 
-from PySide6.QtCore import QEvent, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
@@ -75,8 +76,47 @@ def accent():
     return QColor.fromRgb(_ink(themeColor().rgb(), isDarkTheme()))
 
 
+def visible_panels(window):
+    """Keep only weak references. Never walk the widget tree while painting."""
+    if not hasattr(window, "_mfw_panels"):
+        window._mfw_panels = WeakKeyDictionary()
+    return window._mfw_panels
+
+
+class PanelGroup(QObject):
+    """Register a page's existing Fluent surfaces without replacing the controls."""
+
+    def __init__(self, page, cards):
+        super().__init__(page)
+        self._cards = WeakKeyDictionary(cards)
+        page.installEventFilter(self)
+
+    def eventFilter(self, page, event):
+        if event.type() == QEvent.Type.Show:
+            visible_panels(page.window()).update(self._cards)
+        elif event.type() == QEvent.Type.Hide:
+            active = visible_panels(page.window())
+            for card in self._cards:
+                active.pop(card, None)
+        return False
+
+
 class PanelCard(SimpleCardWidget):
-    """One subtle rim within the original card bounds, including on custom backgrounds."""
+    """A translucent surface. Only the wallpaper behind it may be blurred."""
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        parent = self.parentWidget()
+        while parent is not None and not parent.isWindow():
+            if isinstance(parent, PanelCard):
+                # Nested log entries already share the outer card's backdrop.
+                return
+            parent = parent.parentWidget()
+        visible_panels(self.window())[self] = self.getBorderRadius()
+
+    def hideEvent(self, event):
+        visible_panels(self.window()).pop(self, None)
+        super().hideEvent(event)
 
     def _updateBackgroundColor(self):
         # SimpleCardWidget would also run a background animation on every theme change.
@@ -96,16 +136,23 @@ def paint_panel(widget, radius):
         else:
             dark = isDarkTheme()
             fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            # Let the compositor's Mica tint pass through the whole card.
+            # Leave headroom for the list's selection and hover overlays.
             fill.setColorAt(
-                0, QColor(54, 54, 54, 220) if dark else QColor(255, 255, 255, 235)
+                0, QColor(112, 116, 122, 38) if dark else QColor(255, 255, 255, 155)
             )
             fill.setColorAt(
-                1, QColor(48, 48, 48, 218) if dark else QColor(255, 255, 255, 217)
+                1, QColor(103, 106, 113, 28) if dark else QColor(255, 255, 255, 116)
             )
             painter.setBrush(fill)
-            painter.setPen(
-                QColor(255, 255, 255, 22) if dark else QColor(33, 54, 79, 30)
+            rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            rim.setColorAt(
+                0, QColor(255, 255, 255, 39) if dark else QColor(40, 55, 75, 23)
             )
+            rim.setColorAt(
+                1, QColor(255, 255, 255, 14) if dark else QColor(40, 55, 75, 37)
+            )
+            painter.setPen(QPen(rim, 1))
         painter.drawRoundedRect(rect, radius, radius)
 
 

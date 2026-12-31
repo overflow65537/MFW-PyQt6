@@ -67,8 +67,11 @@ class LogItemWidget(PanelCard):
         if self._emphasis:
             with QPainter(self) as painter:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(alpha(accent(), 0.12 * self._emphasis))
+                # Keep the flash at the rim so small timestamps and error text
+                # stay legible even with a white accent over two glass layers.
+                ink = accent()
+                painter.setPen(alpha(ink, 0.45 * self._emphasis))
+                painter.setBrush(alpha(ink, 0.02 * self._emphasis))
                 painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 7, 7)
 
     def _build_ui(self) -> None:

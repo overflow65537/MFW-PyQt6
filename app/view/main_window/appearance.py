@@ -4,12 +4,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect
+from PySide6.QtWidgets import QApplication
 from qfluentwidgets import BodyLabel, Theme, isDarkTheme, qconfig
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.utils.logger import logger
+from app.view.main_window.panel_backdrop import WallpaperEffect
 from app.widget.motion import preferences
 
 
@@ -37,7 +38,8 @@ class WindowBackground(QObject):
         self.label.setObjectName("appBackgroundLabel")
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.opacity = QGraphicsOpacityEffect(self.label)
+        self.opacity = WallpaperEffect(self.label, cfg.get(cfg.blurRadius))
+        cfg.blurRadius.valueChanged.connect(self.opacity.set_radius)
         self.label.setGraphicsEffect(self.opacity)
         self.set_opacity(cfg.get(cfg.background_image_opacity))
         self.load(cfg.get(cfg.background_image_path))
@@ -57,6 +59,7 @@ class WindowBackground(QObject):
         # Bound the brightest channel (or distance from white). Include the
         # user's opacity so low-opacity backgrounds need no further tint.
         dark = isDarkTheme()
+        self.opacity.set_dark(dark)
         low, high = self._extremes
         opacity = self.opacity.opacity()
         source = (high if dark else 255 - low) * opacity
@@ -78,9 +81,13 @@ class WindowBackground(QObject):
             if path:
                 logger.warning("无法加载背景图 %s", path)
             self.original = None
+            self.opacity.invalidate()
             self.label.clear()
             self.label.hide()
             return
+        # The cover and its panel crop use the same logical window bounds,
+        # including when Qt inferred a scale factor from an @2x file name.
+        pixmap.setDevicePixelRatio(1.0)
         self.original = pixmap
         # Sample once on load, never on each resize, animation or paint.
         sample = (
@@ -95,6 +102,7 @@ class WindowBackground(QObject):
     def resize(self):
         self.label.setGeometry(self.window.rect())
         if self.original:
+            self.opacity.invalidate()
             self.label.setPixmap(
                 self.original.scaled(
                     self.window.size(),
