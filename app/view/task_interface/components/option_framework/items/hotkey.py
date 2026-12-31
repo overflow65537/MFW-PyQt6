@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, ClassVar
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence
@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import PrimaryPushButton
 
 from app.utils.logger import logger
+
 from .base import OptionItemBase
 
 
@@ -14,16 +15,23 @@ class _HotkeyCaptureButton(QWidget):
 
     captured = Signal(str)
     CAPTURE_TEXT = "..."
+    _MODIFIER_NAMES: ClassVar[dict[int, str]] = {
+        Qt.Key.Key_Control: "Ctrl",
+        Qt.Key.Key_Shift: "Shift",
+        Qt.Key.Key_Alt: "Alt",
+        Qt.Key.Key_Meta: "Meta",
+    }
 
     def __init__(
         self,
         hotkey_name: str,
         default_text: str = "",
-        parent: Optional[QWidget] = None,
+        parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self._hotkey_name = hotkey_name
         self._capturing = False
+        self._pending_modifiers: list[int] = []
         self._current_key = default_text
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -35,7 +43,9 @@ class _HotkeyCaptureButton(QWidget):
 
         self._button = PrimaryPushButton(self)
         self._button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._button.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self._button.setMinimumHeight(36)
         self._update_text()
 
@@ -56,56 +66,72 @@ class _HotkeyCaptureButton(QWidget):
 
     def _start_capture(self):
         self._capturing = True
+        self._pending_modifiers.clear()
         self._update_text()
         self.setFocus()
         self.grabKeyboard()
 
-    def _finish_capture(self):
+    def _finish_capture(self, key_text: str = ""):
         self._capturing = False
+        self._pending_modifiers.clear()
+        if key_text:
+            self._current_key = key_text
         self._update_text()
         self.releaseKeyboard()
+        if key_text:
+            self.captured.emit(key_text)
 
-    def _cancel_capture(self):
-        self._capturing = False
-        self._update_text()
-        self.releaseKeyboard()
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        # QWidget 会先用 Tab / Shift+Tab 切换焦点，未切换时才交给 keyPressEvent。
+        return not self._capturing and super().focusNextPrevChild(forward)
+
+    def focusOutEvent(self, event):
+        if self._capturing:
+            self._finish_capture()
+        super().focusOutEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
         if not self._capturing:
             super().keyPressEvent(event)
             return
 
-        key = event.key()
-        if key in (Qt.Key.Key_unknown, Qt.Key.Key_Escape):
-            self._cancel_capture()
-            event.accept()
+        event.accept()
+        if event.isAutoRepeat():
             return
 
-        modifier_keys = {
-            Qt.Key.Key_Control,
-            Qt.Key.Key_Shift,
-            Qt.Key.Key_Alt,
-            Qt.Key.Key_Meta,
-            Qt.Key.Key_AltGr,
-        }
-        if key in modifier_keys:
-            event.accept()
+        key = event.key()
+        if key in (Qt.Key.Key_unknown, Qt.Key.Key_Escape):
+            self._finish_capture()
+            return
+
+        # 等松开时再确认单独按下的修饰键，给 Ctrl+A 等组合键留出录入机会。
+        if key in self._MODIFIER_NAMES:
+            if key not in self._pending_modifiers:
+                self._pending_modifiers.append(key)
+            return
+        if key == Qt.Key.Key_AltGr:
             return
 
         modifiers = event.modifiers()
+        if key == Qt.Key.Key_Backtab:
+            key = Qt.Key.Key_Tab
+            modifiers |= Qt.KeyboardModifier.ShiftModifier
         key_code = modifiers.value | key
         key_text = QKeySequence(key_code).toString(
             QKeySequence.SequenceFormat.PortableText
         )
-        if not key_text:
-            self._cancel_capture()
-            event.accept()
+        self._finish_capture(key_text)
+
+    def keyReleaseEvent(self, event: QKeyEvent):
+        if not self._capturing:
+            super().keyReleaseEvent(event)
             return
 
-        self._current_key = key_text
-        self._finish_capture()
-        self.captured.emit(key_text)
         event.accept()
+        if not event.isAutoRepeat() and event.key() in self._pending_modifiers:
+            self._finish_capture(
+                "+".join(self._MODIFIER_NAMES[key] for key in self._pending_modifiers)
+            )
 
     def key(self) -> str:
         return self._current_key
@@ -120,11 +146,11 @@ class HotkeyOptionItem(OptionItemBase):
     """快捷键捕获选项项"""
 
     def __init__(
-        self, key: str, config: Dict[str, Any], parent: Optional["OptionItemBase"] = None
+        self, key: str, config: dict[str, Any], parent: OptionItemBase | None = None
     ):
         config["type"] = "hotkey"
         super().__init__(key, config, parent)
-        self._capture_buttons: Dict[str, _HotkeyCaptureButton] = {}
+        self._capture_buttons: dict[str, _HotkeyCaptureButton] = {}
         self.init_ui()
         self.init_config()
         self._animation_enabled = True
@@ -151,16 +177,14 @@ class HotkeyOptionItem(OptionItemBase):
             container = QVBoxLayout()
             container.setContentsMargins(10, 5, 10, 5)
 
-            label_widget = self._create_label_with_optional_icon(
+            self._create_label_with_optional_icon(
                 hotkey_label,
                 hotkey_item.get("icon"),
                 container,
                 hotkey_desc,
             )
 
-            capture_btn = _HotkeyCaptureButton(
-                hotkey_name, default_value, parent=self
-            )
+            capture_btn = _HotkeyCaptureButton(hotkey_name, default_value, parent=self)
             container.addWidget(capture_btn)
             self.main_option_layout.addLayout(container)
 
@@ -177,8 +201,7 @@ class HotkeyOptionItem(OptionItemBase):
     def init_config(self):
         if isinstance(self.control_widget, dict):
             self.current_value = {
-                name: btn.key()
-                for name, btn in self.control_widget.items()
+                name: btn.key() for name, btn in self.control_widget.items()
             }
 
     def _unwrap_value(self, value: Any) -> Any:
