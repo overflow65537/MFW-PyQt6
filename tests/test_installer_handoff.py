@@ -74,6 +74,30 @@ def test_old_pair_survives_fault_at_each_handoff_step(existing, monkeypatch, fai
     assert not list((destination.parent / "staging").iterdir())
 
 
+@pytest.mark.parametrize("extension", ["zip", "7z"])
+def test_local_delta_cannot_replace_a_full_package(existing, extension):
+    destination, replacement = existing
+    before = contents(destination)
+    source = replacement.with_suffix("." + extension)
+    manifest = b'{"modified":["application"]}'
+    if extension == "zip":
+        with ZipFile(source, "w") as archive:
+            archive.writestr("changes.json", manifest)
+            archive.writestr("application", b"v2")
+    else:
+        import py7zr
+
+        with py7zr.SevenZipFile(source, "w") as archive:
+            archive.writestr(manifest, "changes.json")
+            archive.writestr(b"v2", "application")
+    raw = source.read_bytes()
+    with pytest.raises(ValueError, match="manifest"):
+        stage_local_update_package(source, version="v2")
+    assert contents(destination) == before
+    assert source.read_bytes() == raw
+    assert not list((destination.parent / "staging").iterdir())
+
+
 def test_missing_destination_recovers_after_interrupted_rename(existing, monkeypatch):
     destination, replacement = existing
     before = contents(destination)

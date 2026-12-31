@@ -187,7 +187,7 @@ def handoff(
     archive = (
         package
         if isinstance(package, VerifiedArchive)
-        else validate_staged_archive(path)
+        else validate_staged_archive(path, incremental=mode == "hotfix")
     )
     package = archive.path
     ready = staging.directory / "ready"

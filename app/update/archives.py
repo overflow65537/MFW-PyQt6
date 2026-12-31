@@ -47,13 +47,9 @@ def _file_name(name: str, directory: bool) -> PurePosixPath | None:
     return None if directory else path
 
 
-def _manifest(
-    files: set[PurePosixPath], incremental: bool | None
-) -> PurePosixPath | None:
+def _manifest(files: set[PurePosixPath], incremental: bool) -> PurePosixPath | None:
     if not files:
         raise ValueError("Empty archive")
-    if incremental is None:
-        return None
     # MFW-Updater unwraps single-directory packages before locating the manifest.
     root = PurePosixPath()
     while True:
@@ -89,7 +85,7 @@ def _check_manifest(
                 raise ValueError("Incremental manifest does not match payload")
 
 
-def _check_zip(path: Path, incremental: bool | None, checkpoint: Callable) -> None:
+def _check_zip(path: Path, incremental: bool, checkpoint: Callable) -> None:
     with zipfile.ZipFile(path) as archive:
         entries = {}
         for info in archive.infolist():
@@ -112,7 +108,7 @@ def _check_zip(path: Path, incremental: bool | None, checkpoint: Callable) -> No
                         checkpoint()
 
 
-def _check_tar(path: Path, incremental: bool | None, checkpoint: Callable) -> None:
+def _check_tar(path: Path, incremental: bool, checkpoint: Callable) -> None:
     files = set()
     manifests = {}
     with gzip.open(path, "rb") as stream:
@@ -138,7 +134,7 @@ def _check_tar(path: Path, incremental: bool | None, checkpoint: Callable) -> No
         _check_manifest(manifests[marker], marker, files)
 
 
-def _check_seven(path: Path, incremental: bool | None, checkpoint: Callable) -> None:
+def _check_seven(path: Path, incremental: bool, checkpoint: Callable) -> None:
     import py7zr
 
     try:
@@ -169,7 +165,7 @@ def _check_seven(path: Path, incremental: bool | None, checkpoint: Callable) -> 
 def validate_staged_archive(
     path: Path,
     *,
-    incremental: bool | None = None,
+    incremental: bool = False,
     checkpoint: Callable[[], None] = lambda: None,
 ) -> VerifiedArchive:
     """Verify a private copy, normalizing a 7-Zip SFX to an ordinary 7z file."""
