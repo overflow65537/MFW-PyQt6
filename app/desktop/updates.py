@@ -23,7 +23,7 @@ from app.desktop.update_request import prepare_request
 from app.update.models import UpdateRequest
 from app.utils.local_update import AttemptsExceeded, pending_update
 from app.utils.logger import logger
-from app.utils.release_notes import save_release_note
+from app.utils.release_notes import ensure_release_note, save_release_note
 from app.utils.update import MultiResourceUpdate, Update
 from app.utils.version_policy import version_disallows_auto_update
 
@@ -393,7 +393,7 @@ class UpdateService(QObject):
             return
         self._transferring = True
         try:
-            expiry = getattr(self._current.worker, "cdk_expiry", None)
+            expiry = result.cdk_status.expires if result.cdk_status else getattr(self._current.worker, "cdk_expiry", None)
             if isinstance(expiry, int):
                 try:
                     cfg.set(cfg.cdk_expired_time, expiry)
@@ -436,6 +436,8 @@ class UpdateService(QObject):
             self._versions[(target.kind, target.directory, target.version)] = result
             if result.outcome == UpdateOutcome.AVAILABLE and result.release_note and result.version:
                 save_release_note(target.project, result.version, result.release_note)
+            elif result.outcome == UpdateOutcome.CURRENT and result.release_note and result.version == target.version:
+                ensure_release_note(target.project, target.version, result.release_note)
         elif result.outcome == UpdateOutcome.APPLIED:
             self._versions.pop((target.kind, target.directory, target.version), None)
         if (

@@ -80,7 +80,6 @@ def test_skip_mirror_before_credentials(scenario, force, rid):
     assert result.outcome is UpdateOutcome.CURRENT
 
 
-@pytest.mark.xfail(strict=True, reason="阶段 3 检查错误不采信随附的版本")
 @pytest.mark.parametrize(
     "reply",
     [response(mirror("v9", code=7004), 403), b"<html>", {"code": 0, "data": None}],

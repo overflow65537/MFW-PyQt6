@@ -288,6 +288,16 @@ You downloaded the single UI, please download the resource file from the corresp
             <translation>找不到有效的資源設定檔：{path_jsonc} 或 {path_json}
 您下載的是單一 UI，請從對應工具下載資源檔案。</translation>
         </message>
+        <message>
+            <location filename="../utils/network_error_helper.py" line="188" />
+            <source>This MirrorChyan CDK has been blocked.</source>
+            <translation>此 MirrorChyan CDK 已被封鎖。</translation>
+        </message>
+        <message>
+            <location filename="../utils/network_error_helper.py" line="190" />
+            <source>MirrorChyan test CDKs cannot download files.</source>
+            <translation>MirrorChyan 測試 CDK 不支援下載檔案。</translation>
+        </message>
     </context>
     <context>
         <name>AddBundleDialog</name>
@@ -7195,6 +7205,16 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <location filename="../utils/update.py" line="1016" />
             <source>Failed to prepare local update package: {}</source>
             <translation>準備本機更新套件失敗：{}</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="14" />
+            <source>No valid GitHub repository is configured.</source>
+            <translation>未設定有效的 GitHub 專案網址。</translation>
+        </message>
+        <message>
+            <location filename="../desktop/update_messages.py" line="19" />
+            <source>Configure a MirrorChyan CDK or a GitHub repository to download updates.</source>
+            <translation>請設定 MirrorChyan CDK 或 GitHub 專案網址以下載更新。</translation>
         </message>
     </context>
     <context>

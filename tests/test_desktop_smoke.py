@@ -62,10 +62,19 @@ def _exercise_window():
     from qfluentwidgets import Theme, setTheme
 
     from app.core.runner.maafw import TaskRunResult
+    from app.core.utils.resource_run_confirm import (
+        acknowledge_resource_run,
+        is_resource_run_acknowledged,
+    )
     from mfw_cli import parse_startup_cli
 
-    for k in "AB":
-        repo = write_case(root, k, trusted=(k == "A"))
+    identities = {
+        key: {"name": f"project {key}", "github": f"https://github.com/test/{key}"}
+        for key in "AB"
+    }
+    for key, identity in identities.items():
+        repo = write_case(root, key, trusted=False, interface=identity)
+    acknowledge_resource_run(identities["A"], root)
     entry = repo.load_main_config()
     entry["curr_config_id"] = "B" if "startup" in sys.argv else "A"
     repo.save_main_config(entry)
@@ -103,12 +112,12 @@ def _exercise_window():
     loop.set_exception_handler(errhandler)
     from types import SimpleNamespace
 
+    from update_http import github, response
+
     from app.common.config import cfg, qconfig
     from app.core.item import TaskItem
-    from app.core.utils.resource_run_confirm import is_resource_run_acknowledged
     from app.desktop.contracts import UpdateSource
     from app.utils.hotkey_manager import GlobalHotkeyManager
-    from app.utils.update import Update
     from app.view.main_window.assembly import create_window, dispose_window
     from app.view.task_interface.components.list_widget import TaskDragListWidget
     from app.view.task_interface.components.logoutput_widget import LogoutputWidget
@@ -360,14 +369,14 @@ def _exercise_window():
             dialog().yesButton.click()
             await wait_for(b[1].is_set, "B task")
             assert c.runtime.config_id == "A"
-            assert is_resource_run_acknowledged({"name": "project B"}, root)
+            assert is_resource_run_acknowledged(identities["B"], root)
             # Automatic monitoring uses the saved rate even without manual preview.
             cores = [c.get_runtime_context(key).core for key in "AB"]
             assert [core._device.fps for core in cores] == [5, 5]
             # A setting change also updates background instances.
             qconfig.set(cfg.monitor_capture_fps, 11)
             assert [core._device.fps for core in cores] == [11, 11]
-            assert is_resource_run_acknowledged({"name": "project B"}, root)
+            assert is_resource_run_acknowledged(identities["B"], root)
             assert c.select_config("B")
             await wait_for(
                 lambda: (
@@ -429,13 +438,11 @@ def _exercise_window():
                 w.close()
 
     finish_check = threading.Event()
-    def offline_check(worker, **kwargs):
-        if not mode and worker.target.source == UpdateSource.CHECK:
+    def offline_get(url, **kwargs):
+        if not mode and "/repos/test/A/" in url:
             finish_check.wait(12)
-            worker.latest_update_version = "v9.8.7"
-            return {"source": "local"}
-        worker._mark_check_no_update()
-        return False
+            return response(github("v9.8.7"))
+        return response(github("v1.0.0"))
 
     with (
         patch(
@@ -444,8 +451,7 @@ def _exercise_window():
                 supports_disabled=True, is_supported=True, list_all_entries=list
             ),
         ),
-        patch.object(Update, "check_update", offline_check),
-        patch.object(Update, "check_ui_update", offline_check),
+        patch("app.update.transport.requests.get", offline_get),
         patch.object(GlobalHotkeyManager, "setup"),
         patch(
             "app.core.core.MaaFW",

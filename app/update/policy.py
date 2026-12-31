@@ -3,6 +3,8 @@
 import re
 from urllib.parse import urlsplit
 
+from packaging.version import InvalidVersion, Version
+
 from .models import (
     Origin,
     Problem,
@@ -60,3 +62,14 @@ def can_fallback(failure: UpdateFailure) -> bool:
         Problem.BAD_ARCHIVE,
         Problem.CHECKSUM,
     }
+
+
+def is_current(local: str, remote: str) -> bool:
+    """Do not downgrade when a release channel lags the installed build."""
+    if local == remote:
+        return True
+    try:
+        return Version(remote) <= Version(local)
+    except InvalidVersion:
+        # Custom project tags have no ordering contract.
+        return False

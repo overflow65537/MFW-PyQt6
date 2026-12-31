@@ -45,7 +45,9 @@ from app.desktop.contracts import (
     UpdateSource,
     UpdateTarget,
 )
+from app.desktop.update_messages import describe
 from app.desktop.update_request import prepare_request
+from app.update import engine
 from app.update.policy import allow_mirror
 from app.utils.archive_seven import (
     extract_7z_filtered_tree,
@@ -971,6 +973,10 @@ class Update(BaseUpdate):
             self.released.emit()
 
     def _execute(self):
+        if self.check_only:
+            self.result = describe(engine.check(self.request, cancelled=lambda: self.stop_flag))
+            self.reported.emit(self.result)
+            return
         if self.target.source == UpdateSource.DROP:
             if not self.local_package:
                 raise FileNotFoundError("Missing local update package")

@@ -184,6 +184,10 @@ def _mirror_message(
         return tr("MirrorChyan resource quota exhausted.") + suffix
     if category == NetworkErrorCategory.MIRROR_KEY_MISMATCHED:
         return tr("MirrorChyan CDK does not match this resource.") + suffix
+    if category == NetworkErrorCategory.MIRROR_KEY_BLOCKED:
+        return tr("This MirrorChyan CDK has been blocked.") + suffix
+    if category == NetworkErrorCategory.MIRROR_TEST_DOWNLOAD:
+        return tr("MirrorChyan test CDKs cannot download files.") + suffix
     if category == NetworkErrorCategory.MIRROR_RESOURCE_NOT_FOUND:
         return tr("MirrorChyan resource was not found. Check the resource ID.") + suffix
     if category == NetworkErrorCategory.MIRROR_INVALID_OS:
@@ -195,6 +199,12 @@ def _mirror_message(
     if category == NetworkErrorCategory.MIRROR_INVALID_PARAMS:
         return tr("MirrorChyan request parameters are invalid.") + suffix
     return tr("MirrorChyan update check failed.") + suffix
+
+
+def update_network_message(source: str, category: NetworkErrorCategory) -> str:
+    if source == "mirror":
+        return _mirror_message(category, network_error_tr, fallback_to_github=False)
+    return _github_message(category, network_error_tr)
 
 
 def _notice_message(
