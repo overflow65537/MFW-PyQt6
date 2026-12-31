@@ -1,8 +1,9 @@
+"""Edit channel settings locally until Fluent's confirmation validation succeeds."""
+
 from uuid import uuid4
 
-from cryptography.fernet import InvalidToken
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout
 from qfluentwidgets import (
     BodyLabel,
     CheckBox,
@@ -16,759 +17,197 @@ from qfluentwidgets import (
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
-from app.utils.crypto import crypto_manager
 from app.utils.logger import logger
 from app.utils.notice import send_thread
+from app.utils.notice_content import build_simple_message
+from app.utils.notice_settings import (
+    Channel,
+    Timing,
+    destination,
+    read_values,
+    save_channel,
+    save_values,
+    valid_priority,
+    warn_unreadable,
+)
 from app.widget.dialogs import MessageBoxBase
 
 
+def _commit(save, *args) -> bool:
+    try:
+        save(*args)
+    except Exception as exc:  # noqa: BLE001 - leave the draft open on any write failure
+        logger.warning("Cannot save notification settings (%s)", type(exc).__name__)
+        signalBus.info_bar_requested.emit(
+            "warning",
+            QCoreApplication.translate(
+                "BaseNoticeType",
+                "Failed to save notification settings. Please try again.",
+            ),
+        )
+        return False
+    return True
+
+
 class BaseNoticeType(MessageBoxBase):
-    """通知类型配置对话框的基类，包含公共方法"""
-    
-    def __init__(self, parent=None, notice_type: str = ""):
+    """One channel form, retaining the original translation contexts."""
+
+    def __init__(self, parent, channel: Channel):
         super().__init__(parent)
-        self.notice_type = notice_type
+        self.channel = channel
         self.testButton = PushButton(self.tr("Test"), self)
         self.testButton.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
-        self.buttonLayout.insertWidget(1, self.testButton)
-        self.buttonLayout.setStretch(0, 1)
-        self.buttonLayout.setStretch(1, 1)
-        self.buttonLayout.setStretch(2, 1)
-        self.widget.setMinimumWidth(350)
-        self.widget.setMinimumHeight(100)
-
-        self.yesButton.clicked.connect(self.on_yes)
-        self.testButton.clicked.connect(self.on_test)
-        self.cancelButton.clicked.connect(self.on_cancel)
+        self.buttonLayout.insertWidget(1, self.testButton, 1)
+        self.widget.setMinimumWidth(440)
         self._pending_test = ""
+        self.testButton.clicked.connect(self.on_test)
         send_thread.test_finished.connect(self.notice_send_finished)
+
+        values = read_values(channel)
+        self._previous_token = values["token"]
+        context = f"{channel.name}NoticeType"
+        self.inputs = {}
+        layout = QFormLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setVerticalSpacing(10)
+        port_row = QHBoxLayout() if "port" in values else None
+        for field in channel.fields:
+            key = field.key
+            label = QCoreApplication.translate(context, field.label)
+            value = values[key]
+            if key == "ssl":
+                control = CheckBox(label, self)
+                control.setChecked(bool(value))
+                self.inputs[key] = control
+                port_row.addWidget(control)
+                continue
+            if key == "target_type":
+                control = ComboBox(self)
+                control.addItem(
+                    QCoreApplication.translate("OneBotNoticeType", "Private"),
+                    userData="private",
+                )
+                control.addItem(
+                    QCoreApplication.translate("OneBotNoticeType", "Group"),
+                    userData="group",
+                )
+                control.setCurrentIndex(
+                    max(0, control.findData(str(value).strip().lower()))
+                )
+            else:
+                control = PasswordLineEdit(self) if key == "token" else LineEdit(self)
+                control.setText("" if value is None else str(value))
+                if key == "priority":
+                    control.setPlaceholderText("0-10")
+                    control.textChanged.connect(self._validate_priority)
+                elif key == "target_id":
+                    control.setPlaceholderText(
+                        QCoreApplication.translate(
+                            "OneBotNoticeType", "QQ or group number"
+                        )
+                    )
+                elif key == "url" and channel.name == "OneBot":
+                    control.setPlaceholderText("http://127.0.0.1:5700")
+                elif key == "url" and channel.name == "Webhook":
+                    control.setPlaceholderText("https://example.com/hook")
+            self.inputs[key] = control
+            if key == "port":
+                port_row.setSpacing(10)
+                port_row.addWidget(control)
+                layout.addRow(BodyLabel(label, self), port_row)
+            else:
+                layout.addRow(BodyLabel(label, self), control)
+
+        self.enabled = SwitchButton(self)
+        self.enabled.setChecked(cfg.get(channel.status))
+        layout.addRow(
+            BodyLabel(QCoreApplication.translate(context, channel.status_label), self),
+            self.enabled,
+        )
+        self.viewLayout.addLayout(layout)
+        if channel.name == "Webhook":
+            hint = BodyLabel(
+                QCoreApplication.translate(
+                    "WebhookNoticeType",
+                    "POSTs JSON with text, HTML, Markdown, and optional base64 image fields. "
+                    "If the endpoint rejects image JSON, MFW retries it as multipart form data. "
+                    "Use for custom endpoints; prefer dedicated channels for Gotify/Lark/etc.",
+                ),
+                self,
+            )
+            hint.setWordWrap(True)
+            self.viewLayout.addWidget(hint)
+
+    def _validate_priority(self, text):
+        self.inputs["priority"].setError(not valid_priority(text))
+
+    def _draft(self, *, enabled: bool):
+        values = {}
+        for key, control in self.inputs.items():
+            if key == "ssl":
+                values[key] = control.isChecked()
+            elif key == "target_type":
+                values[key] = control.currentData()
+            else:
+                values[key] = control.text()
+        if enabled and self._previous_token is None and not values["token"]:
+            warn_unreadable(self.channel)
+            return None
+        return destination(self.channel, values, enabled=enabled)
+
+    def validate(self) -> bool:
+        enabled = self.enabled.isChecked()
+        target = self._draft(enabled=enabled)
+        return target is not None and _commit(
+            save_channel, target, enabled, self._previous_token
+        )
 
     def on_test(self):
         if self._pending_test:
+            return
+        target = self._draft(enabled=True)
+        if target is None:
             return
         self._pending_test = uuid4().hex
         self.testButton.setEnabled(False)
         try:
             accepted = send_thread.add_task(
-                self.notice_type.lower(),
-                {"title": self.tr("Test Title"), "text": self.tr("Test Text")},
-                True,
+                target,
+                build_simple_message(self.tr("Test Title"), self.tr("Test Text")),
                 request_id=self._pending_test,
             )
-        except (RuntimeError, ValueError, OSError):
-            logger.exception("提交通知测试失败")
+        except (RuntimeError, ValueError, OSError) as exc:
+            logger.warning("Cannot queue notification test (%s)", type(exc).__name__)
             accepted = False
         if not accepted:
             self.notice_send_finished(self._pending_test)
-            signalBus.info_bar_requested.emit("warning", self.tr("Unable to start notification test."))
+            signalBus.info_bar_requested.emit(
+                "warning", self.tr("Unable to start notification test.")
+            )
 
     def notice_send_finished(self, request_id):
         if request_id == self._pending_test:
             self._pending_test = ""
             self.testButton.setEnabled(True)
 
-    def encrypt_key(self, secret: str) -> str:
-        """加密密钥（返回可写入配置的 utf-8 字符串）。"""
-        secret = str(secret)
-        if not secret:
-            return ""
-
-        encrypted = crypto_manager.encrypt_payload(secret)
-        if isinstance(encrypted, (bytes, bytearray, memoryview)):
-            return bytes(encrypted).decode("utf-8")
-        return str(encrypted)
-
-    def decode_key(self, key_name) -> str:
-        """解密密钥"""
-        mapping = {
-            "dingtalk": cfg.Notice_DingTalk_secret,
-            "lark": cfg.Notice_Lark_secret,
-            "smtp": cfg.Notice_SMTP_password,
-            "wxpusher": cfg.Notice_WxPusher_SPT_token,
-            "qmsg": cfg.Notice_Qmsg_key,
-            "QYWX": cfg.Notice_QYWX_key,
-            "gotify": cfg.Notice_Gotify_token,
-            "webhook": cfg.Notice_Webhook_token,
-            "onebot": cfg.Notice_OneBot_token,
-        }
-        cfg_key = mapping.get(key_name)
-        if cfg_key is None:
-            logger.warning("未找到密钥配置: %s", key_name)
-            return ""
-
-        encrypted_value = cfg.get(cfg_key)
-        if not encrypted_value:
-            return ""
-
-        try:
-            decrypted = crypto_manager.decrypt_payload(encrypted_value)
-            return decrypted.decode("utf-8")
-        except InvalidToken:
-            logger.exception("密钥解密失败: %s", key_name)
-            signalBus.info_bar_requested.emit(
-                "warning",
-                self.tr("decrypt notice key failed: {}，please fill in again and save.").format(key_name),
-            )
-        except Exception:
-            logger.exception("解析密钥时发生错误: %s", key_name)
-            signalBus.info_bar_requested.emit(
-                "warning",
-                self.tr("parse notice key error: {}，please save again.").format(key_name),
-            )
-        return ""
-
-    def on_yes(self):
-        self.save_fields()
-        logger.info(f"保存{self.notice_type}设置")
-        self.accept()
-
-    def on_cancel(self):
-        logger.info("关闭通知设置对话框")
-        self.close()
-
-    def save_fields(self):
-        """子类需要实现此方法来保存字段"""
-        raise NotImplementedError("子类必须实现 save_fields 方法")
-
-
-class DingTalkNoticeType(BaseNoticeType):
-    """钉钉通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "DingTalk")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加钉钉相关的输入框"""
-        dingtalk_url_title = BodyLabel(self)
-        dingtalk_secret_title = BodyLabel(self)
-        dingtalk_status_title = BodyLabel(self)
-        self.dingtalk_url_input = LineEdit(self)
-        self.dingtalk_secret_input = PasswordLineEdit(self)
-        self.dingtalk_status_switch = SwitchButton(self)
-
-        dingtalk_url_title.setText(self.tr("DingTalk Webhook URL:"))
-        dingtalk_secret_title.setText(self.tr("DingTalk Secret:"))
-        dingtalk_status_title.setText(self.tr("DingTalk Status:"))
-
-        self.dingtalk_url_input.setText(cfg.get(cfg.Notice_DingTalk_url))
-        self.dingtalk_secret_input.setText(self.decode_key("dingtalk"))
-        self.dingtalk_status_switch.setChecked(cfg.get(cfg.Notice_DingTalk_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(dingtalk_url_title)
-        col1.addWidget(dingtalk_secret_title)
-        col1.addWidget(dingtalk_status_title)
-
-        col2.addWidget(self.dingtalk_url_input)
-        col2.addWidget(self.dingtalk_secret_input)
-        col2.addWidget(self.dingtalk_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-        self.viewLayout.addLayout(mainLayout)
-        self.dingtalk_url_input.textChanged.connect(self.save_fields)
-        self.dingtalk_secret_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存钉钉相关的输入框"""
-        cfg.set(cfg.Notice_DingTalk_url, self.dingtalk_url_input.text())
-        cfg.set(
-            cfg.Notice_DingTalk_secret,
-            self.encrypt_key(self.dingtalk_secret_input.text()),
-        )
-        cfg.set(cfg.Notice_DingTalk_status, self.dingtalk_status_switch.isChecked())
-
-
-class LarkNoticeType(BaseNoticeType):
-    """飞书通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "Lark")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加飞书相关的输入框"""
-        lark_url_title = BodyLabel(self)
-        lark_secret_title = BodyLabel(self)
-        lark_status_title = BodyLabel(self)
-        self.lark_url_input = LineEdit(self)
-        self.lark_secret_input = PasswordLineEdit(self)
-        self.lark_status_switch = SwitchButton(self)
-
-        lark_url_title.setText(self.tr("Lark Webhook URL:"))
-        lark_secret_title.setText(self.tr("Lark App Key:"))
-        lark_status_title.setText(self.tr("Lark Status:"))
-
-        self.lark_url_input.setText(cfg.get(cfg.Notice_Lark_url))
-        self.lark_secret_input.setText(self.decode_key("lark"))
-        self.lark_status_switch.setChecked(cfg.get(cfg.Notice_Lark_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(lark_url_title)
-        col1.addWidget(lark_secret_title)
-        col1.addWidget(lark_status_title)
-
-        col2.addWidget(self.lark_url_input)
-        col2.addWidget(self.lark_secret_input)
-        col2.addWidget(self.lark_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-        self.viewLayout.addLayout(mainLayout)
-
-        self.lark_url_input.textChanged.connect(self.save_fields)
-        self.lark_secret_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存飞书相关的输入框"""
-        cfg.set(cfg.Notice_Lark_url, self.lark_url_input.text())
-        cfg.set(cfg.Notice_Lark_secret, self.encrypt_key(self.lark_secret_input.text()))
-        cfg.set(cfg.Notice_Lark_status, self.lark_status_switch.isChecked())
-
-
-class QmsgNoticeType(BaseNoticeType):
-    """Qmsg 通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "Qmsg")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 Qmsg 相关的输入框"""
-        sever_title = BodyLabel(self)
-        key_title = BodyLabel(self)
-        user_qq_title = BodyLabel(self)
-        robot_qq_title = BodyLabel(self)
-        qmsg_status_title = BodyLabel(self)
-
-        self.sever_input = LineEdit(self)
-        self.key_input = PasswordLineEdit(self)
-        self.user_qq_input = LineEdit(self)
-        self.robot_qq_input = LineEdit(self)
-        self.qmsg_status_switch = SwitchButton(self)
-
-        sever_title.setText(self.tr("Server:"))
-        key_title.setText(self.tr("Key:"))
-        user_qq_title.setText(self.tr("User QQ:"))
-        robot_qq_title.setText(self.tr("Robot QQ:"))
-        qmsg_status_title.setText(self.tr("Qmsg Status:"))
-
-        self.sever_input.setText(cfg.get(cfg.Notice_Qmsg_sever))
-        self.key_input.setText(self.decode_key("qmsg"))
-        self.user_qq_input.setText(cfg.get(cfg.Notice_Qmsg_user_qq))
-        self.robot_qq_input.setText(cfg.get(cfg.Notice_Qmsg_robot_qq))
-        self.qmsg_status_switch.setChecked(cfg.get(cfg.Notice_Qmsg_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(sever_title)
-        col1.addWidget(key_title)
-        col1.addWidget(user_qq_title)
-        col1.addWidget(robot_qq_title)
-        col1.addWidget(qmsg_status_title)
-
-        col2.addWidget(self.sever_input)
-        col2.addWidget(self.key_input)
-        col2.addWidget(self.user_qq_input)
-        col2.addWidget(self.robot_qq_input)
-        col2.addWidget(self.qmsg_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-        self.viewLayout.addLayout(mainLayout)
-
-        self.sever_input.textChanged.connect(self.save_fields)
-        self.key_input.textChanged.connect(self.save_fields)
-        self.user_qq_input.textChanged.connect(self.save_fields)
-        self.robot_qq_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存 Qmsg 相关的输入框"""
-        cfg.set(cfg.Notice_Qmsg_sever, self.sever_input.text())
-        cfg.set(cfg.Notice_Qmsg_key, self.encrypt_key(self.key_input.text()))
-        cfg.set(cfg.Notice_Qmsg_user_qq, self.user_qq_input.text())
-        cfg.set(cfg.Notice_Qmsg_robot_qq, self.robot_qq_input.text())
-        cfg.set(cfg.Notice_Qmsg_status, self.qmsg_status_switch.isChecked())
-
-
-class SMTPNoticeType(BaseNoticeType):
-    """SMTP 通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "SMTP")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 SMTP 相关的输入框"""
-        server_address_title = BodyLabel(self)
-        server_port_title = BodyLabel(self)
-        user_name_title = BodyLabel(self)
-        password_title = BodyLabel(self)
-        receive_mail_title = BodyLabel(self)
-        smtp_status_title = BodyLabel(self)
-
-        self.server_address_input = LineEdit(self)
-        self.server_port_input = LineEdit(self)
-        self.used_ssl = CheckBox(self.tr("Use SSL"), self)
-        self.user_name_input = LineEdit(self)
-        self.password_input = PasswordLineEdit(self)
-        self.receive_mail_input = LineEdit(self)
-        self.smtp_status_switch = SwitchButton(self)
-
-        server_address_title.setText(self.tr("Server Address:"))
-        server_port_title.setText(self.tr("Server Port:"))
-        user_name_title.setText(self.tr("User Name:"))
-        password_title.setText(self.tr("Password:"))
-        receive_mail_title.setText(self.tr("Receive Mail:"))
-        smtp_status_title.setText(self.tr("SMTP Status:"))
-
-        self.server_address_input.setText(cfg.get(cfg.Notice_SMTP_sever_address))
-        self.server_port_input.setText(cfg.get(cfg.Notice_SMTP_sever_port))
-        self.used_ssl.setChecked(cfg.get(cfg.Notice_SMTP_used_ssl))
-        self.user_name_input.setText(cfg.get(cfg.Notice_SMTP_user_name))
-        self.password_input.setText(self.decode_key("smtp"))
-        self.receive_mail_input.setText(cfg.get(cfg.Notice_SMTP_receive_mail))
-        self.smtp_status_switch.setChecked(cfg.get(cfg.Notice_SMTP_status))
-
-        self.port_field = QHBoxLayout()
-        self.port_field.addWidget(self.server_port_input)
-        self.port_field.addWidget(self.used_ssl)
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(server_address_title)
-        col1.addWidget(server_port_title)
-        col1.addWidget(user_name_title)
-        col1.addWidget(password_title)
-        col1.addWidget(receive_mail_title)
-        col1.addWidget(smtp_status_title)
-
-        col2.addWidget(self.server_address_input)
-        col2.addLayout(self.port_field)
-        col2.addWidget(self.user_name_input)
-        col2.addWidget(self.password_input)
-        col2.addWidget(self.receive_mail_input)
-        col2.addWidget(self.smtp_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-
-        self.viewLayout.addLayout(mainLayout)
-
-        self.server_address_input.textChanged.connect(self.save_fields)
-        self.server_port_input.textChanged.connect(self.save_fields)
-        self.used_ssl.stateChanged.connect(self.save_fields)
-        self.user_name_input.textChanged.connect(self.save_fields)
-        self.password_input.textChanged.connect(self.save_fields)
-        self.receive_mail_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存 SMTP 相关的输入框"""
-        cfg.set(cfg.Notice_SMTP_sever_address, self.server_address_input.text())
-        cfg.set(cfg.Notice_SMTP_sever_port, self.server_port_input.text())
-        cfg.set(cfg.Notice_SMTP_used_ssl, self.used_ssl.isChecked())
-        cfg.set(cfg.Notice_SMTP_user_name, self.user_name_input.text())
-        cfg.set(cfg.Notice_SMTP_password, self.encrypt_key(self.password_input.text()))
-        cfg.set(cfg.Notice_SMTP_receive_mail, self.receive_mail_input.text())
-        cfg.set(cfg.Notice_SMTP_status, self.smtp_status_switch.isChecked())
-
-
-class WxPusherNoticeType(BaseNoticeType):
-    """WxPusher 通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "WxPusher")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 WxPusher 相关的输入框"""
-        wxpusher_spt_title = BodyLabel(self)
-        wxpusher_status_title = BodyLabel(self)
-
-        self.wxpusher_spt_input = PasswordLineEdit(self)
-        self.wxpusher_status_switch = SwitchButton(self)
-
-        wxpusher_spt_title.setText(self.tr("WxPusher Spt:"))
-        wxpusher_status_title.setText(self.tr("WxPusher Status:"))
-
-        self.wxpusher_spt_input.setText(self.decode_key("wxpusher"))
-        self.wxpusher_status_switch.setChecked(cfg.get(cfg.Notice_WxPusher_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(wxpusher_spt_title)
-        col1.addWidget(wxpusher_status_title)
-
-        col2.addWidget(self.wxpusher_spt_input)
-        col2.addWidget(self.wxpusher_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-
-        self.viewLayout.addLayout(mainLayout)
-        self.wxpusher_spt_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存 WxPusher 相关的输入框"""
-        cfg.set(
-            cfg.Notice_WxPusher_SPT_token,
-            self.encrypt_key(self.wxpusher_spt_input.text()),
-        )
-        cfg.set(cfg.Notice_WxPusher_status, self.wxpusher_status_switch.isChecked())
-
-
-class QYWXNoticeType(BaseNoticeType):
-    """企业微信机器人通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "QYWX")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 企业微信机器人 相关的输入框"""
-        qywx_key_title = BodyLabel(self)
-        qywx_status_title = BodyLabel(self)
-
-        self.qywx_key_input = PasswordLineEdit(self)
-        self.qywx_status_switch = SwitchButton(self)
-
-        qywx_key_title.setText(self.tr("QYWXbot Key:"))
-        qywx_status_title.setText(self.tr("QYWXbot Status:"))
-
-        self.qywx_key_input.setText(self.decode_key("QYWX"))
-        self.qywx_status_switch.setChecked(cfg.get(cfg.Notice_QYWX_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(qywx_key_title)
-        col1.addWidget(qywx_status_title)
-
-        col2.addWidget(self.qywx_key_input)
-        col2.addWidget(self.qywx_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-
-        self.viewLayout.addLayout(mainLayout)
-        self.qywx_key_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存 QYWX 相关的输入框"""
-        cfg.set(cfg.Notice_QYWX_key, self.encrypt_key(self.qywx_key_input.text()))
-        cfg.set(cfg.Notice_QYWX_status, self.qywx_status_switch.isChecked())
-
-
-class GotifyNoticeType(BaseNoticeType):
-    """Gotify通知配置对话框"""
-    
-    def __init__(self, parent=None):
-        super().__init__(parent, "Gotify")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 Gotify 相关的输入框"""
-        gotify_url_title = BodyLabel(self)
-        gotify_token_title = BodyLabel(self)
-        gotify_priority_title = BodyLabel(self)
-        gotify_status_title = BodyLabel(self)
-
-        self.gotify_url_input = LineEdit(self)
-        self.gotify_token_input = PasswordLineEdit(self)
-        self.gotify_priority_input = LineEdit(self)
-        self.gotify_priority_input.setPlaceholderText("0-10")
-        # 使用 qfluentwidgets 的错误态能力进行手动验证
-        self.gotify_priority_input.textChanged.connect(self._validate_priority_silent)
-        self.gotify_priority_input.editingFinished.connect(self._validate_priority_loud)
-        self.gotify_status_switch = SwitchButton(self)
-
-        gotify_url_title.setText(self.tr("Gotify Server URL:"))
-        gotify_token_title.setText(self.tr("Gotify App Token:"))
-        gotify_priority_title.setText(self.tr("Notification Priority (0-10):"))
-        gotify_status_title.setText(self.tr("Gotify Status:"))
-
-        self.gotify_url_input.setText(cfg.get(cfg.Notice_Gotify_url))
-        self.gotify_token_input.setText(self.decode_key("gotify"))
-        self.gotify_priority_input.setText(cfg.get(cfg.Notice_Gotify_priority))
-        self.gotify_status_switch.setChecked(cfg.get(cfg.Notice_Gotify_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(gotify_url_title)
-        col1.addWidget(gotify_token_title)
-        col1.addWidget(gotify_priority_title)
-        col1.addWidget(gotify_status_title)
-
-        col2.addWidget(self.gotify_url_input)
-        col2.addWidget(self.gotify_token_input)
-        col2.addWidget(self.gotify_priority_input)
-        col2.addWidget(self.gotify_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-
-        self.viewLayout.addLayout(mainLayout)
-        self.gotify_url_input.textChanged.connect(self.save_fields)
-        self.gotify_token_input.textChanged.connect(self.save_fields)
-        self.gotify_priority_input.textChanged.connect(self.save_fields)
-
-    def _is_priority_valid(self, text: str) -> bool:
-        """判断优先级是否为 0-10 的整数。"""
-        t = text.strip()
-        if not t or not t.isdigit():
-            return False
-        value = int(t)
-        return 0 <= value <= 10
-
-    def _validate_priority(self, *, show_hint: bool) -> bool:
-        """手动验证优先级，并用 LineEdit.setError 展示错误态。"""
-        text = self.gotify_priority_input.text()
-        valid = self._is_priority_valid(text)
-        self.gotify_priority_input.setError(not valid)
-        return valid
-
-    def _validate_priority_silent(self):
-        """实时校验：只更新错误态，不弹提示。"""
-        self._validate_priority(show_hint=False)
-
-    def _validate_priority_loud(self):
-        """失焦校验：更新错误态并弹提示。"""
-        self._validate_priority(show_hint=True)
-
-    def save_fields(self):
-        """保存 Gotify 相关的输入框"""
-        cfg.set(cfg.Notice_Gotify_url, self.gotify_url_input.text())
-        cfg.set(cfg.Notice_Gotify_token, self.encrypt_key(self.gotify_token_input.text()))
-        # priority 只有校验通过才写入，避免非法值落盘后仍可“照样运行”
-        if self._validate_priority(show_hint=False):
-            cfg.set(cfg.Notice_Gotify_priority, self.gotify_priority_input.text().strip())
-        cfg.set(cfg.Notice_Gotify_status, self.gotify_status_switch.isChecked())
-
-
-class WebhookNoticeType(BaseNoticeType):
-    """通用 Webhook 通知配置对话框"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent, "Webhook")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 Webhook 相关的输入框"""
-        webhook_url_title = BodyLabel(self)
-        webhook_token_title = BodyLabel(self)
-        webhook_status_title = BodyLabel(self)
-        hint_label = BodyLabel(self)
-
-        self.webhook_url_input = LineEdit(self)
-        self.webhook_token_input = PasswordLineEdit(self)
-        self.webhook_status_switch = SwitchButton(self)
-
-        webhook_url_title.setText(self.tr("Webhook URL:"))
-        webhook_token_title.setText(self.tr("Bearer Token (optional):"))
-        webhook_status_title.setText(self.tr("Webhook Status:"))
-        hint_label.setText(
-            self.tr(
-                "POSTs JSON with text, HTML, Markdown, and optional base64 image fields. "
-                "If the endpoint rejects image JSON, MFW retries it as multipart form data. "
-                "Use for custom endpoints; prefer dedicated channels for Gotify/Lark/etc."
-            )
-        )
-        hint_label.setWordWrap(True)
-
-        self.webhook_url_input.setText(cfg.get(cfg.Notice_Webhook_url))
-        self.webhook_url_input.setPlaceholderText("https://example.com/hook")
-        self.webhook_token_input.setText(self.decode_key("webhook"))
-        self.webhook_status_switch.setChecked(cfg.get(cfg.Notice_Webhook_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(webhook_url_title)
-        col1.addWidget(webhook_token_title)
-        col1.addWidget(webhook_status_title)
-
-        col2.addWidget(self.webhook_url_input)
-        col2.addWidget(self.webhook_token_input)
-        col2.addWidget(self.webhook_status_switch)
-
-        mainLayout = QHBoxLayout()
-        mainLayout.addLayout(col1)
-        mainLayout.addLayout(col2)
-
-        self.viewLayout.addLayout(mainLayout)
-        self.viewLayout.addWidget(hint_label)
-        self.webhook_url_input.textChanged.connect(self.save_fields)
-        self.webhook_token_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存 Webhook 相关的输入框"""
-        cfg.set(cfg.Notice_Webhook_url, self.webhook_url_input.text().strip())
-        cfg.set(
-            cfg.Notice_Webhook_token,
-            self.encrypt_key(self.webhook_token_input.text()),
-        )
-        cfg.set(cfg.Notice_Webhook_status, self.webhook_status_switch.isChecked())
-
-
-class OneBotNoticeType(BaseNoticeType):
-    """OneBot v11 HTTP 通知配置对话框"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent, "OneBot")
-        self.add_fields()
-
-    def add_fields(self):
-        """添加 OneBot 相关的输入框"""
-        url_title = BodyLabel(self)
-        token_title = BodyLabel(self)
-        target_type_title = BodyLabel(self)
-        target_id_title = BodyLabel(self)
-        status_title = BodyLabel(self)
-
-        self.onebot_url_input = LineEdit(self)
-        self.onebot_token_input = PasswordLineEdit(self)
-        self.onebot_target_type_combo = ComboBox(self)
-        self.onebot_target_id_input = LineEdit(self)
-        self.onebot_status_switch = SwitchButton(self)
-
-        url_title.setText(self.tr("OneBot HTTP API URL:"))
-        token_title.setText(self.tr("Access Token (optional):"))
-        target_type_title.setText(self.tr("Target Type:"))
-        target_id_title.setText(self.tr("Target ID:"))
-        status_title.setText(self.tr("OneBot Status:"))
-
-        self.onebot_target_type_combo.addItem(self.tr("Private"), userData="private")
-        self.onebot_target_type_combo.addItem(self.tr("Group"), userData="group")
-        self.onebot_url_input.setPlaceholderText("http://127.0.0.1:5700")
-        self.onebot_target_id_input.setPlaceholderText(self.tr("QQ or group number"))
-
-        self.onebot_url_input.setText(cfg.get(cfg.Notice_OneBot_url))
-        self.onebot_token_input.setText(self.decode_key("onebot"))
-        target_type = str(cfg.get(cfg.Notice_OneBot_target_type) or "private").strip().lower()
-        target_index = self.onebot_target_type_combo.findData(target_type)
-        if target_index >= 0:
-            self.onebot_target_type_combo.setCurrentIndex(target_index)
-        self.onebot_target_id_input.setText(cfg.get(cfg.Notice_OneBot_target_id))
-        self.onebot_status_switch.setChecked(cfg.get(cfg.Notice_OneBot_status))
-
-        col1 = QVBoxLayout()
-        col2 = QVBoxLayout()
-
-        col1.addWidget(url_title)
-        col1.addWidget(token_title)
-        col1.addWidget(target_type_title)
-        col1.addWidget(target_id_title)
-        col1.addWidget(status_title)
-
-        col2.addWidget(self.onebot_url_input)
-        col2.addWidget(self.onebot_token_input)
-        col2.addWidget(self.onebot_target_type_combo)
-        col2.addWidget(self.onebot_target_id_input)
-        col2.addWidget(self.onebot_status_switch)
-
-        main_layout = QHBoxLayout()
-        main_layout.addLayout(col1)
-        main_layout.addLayout(col2)
-
-        self.viewLayout.addLayout(main_layout)
-        self.onebot_url_input.textChanged.connect(self.save_fields)
-        self.onebot_token_input.textChanged.connect(self.save_fields)
-        self.onebot_target_type_combo.currentIndexChanged.connect(self.save_fields)
-        self.onebot_target_id_input.textChanged.connect(self.save_fields)
-
-    def save_fields(self):
-        """保存 OneBot 相关的输入框"""
-        target_type = self.onebot_target_type_combo.currentData() or "private"
-        cfg.set(cfg.Notice_OneBot_url, self.onebot_url_input.text().strip())
-        cfg.set(
-            cfg.Notice_OneBot_token,
-            self.encrypt_key(self.onebot_token_input.text()),
-        )
-        cfg.set(cfg.Notice_OneBot_target_type, str(target_type))
-        cfg.set(cfg.Notice_OneBot_target_id, self.onebot_target_id_input.text().strip())
-        cfg.set(cfg.Notice_OneBot_status, self.onebot_status_switch.isChecked())
-
 
 class NoticeTimingDialog(MessageBoxBase):
-    """通知时机设置对话框，包含6个复选框控制不同通知时机的开启/关闭"""
-    
     def __init__(self, parent=None):
         super().__init__(parent)
-        
-        # 设置对话框标题
-        self.titleLabel = SubtitleLabel(self.tr("Notification Timing Settings"), self)
-        self.viewLayout.addWidget(self.titleLabel)
+        self.viewLayout.addWidget(
+            SubtitleLabel(self.tr("Notification Timing Settings"), self)
+        )
         self.viewLayout.addSpacing(10)
-        
         self.widget.setMinimumWidth(400)
-        self.widget.setMinimumHeight(300)
-        self.add_fields()
-        self.yesButton.clicked.connect(self.on_yes)
-        self.cancelButton.clicked.connect(self.on_cancel)
-        
-    def add_fields(self):
-        """添加6个复选框"""
-        layout = QVBoxLayout()
-        
-        # 创建6个复选框
-        self.flow_started_checkbox = CheckBox(self.tr("Notify when task flow starts"), self)
-        self.connect_success_checkbox = CheckBox(self.tr("Notify when device connects successfully"), self)
-        self.connect_failed_checkbox = CheckBox(self.tr("Notify when device connection fails"), self)
-        self.task_success_checkbox = CheckBox(self.tr("Notify when task completes successfully"), self)
-        self.task_failed_checkbox = CheckBox(self.tr("Notify when task fails"), self)
-        self.post_task_checkbox = CheckBox(self.tr("Notify when task flow completes"), self)
-        
-        # 从配置中读取当前状态
-        self.flow_started_checkbox.setChecked(cfg.get(cfg.when_flow_started))
-        self.connect_success_checkbox.setChecked(cfg.get(cfg.when_connect_success))
-        self.connect_failed_checkbox.setChecked(cfg.get(cfg.when_connect_failed))
-        self.task_success_checkbox.setChecked(cfg.get(cfg.when_task_success))
-        self.task_failed_checkbox.setChecked(cfg.get(cfg.when_task_failed))
-        self.post_task_checkbox.setChecked(cfg.get(cfg.when_post_task))
-        
-        # 添加到布局
-        layout.addWidget(self.flow_started_checkbox)
-        layout.addWidget(self.connect_success_checkbox)
-        layout.addWidget(self.connect_failed_checkbox)
-        layout.addWidget(self.task_success_checkbox)
-        layout.addWidget(self.task_failed_checkbox)
-        layout.addWidget(self.post_task_checkbox)
-        layout.addStretch()
-        
-        self.viewLayout.addLayout(layout)
-        
-    def save_fields(self):
-        """保存复选框状态到配置"""
-        cfg.set(cfg.when_flow_started, self.flow_started_checkbox.isChecked())
-        cfg.set(cfg.when_connect_success, self.connect_success_checkbox.isChecked())
-        cfg.set(cfg.when_connect_failed, self.connect_failed_checkbox.isChecked())
-        cfg.set(cfg.when_task_success, self.task_success_checkbox.isChecked())
-        cfg.set(cfg.when_task_failed, self.task_failed_checkbox.isChecked())
-        cfg.set(cfg.when_post_task, self.post_task_checkbox.isChecked())
-        logger.info("保存通知时机设置")
-        
-    def on_yes(self):
-        """确认按钮点击事件"""
-        self.save_fields()
-        self.accept()
-        
-    def on_cancel(self):
-        """取消按钮点击事件"""
-        logger.info("取消通知时机设置")
-        self.close()
+        self.checkboxes = {}
+        for timing in Timing:
+            checkbox = CheckBox(self.tr(timing.label), self)
+            checkbox.setChecked(cfg.get(timing.item))
+            self.checkboxes[timing.item] = checkbox
+            self.viewLayout.addWidget(checkbox)
+
+    def validate(self) -> bool:
+        return _commit(
+            save_values,
+            {item: box.isChecked() for item, box in self.checkboxes.items()},
+        )

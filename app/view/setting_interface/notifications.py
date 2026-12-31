@@ -4,16 +4,10 @@ from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import PrimaryPushSettingCard, SettingCardGroup, SwitchSettingCard
 
 from app.common.config import cfg
+from app.utils.notice_settings import CHANNELS
 from app.view.setting_interface.widget.notice_type import (
-    DingTalkNoticeType,
-    GotifyNoticeType,
-    LarkNoticeType,
+    BaseNoticeType,
     NoticeTimingDialog,
-    OneBotNoticeType,
-    QYWXNoticeType,
-    SMTPNoticeType,
-    WebhookNoticeType,
-    WxPusherNoticeType,
 )
 
 
@@ -23,97 +17,8 @@ class NotificationSettings(SettingCardGroup):
             QCoreApplication.translate("SettingInterface", "Notice"), parent
         )
         self.channels = {}
-        for title, flag, dialog, enabled, disabled in (
-            (
-                QCoreApplication.translate("SettingInterface", "DingTalk"),
-                cfg.Notice_DingTalk_status,
-                DingTalkNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "DingTalk Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "DingTalk Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "Lark"),
-                cfg.Notice_Lark_status,
-                LarkNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "Lark Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "Lark Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "SMTP"),
-                cfg.Notice_SMTP_status,
-                SMTPNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "SMTP Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "SMTP Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "WxPusher"),
-                cfg.Notice_WxPusher_status,
-                WxPusherNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "WxPusher Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "WxPusher Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "QYWX"),
-                cfg.Notice_QYWX_status,
-                QYWXNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "QYWX Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "QYWX Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "Gotify"),
-                cfg.Notice_Gotify_status,
-                GotifyNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "Gotify Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "Gotify Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "Webhook"),
-                cfg.Notice_Webhook_status,
-                WebhookNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "Webhook Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "Webhook Notification Disabled"
-                ),
-            ),
-            (
-                QCoreApplication.translate("SettingInterface", "OneBot"),
-                cfg.Notice_OneBot_status,
-                OneBotNoticeType,
-                QCoreApplication.translate(
-                    "SettingInterface", "OneBot Notification Enabled"
-                ),
-                QCoreApplication.translate(
-                    "SettingInterface", "OneBot Notification Disabled"
-                ),
-            ),
-        ):
-            self._add_channel(title, flag, dialog, enabled, disabled)
+        for channel in CHANNELS:
+            self._add_channel(channel)
 
         self.notice_send_screenshot_card = SwitchSettingCard(
             FIF.PHOTO,
@@ -143,12 +48,17 @@ class NotificationSettings(SettingCardGroup):
 
         self.notice_timing_card.clicked.connect(self._timing)
 
-    def _add_channel(self, title, flag, dialog_type, enabled, disabled):
+    def _add_channel(self, channel):
         def text():
-            return enabled if cfg.get(flag) else disabled
+            source = (
+                channel.enabled_text
+                if cfg.get(channel.status)
+                else channel.disabled_text
+            )
+            return QCoreApplication.translate("SettingInterface", source)
 
         def edit():
-            dialog = dialog_type(self.window())
+            dialog = BaseNoticeType(self.window(), channel)
             try:
                 if dialog.exec() == QDialog.DialogCode.Accepted:
                     card.setContent(text())
@@ -158,12 +68,12 @@ class NotificationSettings(SettingCardGroup):
         card = PrimaryPushSettingCard(
             text=QCoreApplication.translate("SettingInterface", "Modify"),
             icon=FIF.SEND,
-            title=title,
+            title=QCoreApplication.translate("SettingInterface", channel.name),
             content=text(),
             parent=self,
         )
         card.clicked.connect(edit)
-        self.channels[flag] = card
+        self.channels[channel.status] = card
         self.addSettingCard(card)
 
     def _timing(self):

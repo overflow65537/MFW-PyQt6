@@ -138,11 +138,5 @@ class RuntimeFacade:
         return self._manager.answer(info, accepted)
 
     @staticmethod
-    def stop_notification_thread(timeout_ms: int = 5000):
-        if send_thread.isRunning():
-            while send_thread.isRunning() and not send_thread.wait_until_idle(
-                timeout_ms / 1000
-            ):
-                continue
-            while not send_thread.stop(timeout_ms):
-                continue
+    def stop_notification_thread():
+        send_thread.stop()

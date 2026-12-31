@@ -824,6 +824,10 @@ You downloaded the single UI, please download the resource file from the corresp
     <context>
         <name>BaseNoticeType</name>
         <message>
+            <source>Failed to save notification settings. Please try again.</source>
+            <translation>通知設定儲存失敗，請再試一次。</translation>
+        </message>
+        <message>
             <location filename="../view/setting_interface/widget/notice_type.py" line="29" />
             <source>Test</source>
             <translation>測試</translation>
@@ -3221,6 +3225,10 @@ interface.name 欄位可能與 multi_config.json 中的套件金鑰不符。請�
     </context>
     <context>
         <name>NoticeTimingDialog</name>
+        <message>
+            <source>Notify every hour while a task is running</source>
+            <translation>任務執行期間每小時提醒一次</translation>
+        </message>
         <message>
             <location filename="../view/setting_interface/widget/notice_type.py" line="619" />
             <source>Notification Timing Settings</source>

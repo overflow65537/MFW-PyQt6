@@ -61,9 +61,9 @@ class TestNoticeContent(unittest.TestCase):
         self.assertIn("**[ERROR]**", payload.markdown_body)
         self.assertIn("plain", payload.markdown_body)
 
-    def test_message_dict_omits_empty_image(self):
+    def test_simple_message_has_no_image_by_default(self):
         payload = build_simple_message("Title", "Body", timestamp="now")
-        self.assertNotIn("image_bytes", payload.as_message_dict())
+        self.assertIsNone(payload.image_bytes)
 
     def test_image_payload_contains_base64_md5_and_data_uri(self):
         image = b"\x89PNG\r\n\x1a\nexample"

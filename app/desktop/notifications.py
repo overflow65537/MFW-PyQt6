@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
-from datetime import datetime
 import time
+from collections import deque
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
@@ -15,7 +14,12 @@ from app.core.model import Event, Outcome, Phase, RunResult
 from app.core.run_rule.evaluator import RunRuleDecision, format_decision_zh
 from app.utils import notice
 from app.utils.logger import logger
-from app.utils.notice import NoticeTiming as Timing
+from app.utils.notice_content import (
+    build_custom_message,
+    build_log_summary,
+    build_simple_message,
+)
+from app.utils.notice_settings import Timing, enabled_destinations
 
 
 def tr(text: str) -> str:
@@ -32,12 +36,8 @@ class RunNotifications:
         self.log = log
         self.notify = notify or (lambda message: log("INFO", message))
         self.history = deque(maxlen=500)
-        self.channels = tuple(
-            key for key, item in notice.NOTICE_CHANNEL_STATUS.items() if cfg.get(item)
-        )
-        self.timings = {
-            event for event, item in notice.NOTICE_EVENT_CONFIG.items() if cfg.get(item)
-        }
+        self.channels = enabled_destinations()
+        self.timings = frozenset(event for event in Timing if cfg.get(event.item))
         self.screenshots = cfg.get(cfg.notice_send_screenshot)
         self.summary_image = None
         self.timer: asyncio.TimerHandle | None = None
@@ -45,7 +45,7 @@ class RunNotifications:
 
     @property
     def images(self) -> frozenset[str]:
-        if not self.channels:
+        if not any(target.channel.images for target in self.channels):
             return frozenset()
         # Builtins have their own image switch, independent of automatic notices.
         requested = {"notification_requested"}
@@ -63,25 +63,25 @@ class RunNotifications:
         return frozenset(requested)
 
     def collect(self, level, text):
-        self.history.append(f"[{datetime.now():%H:%M:%S}][{level}]{text}")
+        self.history.append(f"[{time.strftime('%H:%M:%S')}][{level}]{text}")
 
     def _send(self, timing, title, text, image=None):
         if not self.channels or (timing is not None and timing not in self.timings):
             return
         if timing is None:
-            kind = "custom"
+            builder = build_custom_message
         else:
             title = f"[{self.name}] {title}"
-            kind = (
-                "logs"
+            builder = (
+                build_log_summary
                 if timing in (Timing.WHEN_POST_TASK, Timing.WHEN_TASK_TIMEOUT)
-                else "simple"
+                else build_simple_message
             )
         try:
             notice.broadcast_enabled_notices(
-                title, text, image, channels=self.channels, content_kind=kind
+                self.channels, builder(title, text, image_bytes=image)
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - delivery must never fail the run
             logger.warning("Failed to queue notification (%s)", type(exc).__name__)
             self.log("WARNING", tr("Failed to send notification"))
 

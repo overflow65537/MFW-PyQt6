@@ -1,157 +1,291 @@
-from __future__ import annotations
+"""Exercise all outbound protocols without creating a connection."""
 
 import base64
 import hashlib
-import unittest
-from unittest.mock import patch
+import hmac
+import smtplib
+from dataclasses import replace
+from email import message_from_string, policy
+from unittest.mock import MagicMock, Mock, patch
 
-from app.utils.notice import DingTalk, Lark, NoticeErrorCode, OneBot, QYWX, SMTP, Webhook
+import pytest
+import requests
+
+from app.utils import notice_channels as protocol
+from app.utils.network_error_helper import NetworkErrorCategory
+from app.utils.notice import deliver
+from app.utils.notice_channels import Code
 from app.utils.notice_content import build_simple_message
+from app.utils.notice_settings import CHANNELS, Destination
+
+IMAGE = b"\x89PNG\r\n\x1a\nimage"
+PAYLOAD = build_simple_message("Title", "Body", timestamp="now", image_bytes=IMAGE)
+TEXT = replace(PAYLOAD, image_bytes=None)
+HTTP_CHANNELS = [channel for channel in CHANNELS if channel.name != "SMTP"]
 
 
-class TestNoticeChannels(unittest.TestCase):
-    def setUp(self):
-        self.message = build_simple_message(
-            "Title",
-            "Body",
-            timestamp="2026-09-19 20:00:00",
-            image_bytes=b"\x89PNG\r\n\x1a\nimage",
-        ).as_message_dict()
+def response(data=None, status=200):
+    reply = Mock(status_code=status)
+    reply.json.return_value = data
+    return reply
 
-    def test_dingtalk_uses_markdown_variant(self):
-        message = DingTalk().msg(self.message)
-        self.assertEqual("markdown", message["msgtype"])
-        self.assertEqual(
-            self.message["markdown"],
-            message["markdown"]["text"],
-        )
 
-    def test_qywx_image_contains_base64_and_md5(self):
-        image = b"\x89PNG\r\n\x1a\nimage"
-        message = QYWX.image_msg(image)
+@pytest.fixture(autouse=True)
+def post(monkeypatch):
+    http = Mock()
+    monkeypatch.setattr(requests, "post", http)
+    monkeypatch.setattr(smtplib, "SMTP", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(smtplib, "SMTP_SSL", MagicMock(side_effect=AssertionError))
+    return http
 
-        self.assertIsNotNone(message)
-        self.assertEqual("image", message["msgtype"])
-        self.assertEqual(
-            base64.b64encode(image).decode("ascii"),
-            message["image"]["base64"],
-        )
-        self.assertEqual(hashlib.md5(image).hexdigest(), message["image"]["md5"])
 
-    def test_lark_uses_interactive_markdown_card(self):
-        channel = Lark()
-        channel.sign = lambda: ["https://example.com", "timestamp", "signature"]
+def test_dingtalk_markdown_and_signed_query(post):
+    post.return_value = response({"errcode": 0})
+    with patch.object(protocol.time, "time", return_value=1234):
+        result = protocol.dingtalk({"url": "endpoint", "token": "secret"}, PAYLOAD)
+    assert result == Code.SUCCESS
+    request = post.call_args.kwargs
+    expected = hmac.digest(b"secret", b"1234000\nsecret", "sha256")
+    assert request["params"] == {
+        "timestamp": "1234000",
+        "sign": base64.b64encode(expected).decode(),
+    }
+    assert request["json"] == {
+        "msgtype": "markdown",
+        "markdown": {"title": PAYLOAD.title, "text": PAYLOAD.markdown_body},
+    }
+    protocol.dingtalk({"url": "endpoint", "token": ""}, PAYLOAD)
+    assert post.call_args.kwargs["params"] == {}
 
-        message = channel.msg(self.message)
 
-        self.assertEqual("interactive", message["msg_type"])
-        markdown = message["card"]["elements"][0]["text"]
-        self.assertEqual("lark_md", markdown["tag"])
-        self.assertEqual(self.message["markdown"], markdown["content"])
+def test_lark_uses_signed_interactive_markdown_card(post):
+    post.return_value = response({"code": 0})
+    with patch.object(protocol.time, "time", return_value=1234):
+        result = protocol.lark({"url": "endpoint", "token": "secret"}, PAYLOAD)
+    assert result == Code.SUCCESS
+    body = post.call_args.kwargs["json"]
+    assert body["timestamp"] == "1234"
+    digest = hmac.digest(b"1234\nsecret", b"", "sha256")
+    assert body["sign"] == base64.b64encode(digest).decode()
+    assert body["msg_type"] == "interactive"
+    assert body["card"]["elements"][0]["text"] == {
+        "tag": "lark_md",
+        "content": PAYLOAD.markdown_body,
+    }
 
-    def test_qywx_truncates_long_markdown_to_api_limit(self):
-        message = dict(self.message)
-        message["markdown"] = "测" * 5000
 
-        content = QYWX().msg(message)["markdown"]["content"]
-
-        self.assertLessEqual(len(content.encode("utf-8")), 3900)
-        self.assertTrue(content.endswith("…"))
-
-    def test_smtp_embeds_and_attaches_screenshot(self):
-        message = dict(self.message)
-        message["image_bytes"] = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0l"
-            "EQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-        )
-
-        with patch("app.utils.notice.cfg.get", return_value="test@example.com"):
-            mime = SMTP().msg(message)
-
-        self.assertEqual("multipart/related", mime.get_content_type())
-        image_parts = [
-            part for part in mime.walk() if part.get_content_maintype() == "image"
+@pytest.mark.parametrize("ssl", [True, False])
+@pytest.mark.parametrize("image", [True, False])
+def test_smtp_headers_body_and_inline_and_attached_screenshot(ssl, image):
+    method = smtplib.SMTP_SSL if ssl else smtplib.SMTP
+    method.side_effect = None
+    client = method.return_value.__enter__.return_value
+    client.sendmail.return_value = {}
+    values = {
+        "host": "localhost",
+        "port": "25",
+        "user": "a@example.invalid",
+        "receiver": "b@example.invalid",
+        "ssl": ssl,
+        "token": "test-password",
+    }
+    assert protocol.smtp(values, PAYLOAD if image else TEXT) == Code.SUCCESS
+    method.assert_called_once_with("localhost", 25, timeout=protocol.TIMEOUT)
+    client.login.assert_called_once_with(values["user"], values["token"])
+    sender, receiver, data = client.sendmail.call_args.args
+    mail = message_from_string(data, policy=policy.default)
+    assert mail["From"] == sender == values["user"]
+    assert mail["To"] == receiver == values["receiver"]
+    assert mail["Subject"] == "Title"
+    if image:
+        assert mail.get_content_type() == "multipart/related"
+        images = [
+            part for part in mail.walk() if part.get_content_maintype() == "image"
         ]
-        self.assertEqual(2, len(image_parts))
-        html_part = mime.get_payload()[0]
-        html_body = html_part.get_payload(decode=True).decode("utf-8")
-        self.assertIn("cid:screenshot", html_body)
-
-    def test_webhook_json_contains_rich_text_and_image_fields(self):
-        message = Webhook().msg(self.message)
-
-        self.assertEqual(self.message["html"], message["html"])
-        self.assertEqual(self.message["markdown"], message["markdown"])
-        self.assertIn("image_base64", message)
-        self.assertIn("image_md5", message)
-        self.assertEqual("image/png", message["image_content_type"])
-
-    def test_webhook_multipart_contains_image_file(self):
-        payload = Webhook._multipart_payload(self.message)
-
-        self.assertIsNotNone(payload)
-        data, files = payload
-        self.assertEqual(self.message["text"], data["content"])
-        self.assertEqual(self.message["text"], data["text"])
-        self.assertEqual("screenshot.png", files["image"][0])
-        self.assertEqual("image/png", files["image"][2])
-
-    def test_onebot_text_only_segment(self):
-        message = dict(self.message)
-        message.pop("image_bytes", None)
-
-        segments = OneBot().msg(message)
-
-        self.assertEqual(1, len(segments))
-        self.assertEqual("text", segments[0]["type"])
-        self.assertEqual(f"Title\n{message['text']}", segments[0]["data"]["text"])
-
-    def test_onebot_appends_base64_image_segment(self):
-        segments = OneBot().msg(self.message)
-
-        self.assertEqual(2, len(segments))
-        self.assertEqual("image", segments[1]["type"])
-        self.assertTrue(segments[1]["data"]["file"].startswith("base64://"))
-
-    def _onebot_cfg(self, target_type: str, target_id: str):
-        from app.common.config import cfg
-
-        def fake_get(item):
-            if item is cfg.Notice_OneBot_url:
-                return "http://127.0.0.1:5700/"
-            if item is cfg.Notice_OneBot_target_type:
-                return target_type
-            if item is cfg.Notice_OneBot_target_id:
-                return target_id
-            return ""
-
-        return fake_get
-
-    def test_onebot_private_endpoint_uses_user_id(self):
-        message = dict(self.message)
-        message.pop("image_bytes", None)
-        with patch("app.utils.notice.cfg.get", side_effect=self._onebot_cfg("private", "123456")):
-            request = OneBot().build_request(message)
-
-        self.assertNotIsInstance(request, NoticeErrorCode)
-        endpoint, payload, headers = request
-        self.assertEqual("http://127.0.0.1:5700/send_private_msg", endpoint)
-        self.assertEqual(123456, payload["user_id"])
-        self.assertNotIn("group_id", payload)
-        self.assertNotIn("Authorization", headers)
-
-    def test_onebot_group_endpoint_uses_group_id(self):
-        message = dict(self.message)
-        message.pop("image_bytes", None)
-        with patch("app.utils.notice.cfg.get", side_effect=self._onebot_cfg("group", "987654")):
-            request = OneBot().build_request(message)
-
-        self.assertNotIsInstance(request, NoticeErrorCode)
-        endpoint, payload, _headers = request
-        self.assertEqual("http://127.0.0.1:5700/send_group_msg", endpoint)
-        self.assertEqual(987654, payload["group_id"])
-        self.assertNotIn("user_id", payload)
+        assert [part.get_content_disposition() for part in images] == [
+            "inline",
+            "attachment",
+        ]
+        assert images[0]["Content-ID"] == "<screenshot>"
+        assert all(part.get_payload(decode=True) == IMAGE for part in images)
+        assert "cid:screenshot" in mail.get_payload()[0].get_content()
+    else:
+        assert mail.get_content_type() == "text/html"
+        assert PAYLOAD.html_body in mail.get_content()
+    method.return_value.__exit__.assert_called_once()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_smtp_login_failure_closes_connection_and_redacts_error():
+    smtplib.SMTP.side_effect = None
+    client = smtplib.SMTP.return_value.__enter__.return_value
+    client.login.side_effect = smtplib.SMTPAuthenticationError(535, b"private")
+    values = {
+        "host": "localhost",
+        "port": "25",
+        "user": "user",
+        "receiver": "receiver",
+        "ssl": False,
+        "token": "private",
+    }
+    target = Destination(next(c for c in CHANNELS if c.name == "SMTP"), values)
+    result = deliver(target, PAYLOAD)
+    assert result.code == Code.SMTP_CONNECT_FAILED
+    assert "private" not in result.message
+    smtplib.SMTP.return_value.__exit__.assert_called_once()
+    client.sendmail.assert_not_called()
+
+
+def test_wxpusher_inline_data_and_size_fallback(post):
+    post.return_value = response({"code": 1000})
+    assert protocol.wxpusher({"token": "fixture"}, PAYLOAD) == Code.SUCCESS
+    body = post.call_args.kwargs["json"]
+    assert body["spt"] == "fixture" and body["contentType"] == 2
+    assert body["summary"] == PAYLOAD.title
+    assert body["content"].startswith(PAYLOAD.html_body)
+    assert "data:image/png;base64," in body["content"]
+    large = replace(PAYLOAD, html_body="x" * 65000)
+    assert protocol.wxpusher({"token": "fixture"}, large) == Code.SUCCESS
+    assert post.call_args.kwargs["json"]["content"] == large.html_body
+
+
+def test_qywx_text_before_image_and_image_failure_preserves_text_success(post):
+    post.side_effect = [response({"errcode": 0}), response({"errcode": 1})]
+    long_message = replace(PAYLOAD, markdown_body="测" * 5000)
+    assert protocol.qywx({"token": "fixture"}, long_message) == Code.SUCCESS
+    text, image = post.call_args_list
+    content = text.kwargs["json"]["markdown"]["content"]
+    assert len(content.encode()) <= 3900 and content.endswith("…")
+    assert text.kwargs["params"] == image.kwargs["params"] == {"key": "fixture"}
+    assert image.kwargs["timeout"] == protocol.TIMEOUT
+    assert image.kwargs["json"] == {
+        "msgtype": "image",
+        "image": {
+            "base64": base64.b64encode(IMAGE).decode(),
+            "md5": hashlib.md5(IMAGE).hexdigest(),
+        },
+    }
+
+
+def test_gotify_plain_text_and_priority(post):
+    post.return_value = response()
+    assert (
+        protocol.gotify({"url": "endpoint", "token": "key", "priority": "10"}, PAYLOAD)
+        == Code.SUCCESS
+    )
+    request = post.call_args.kwargs
+    assert request["headers"]["X-Gotify-Key"] == "key"
+    assert request["json"] == {
+        "title": "Title",
+        "message": PAYLOAD.plain_text,
+        "priority": 10,
+    }
+
+
+@pytest.mark.parametrize("status", [400, 413, 415, 422])
+def test_webhook_json_to_multipart_reuses_image_and_authentication(post, status):
+    post.side_effect = [response(status=status), response(status=204)]
+    assert (
+        protocol.webhook({"url": "endpoint", "token": "key"}, PAYLOAD) == Code.SUCCESS
+    )
+    first, retry = post.call_args_list
+    body = first.kwargs["json"]
+    assert body["html"] == PAYLOAD.html_body
+    assert body["markdown"] == PAYLOAD.markdown_body
+    assert body["text"] == body["message"] == PAYLOAD.plain_text
+    assert body["image_content_type"] == "image/png"
+    assert body["image_base64"] == base64.b64encode(IMAGE).decode()
+    assert body["image_md5"] == hashlib.md5(IMAGE).hexdigest()
+    assert (
+        retry.kwargs["data"]["content"]
+        == retry.kwargs["data"]["text"]
+        == PAYLOAD.plain_text
+    )
+    assert retry.kwargs["files"]["image"] == ("screenshot.png", IMAGE, "image/png")
+    assert (
+        first.kwargs["headers"]
+        == retry.kwargs["headers"]
+        == {"Authorization": "Bearer key"}
+    )
+    assert retry.kwargs["timeout"] == protocol.TIMEOUT
+
+
+@pytest.mark.parametrize(
+    ("payload", "status"), [(TEXT, 413), (PAYLOAD, 401), (PAYLOAD, 500)]
+)
+def test_webhook_rejections_without_retry(post, payload, status):
+    post.return_value = response(status=status)
+    assert (
+        protocol.webhook({"url": "endpoint", "token": ""}, payload)
+        == Code.RESPONSE_ERROR
+    )
+    assert post.call_count == 1
+    assert "Authorization" not in post.call_args.kwargs["headers"]
+    if payload.image_bytes is None:
+        assert not any(
+            key.startswith("image_") for key in post.call_args.kwargs["json"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("target", "key"), [("private", "user_id"), ("group", "group_id")]
+)
+@pytest.mark.parametrize("image", [True, False])
+def test_onebot_endpoint_auth_and_segments(post, target, key, image):
+    values = {
+        "url": "http://localhost/",
+        "target_type": target,
+        "target_id": "123456",
+        "token": "key" if image else "",
+    }
+    post.return_value = response({"status": "ok", "retcode": "0"})
+    assert protocol.onebot(values, PAYLOAD if image else TEXT) == Code.SUCCESS
+    assert post.call_args.args[0] == f"http://localhost/send_{target}_msg"
+    assert post.call_args.kwargs["headers"] == (
+        {"Authorization": "Bearer key"} if image else {}
+    )
+    segments = [{"type": "text", "data": {"text": "Title\n" + PAYLOAD.plain_text}}]
+    if image:
+        segments.append(
+            {
+                "type": "image",
+                "data": {"file": "base64://" + base64.b64encode(IMAGE).decode()},
+            }
+        )
+    assert post.call_args.kwargs["json"] == {key: 123456, "message": segments}
+
+
+@pytest.mark.parametrize("channel", HTTP_CHANNELS, ids=lambda c: c.name)
+@pytest.mark.parametrize("failure", ["timeout", "rejected", "invalid-json"])
+def test_http_errors_and_redaction(post, channel, failure, caplog):
+    values = {
+        "url": "https://test.invalid/private",
+        "token": "private",
+        "priority": "2",
+        "target_type": "private",
+        "target_id": "1",
+    }
+    target = Destination(channel, values)
+    if failure == "timeout":
+        post.side_effect = requests.Timeout("secret-key")
+    elif failure == "rejected":
+        status = 500 if channel.name in {"Webhook", "Gotify"} else 200
+        post.return_value = response(
+            {"errcode": 4, "code": -1, "retcode": 99, "detail": "secret-key"}, status
+        )
+    else:
+        post.return_value = response()
+        post.return_value.json.side_effect = ValueError("secret-key")
+    result = deliver(target, PAYLOAD)
+    assert result.channel == channel.name
+    assert post.call_count == 1
+    assert 0 < post.call_args.kwargs["timeout"] <= 30
+    if failure == "timeout":
+        assert result.category == NetworkErrorCategory.TIMEOUT
+    elif failure == "rejected":
+        assert result.code == Code.RESPONSE_ERROR
+    elif channel.name in {"Webhook", "Gotify"}:
+        assert result.code == Code.SUCCESS  # HTTP status alone is authoritative.
+    else:
+        assert result.category == NetworkErrorCategory.RESPONSE_ERROR
+    for private in ("secret-key", "test.invalid", "Body"):
+        assert private not in result.message and private not in caplog.text

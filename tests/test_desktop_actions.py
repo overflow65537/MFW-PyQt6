@@ -1,11 +1,13 @@
 """GUI timing, delivery and after-run actions never own the execution lock."""
 
 import asyncio
-from dataclasses import replace
 import sys
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from core_case import write_case
+from test_runtime_context import DesktopCase
+
 from app.common.config import cfg
 from app.common.constants import POST_ACTION
 from app.core.device.targets import target_lock
@@ -14,7 +16,7 @@ from app.core.model import Event, Outcome, Phase, RunMode, RunResult, TaskResult
 from app.desktop.notifications import RunNotifications, Timing
 from app.desktop.post_actions import PostActionHandler
 from app.utils import notice
-from test_runtime_context import DesktopCase
+from app.utils.notice_settings import CHANNELS
 
 
 def event(kind, **data):
@@ -28,11 +30,15 @@ class NotificationTests(DesktopCase):
         def read(item):
             if item is cfg.notice_send_screenshot:
                 return screenshots
-            for name, configured in notice.NOTICE_CHANNEL_STATUS.items():
-                if item is configured:
-                    return name == "webhook"
-            for timing, configured in notice.NOTICE_EVENT_CONFIG.items():
-                if item is configured:
+            if item is cfg.Notice_Webhook_url:
+                return "https://test.invalid"
+            if item is cfg.Notice_Webhook_token:
+                return ""
+            for channel in CHANNELS:
+                if item is channel.status:
+                    return channel.name == "Webhook"
+            for timing in Timing:
+                if item is timing.item:
                     return timing in timings
             return real(item)
 
@@ -49,7 +55,10 @@ class NotificationTests(DesktopCase):
                     "BuiltinExternalNotification",
                     "N",
                     True,
-                    {"include_screenshot": {"value": "Yes"}},
+                    {
+                        "include_screenshot": {"value": "Yes"},
+                        "external_notice": {"value": {"text": "*custom*"}},
+                    },
                     "builtin",
                     "external_notification",
                 ),
@@ -63,9 +72,10 @@ class NotificationTests(DesktopCase):
         self.assertEqual(2, len(result.tasks))
         notice.broadcast_enabled_notices.assert_called_once()
         args = notice.broadcast_enabled_notices.call_args
-        self.assertEqual("custom", args.kwargs["content_kind"])
-        self.assertEqual(("webhook",), args.kwargs["channels"])
-        self.assertTrue(args.args[2].startswith(b"\x89PNG"))
+        channels, payload = args.args
+        self.assertIn(r"\*custom\*", payload.markdown_body)
+        self.assertEqual(("Webhook",), tuple(t.channel.name for t in channels))
+        self.assertTrue(payload.image_bytes.startswith(b"\x89PNG"))
         self.assertEqual(2, self.native.screencap_test.call_count)
         # Re-reading logs and re-rendering a different configuration is side-effect free.
         self.assertTrue(self.a.logs.entries)

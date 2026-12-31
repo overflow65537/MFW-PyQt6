@@ -78,28 +78,8 @@ MIRROR_CODE_TO_CATEGORY: dict[int, NetworkErrorCategory] = {
 MIRROR_FALLBACK_CODES = frozenset({7001, 7002, 7003, 7004})
 
 NOTICE_CHANNEL_LABELS: dict[str, str] = {
-    "dingtalk": "DingTalk",
-    "lark": "Lark",
-    "smtp": "SMTP",
-    "wxpusher": "WxPusher",
     "qywx": "WeCom",
-    "gotify": "Gotify",
-    "webhook": "Webhook",
-    "onebot": "OneBot",
 }
-
-SEND_FUNC_TO_CHANNEL: dict[str, str] = {
-    "dingtalk_send": "dingtalk",
-    "lark_send": "lark",
-    "SMTP_send": "smtp",
-    "WxPusher_send": "wxpusher",
-    "QYWX_send": "qywx",
-    "gotify_send": "gotify",
-    "webhook_send": "webhook",
-    "onebot_send": "onebot",
-}
-
-_notice_error_context: dict[str, NetworkErrorInfo] = {}
 
 
 def _default_tr(text: str) -> str:
@@ -267,7 +247,7 @@ def _notice_message(
     category: NetworkErrorCategory,
     tr: TranslateFn,
 ) -> str:
-    label = NOTICE_CHANNEL_LABELS.get(channel, channel)
+    label = NOTICE_CHANNEL_LABELS.get(channel.lower(), channel)
     if category == NetworkErrorCategory.SSL_ERROR:
         return tr(
             "{channel} send failed: SSL error. Check certificate or proxy settings."
@@ -449,37 +429,22 @@ def normalize_download_error(
     )
 
 
-def set_notice_error_context(channel: str, info: NetworkErrorInfo) -> None:
-    _notice_error_context[channel] = info
-
-
-def pop_notice_error_context(channel: str) -> NetworkErrorInfo | None:
-    return _notice_error_context.pop(channel, None)
-
-
-def channel_from_send_func(send_func_name: str) -> str:
-    return SEND_FUNC_TO_CHANNEL.get(send_func_name, send_func_name)
-
-
 def format_notice_result_message(
-    send_func_name: str,
+    channel: str,
     error_code: int,
     tr: TranslateFn | None = None,
+    *,
+    cached: NetworkErrorInfo | None = None,
 ) -> str:
     translate = tr or _default_tr
-    channel = channel_from_send_func(send_func_name)
-    label = NOTICE_CHANNEL_LABELS.get(channel, channel)
-
+    label = NOTICE_CHANNEL_LABELS.get(channel.lower(), channel)
     if error_code == 0:
         return translate("{channel} sent successfully.").format(channel=label)
-    if error_code == 1:
-        return translate("{channel} notifications are disabled.").format(channel=label)
     if error_code == 2:
         return translate("{channel}: required settings are empty.").format(channel=label)
     if error_code == 3:
         return translate("{channel}: invalid URL or parameter format.").format(channel=label)
     if error_code == 4:
-        cached = pop_notice_error_context(channel)
         if cached is not None:
             return cached.user_message
         return translate("{channel} send failed due to a network error. (Network)").format(
@@ -494,12 +459,22 @@ def format_notice_result_message(
             channel=label
         )
     if error_code == 8:
-        cached = pop_notice_error_context(channel)
-        if cached is not None:
-            return cached.user_message
         return translate(
             "{channel} SMTP connection failed. Check server address, port, and credentials. (Connection)"
         ).format(channel=label)
     return translate("{channel} send failed with an unknown error. (Unknown)").format(
         channel=label
+    )
+
+
+def notice_network_error(channel: str, category: NetworkErrorCategory) -> NetworkErrorInfo:
+    """Keep only classified details on this delivery, never a URL or the raw exception."""
+    tag = _tech_tag_for_category(category)
+    message = _notice_message(channel, category, _default_tr)
+    return NetworkErrorInfo(
+        category=category,
+        level="warning",
+        user_message=_append_tag(message, tag),
+        tech_tag=tag,
+        log_message=f"[{channel}] {category.value}",
     )
