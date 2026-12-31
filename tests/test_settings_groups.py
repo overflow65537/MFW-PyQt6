@@ -4,7 +4,8 @@ import asyncio
 from unittest.mock import Mock, patch
 
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app.common.config import cfg
@@ -249,6 +250,39 @@ def test_notification_worker_reports_failures_and_releases_queue(preferences):
     QApplication.processEvents()
     assert completed == ["first"]
     assert not sender.add_task("offline", {}, True, request_id="late")
+
+
+def test_header_buttons_have_clear_icon_spacing_and_no_idle_frame(make_page):
+    page = make_page()
+    page.resize(1170, 760)
+    page.show()
+    QApplication.processEvents()
+    header = page.header
+
+    # Test the first paint. A theme change can replace a conflicting stylesheet.
+    def check_button(button):
+        button.clearFocus()
+        image = QImage(button.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        # Leave the icon slot empty so any text or border painted there is visible.
+        icons = []
+        with patch.object(
+            button, "_drawIcon", lambda icon, painter, rect: icons.append(rect)
+        ):
+            button.render(image, QPoint(), renderFlags=QWidget.RenderFlag.DrawChildren)
+        assert len(icons) == 1
+        ink = [
+            x
+            for x in range(image.width())
+            if any(image.pixelColor(x, y).alpha() for y in range(image.height()))
+        ]
+        assert ink and ink[0] >= icons[0].right() + 4, button.text()
+        assert ink[-1] < button.width() - 4, button.text()
+
+    check_button(header.license_button)
+    check_button(header.github_button)
+    check_button(header.update_button)
+    check_button(header.update_log_button)
 
 
 def test_progress_belongs_to_active_operation(editor, make_page, tmp_path):

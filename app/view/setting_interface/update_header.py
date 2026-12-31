@@ -39,11 +39,9 @@ from app.widget.marquee_label import OptionLabel
 from app.widget.notice_message import NoticeMessageBox
 from app.widget.visual import (
     SECONDARY,
-    TEXT,
     ButtonFeedback,
     accent,
     alpha,
-    color,
     paint_panel,
     paint_title,
 )
@@ -68,14 +66,17 @@ class _DetailButton(TransparentPushButton):
 
     def paintEvent(self, event):
         emphasis = self.feedback.value if self.isEnabled() else 0.0
-        with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-            painter.setPen(
-                QPen(accent(), 1.5) if self.hasFocus() else alpha(color(TEXT), 0.11)
-            )
-            painter.setBrush(alpha(accent(), 0.03 + 0.04 * emphasis))
-            painter.drawRoundedRect(rect, 6, 6)
+        keyboard_focus = self.hasFocus() and self.window().testAttribute(
+            Qt.WidgetAttribute.WA_KeyboardFocusChange
+        )
+        if emphasis or keyboard_focus:
+            ink = accent()
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+                painter.setPen(QPen(ink, 1.5) if keyboard_focus else Qt.PenStyle.NoPen)
+                painter.setBrush(alpha(ink, 0.04 * emphasis))
+                painter.drawRoundedRect(rect, 5, 5)
         super().paintEvent(event)
 
 
@@ -274,15 +275,10 @@ class UpdateHeader(QFrame):
         header_layout.addWidget(self.description_label)
 
     def _create_detail_button(self, text: str, icon) -> TransparentPushButton:
+        # Fluent's hasIcon rule reserves the space for its separately painted icon.
         button = _DetailButton(text, self, icon)
         button.setIconSize(QSize(18, 18))
         button.setCursor(Qt.CursorShape.PointingHandCursor)
-        # Preserve the original pre-theme padding. Fluent reapplies its own
-        # metrics on a theme change, as it does for the other detail actions.
-        button.setStyleSheet(
-            "TransparentPushButton {border: 1px solid transparent; border-radius: 12px;"
-            " padding: 6px 14px; background-color: transparent; text-align: left}"
-        )
         button.setFixedHeight(42)
         button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         return button
