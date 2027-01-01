@@ -184,6 +184,7 @@ class Problem(StrEnum):
     CHECKSUM = "checksum"
     BUSY = "busy"
     DISK = "disk"
+    RESOURCE_LOAD = "resource_load"
     INSTALL = "install"
 
 

@@ -13,7 +13,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-INTERFACE_NAMES = frozenset({"interface.json", "interface.jsonc"})
+INTERFACE_NAMES = ("interface.jsonc", "interface.json")
 AGENT_DIR_NAME = "agent"
 CFA_SETTING_FILENAME = "CFA_setting.json"
 LEGACY_UPDATE_FLAG_FILENAME = "update_flag.txt"
@@ -128,7 +128,9 @@ def sync_interface_after_hotfix(
     version: str,
     bundle_path: Path | str,
 ) -> bool:
-    """热更新后同步 interface 版本号、agent.embedded 与 resource.hash。"""
+    """加载失败交由安装事务回滚。验证完成后才写入版本和可用的 hash。"""
+    from app.core.utils.resource_hash import apply_resource_hashes_to_interface
+
     setting = read_cfa_setting(bundle_path)
     embedded = cfa_setting_embedded(setting)
 
@@ -139,19 +141,13 @@ def sync_interface_after_hotfix(
         if not interface:
             continue
         old_version = interface.get("version", "unknown")
+        hash_updated = apply_resource_hashes_to_interface(
+            interface, bundle_path, require_load=True
+        )
         interface["version"] = version
         apply_cfa_embedded_to_interface(interface, bundle_path)
-        hash_updated = 0
-        try:
-            from app.core.utils.resource_hash import apply_resource_hashes_to_interface
-
-            hash_updated = apply_resource_hashes_to_interface(interface, bundle_path)
-        except Exception as exc:  # noqa: BLE001 - the optional native hash provider may fail independently
-            logger.warning("[热更新] resource.hash 回填失败: %s", exc)
         _write_interface_config(path, interface)
-        embedded_note = (
-            f", agent.embedded={embedded}" if embedded is not None else ""
-        )
+        embedded_note = f", agent.embedded={embedded}" if embedded is not None else ""
         hash_note = f", resource.hash updated={hash_updated}" if hash_updated else ""
         logger.info(
             "[热更新] interface 已同步: %s (version %s -> %s%s%s)",

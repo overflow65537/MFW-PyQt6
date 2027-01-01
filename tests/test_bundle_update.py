@@ -177,6 +177,9 @@ def test_update_failure_restores_old_bundle_before_unlock(hotfix):
         with pytest.raises(ConfigBusy), bundle_lock(bundle):
             pytest.fail("reader entered mid-update")
         assert (bundle / "agent/new.py").exists()
+        assert (bundle / "interface.json").read_bytes() == before[
+            Path("interface.json")
+        ]
         raise OSError("injected sync failure")
 
     with patch(

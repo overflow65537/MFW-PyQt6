@@ -7,6 +7,7 @@ from pathlib import Path
 from cryptography.fernet import InvalidToken
 
 from app.common.config import cfg
+from app.core.utils.resource_paths import resource_paths
 from app.update.models import (
     UpdateKind,
     UpdateQuery,
@@ -21,17 +22,6 @@ from app.utils.install_paths import is_packed, resolve_install_anchor
 
 def _text(value) -> str:
     return value.strip() if isinstance(value, str) else ""
-
-
-def _resource_paths(interface):
-    for group, field in (("resource", "path"), ("controller", "attach_resource_path")):
-        for item in interface.get(group) or ():
-            if isinstance(item, dict):
-                paths = item.get(field)
-                if isinstance(paths, str):
-                    paths = [paths]
-                if isinstance(paths, list):
-                    yield from (path.strip() for path in paths if _text(path))
 
 
 def query_for(kind: UpdateKind, interface: dict, revision: int = 0) -> UpdateQuery:
@@ -120,7 +110,7 @@ def prepare_request(
     return UpdateRequest(
         target,
         query,
-        resource_paths=tuple(dict.fromkeys(_resource_paths(interface))),
+        resource_paths=tuple(dict.fromkeys(resource_paths(interface))),
         cdk=cdk,
         cdk_unreadable=unreadable,
         token=token,

@@ -95,6 +95,11 @@ def assert_installed(request):
         {"interface.json": '{"name":"demo"}', r"agent\..\other": "bad"},
         {"interface.json": '{"name":"demo"}', "C:/outside": "bad"},
         {"interface.json": '{"name":"demo"}', "agent": "bad", "agent/file": "bad"},
+        {
+            "interface.json": '{"resource":[{"path":["res"]}]}',
+            "res/default_pipeline.json": "{}",
+            "res/default_pipeline.jsonc": "{}",
+        },
     ],
 )
 def test_bad_mirror_bundle_can_fallback_before_commit(operation, invalid):
@@ -138,6 +143,119 @@ def test_actual_tar_bundle(operation, source):
     assert result.outcome == UpdateOutcome.APPLIED
     assert result.origin.value == source
     assert_installed(request)
+
+
+@pytest.mark.parametrize("broken_controller", [False, True])
+def test_hotfix_syncs_only_declared_defaults_and_restores_all_layers(
+    operation, broken_controller
+):
+    request, http = operation
+    bundle = request.target.directory
+    request = replace(request, resource_paths=("res", "retired", "device"))
+    keep = {
+        "res/custom.json": "mine",
+        "res/image/default_pipeline.json": "nested",
+        "unmanaged/default_pipeline.jsonc": "mine",
+        "retired/keep": "mine",
+        "unpacked/pipeline/user.json": "{}",
+        "unpacked/default_pipeline.json": "{}",
+    }
+    previous = {
+        "res/default_pipeline.jsonc": "obsolete",
+        "res/default_pipeline.json": "obsolete",
+        "retired/default_pipeline.json": "obsolete",
+        "device/default_pipeline.json": "obsolete",
+        "language/default_pipeline.json": "obsolete",
+        **keep,
+    }
+    for name, content in previous.items():
+        path = bundle / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def snapshot():
+        return {
+            p.relative_to(bundle): p.read_bytes()
+            for p in bundle.rglob("*")
+            if p.is_file()
+        }
+
+    before = snapshot()
+    candidate = {
+        "name": "demo",
+        "resource": [
+            {"name": "main", "path": "{PROJECT_DIR}/res"},
+            {"name": "en", "path": ["./res", "language", "new"]},
+        ],
+        "controller": [
+            {"name": "phone", "attach_resource_path": ["device", "unpacked"]},
+        ],
+    }
+    defaults = {
+        "res/default_pipeline.json": '{"Default": {"timeout": 5000}}',
+        "language/default_pipeline.jsonc": "// changed suffix\n{}",
+        "new/default_pipeline.json": "{}",
+    }
+    payload = package(
+        **{
+            "interface.jsonc": json.dumps(candidate),
+            "res/pipeline/new.json": '{"Entry": {}}',
+            "language/pipeline/language.json": '{"Lang": {}}',
+            "new/pipeline/new.json": '{"New": {}}',
+            "device/pipeline/action.json": (
+                '{"Action": {"next": ["Missing"]}}'
+                if broken_controller
+                else '{"Action": {}}'
+            ),
+            **defaults,
+        }
+    )
+    http.replies.extend([mirror(content=payload), payload])
+    result = update(request)
+    assert http.hosts == ["mirrorchyan.com", "cdn.invalid"]
+    assert pending_update().metadata["version"] == "v0"
+    if broken_controller:
+        assert result.outcome == UpdateOutcome.FAILED and not result.version
+        assert result.failures[-1].problem == Problem.RESOURCE_LOAD
+        assert snapshot() == before and not (bundle / "new").exists()
+    else:
+        assert result.outcome == UpdateOutcome.APPLIED
+        assert json.loads((bundle / "interface.jsonc").read_text())["version"] == "v2"
+        assert not (bundle / "interface.json").exists()
+        for name, content in {**defaults, **keep}.items():
+            assert (bundle / name).read_text() == content
+        for name in previous.keys() - defaults.keys() - keep.keys():
+            assert not (bundle / name).exists()
+
+
+@pytest.mark.parametrize("conflict", ["both", "file_as_dir", "dir_as_file", "escape"])
+def test_default_conflict_leaves_local_data_intact(operation, conflict):
+    request, http = operation
+    bundle = request.target.directory
+    target = bundle / "res/default_pipeline.json"
+    if conflict == "dir_as_file":
+        target.mkdir()
+        target /= "user"
+    target.write_text("keep")
+    outside = bundle.parent / "external/default_pipeline.json"
+    outside.parent.mkdir()
+    outside.write_text("keep")
+    files = bundle_files()
+    if conflict == "escape":
+        files["repo-v2/assets/interface.json"] = (
+            '{"resource":[{"path":["../external"]}]}'
+        )
+    elif conflict == "file_as_dir":
+        files["repo-v2/assets/res/default_pipeline.json/child"] = "bad"
+    else:
+        files["repo-v2/assets/res/default_pipeline.json"] = "{}"
+        if conflict == "both":
+            files["repo-v2/assets/res/default_pipeline.jsonc"] = "{}"
+    http.replies.extend([github(), package(**files)])
+    assert update(replace(request, cdk="")).outcome == UpdateOutcome.FAILED
+    assert target.read_text() == outside.read_text() == "keep"
+    assert (bundle / "res/pipeline/old").read_text() == "old"
+    assert json.loads((bundle / "interface.json").read_text())["version"] == "v1"
 
 
 @pytest.mark.parametrize("kind", ["busy", "sync", "cancel_after_write"])
