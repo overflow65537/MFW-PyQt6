@@ -136,18 +136,28 @@ def _check_tar(path: Path, incremental: bool, checkpoint: Callable) -> None:
 
 def _check_seven(path: Path, incremental: bool, checkpoint: Callable) -> None:
     import py7zr
+    from py7zr.io import BytesIOFactory
 
     try:
         with py7zr.SevenZipFile(path, mode="r") as archive:
-            files = set()
+            entries = {}
             for item in archive.list():
                 name = _file_name(item.filename, item.is_directory)
                 if name is None:
                     continue
-                if name in files:
+                if name in entries:
                     raise ValueError("Duplicate file")
-                files.add(name)
-            _manifest(files, incremental)
+                entries[name] = item
+            files = set(entries)
+            marker = _manifest(files, incremental)
+            if marker:
+                item = entries[marker]
+                if not item.is_file or item.is_symlink or not item.uncompressed:
+                    raise ValueError("Invalid manifest")
+                factory = BytesIOFactory(limit=item.uncompressed)
+                archive.extract(targets=[item.filename], factory=factory)
+                _check_manifest(factory.get(marker.as_posix()).read(), marker, files)
+                archive.reset()
             checkpoint()
             if archive.testzip() is not None:
                 raise ValueError("Invalid 7-Zip contents")
@@ -180,9 +190,6 @@ def validate_staged_archive(
             _check_tar(path, incremental, checkpoint)
             extension = ".tar.gz"
         else:
-            if incremental:
-                # The released updater can read manifests from ZIP or tar.gz only.
-                raise ValueError("Unsupported incremental archive format")
             with seven_payload(path, checkpoint) as payload:
                 _check_seven(payload, incremental, checkpoint)
                 if payload != path:

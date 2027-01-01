@@ -113,7 +113,7 @@ CDK 以能解密且去除空白后非空为准。若解密失败，保留可诊�
 另有两种下载需要完整目录，均在选中 Mirror 后才传空版本，并且只接受明确的 `full`。这两种普通更新仍比较真实本地版本，已是最新时不会重装。
 
 - 独立资源包会替换资源的整个 `pipeline` 和包内提供的 `agent` 目录。增量可能省略其中未变化的文件。
-- 已打包的主程序使用自定义启动文件名时，正式版更新器 [v1.0.2](https://github.com/overflow65537/MFW-Updater/blob/v1.0.2/updater.py#L282) 会优先启动还存在的原路径。仅更新默认文件名可能留下旧程序。全量替换能恢复自定义名称。标准安装的项目与本体继续支持增量。
+- 已打包的主程序使用非默认启动文件名时，Mirror 下载只接受全量包。判断依据是当前安装的入口名，无法预知开发者会在下一版改名。跨版本更换入口需要由发布方安排迁移。
 
 Mirror 包必须提供合法的 SHA-256，GitHub 附件有 SHA-256 摘要时同样核验。下载还会比对可用的文件大小、响应长度和归档实际内容。仅凭链接或后缀不会进入安装。
 
@@ -302,7 +302,7 @@ update(request)
 - 普通项目更新按 [GitHub 适配器](../app/update/providers/github.py)和[本地项目配置](../hotfix_extract.py)的规则优先查 `CFA_setting.json`，兼容 `update_flag.txt`。本地与远端标记非空且一致时按 tag 下载源码热更新，不要求另有发布附件。标记不能核实时使用全量附件。重置跳过标记查询。
 - 先由安装方式限制包格式。当前原地热更新接受 ZIP 和 gzip 压缩的 tar，兼容 `.tgz`。外部交接仍按[实际归档内容](../app/update/archives.py)识别 ZIP、tar.gz、7z 和已支持的自解压容器。仅扩展名匹配不足以通过校验。
 - 预检覆盖文件名和目录路径。允许归档显式记录根目录 `./`，拒绝绝对路径和包含 `..` 的条目。自解压包只解析归档内容，不运行其启动程序。
-- 正式版 [MFW-Updater 的增量清单读取](https://github.com/overflow65537/MFW-Updater/blob/v1.0.2/updater.py#L1601)兼容 ZIP 和 tar.gz。增量 7z、缺失或矛盾的 `change.json` / `changes.json`、缺少新增或修改文件的包都会在交接前被拒绝。
+- 根目录单文件更新器支持 ZIP、tar.gz 和 7z 增量包。缺失或矛盾的 `change.json` / `changes.json`、缺少新增或修改文件的包都会在交接前被拒绝。
 - GitHub 回退重新选择包与安装方式。不得复用 Mirror 的 `incremental` 标志、直链、文件名或元数据。Mirror 增量下载中断后若改用 GitHub 全量包，交接记录必须为 `github/full`。
 
 ### 回退和取消边界

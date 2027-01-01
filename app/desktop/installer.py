@@ -9,7 +9,6 @@ from app.utils.install_paths import (
     prepare_updater_runtime_copy,
     resolve_install_anchor,
     resolve_install_root,
-    resolve_updater_paths,
 )
 from app.utils.logger import logger
 from mfw_cli import FLAG_DIRECT_RUN
@@ -40,8 +39,7 @@ def _start_windows_process_with_admin(
 ) -> None:
     """使用 ShellExecuteW(runas) 在 Windows 上以管理员权限启动更新器。
 
-    ``working_dir`` 必须是安装根：更新器按 cwd 定位 ``update/new_version``，
-    不可用更新器可执行文件所在目录（``MFWUpdater1/``）。
+    与普通启动保持一致，工作目录为发行根。
     """
     import ctypes
 
@@ -84,9 +82,7 @@ def launch_updater_process(*extra_args: str) -> None:
     if current_entry.name:
         parent_args.extend(["--startup-executable-name", current_entry.name])
 
-    _, resolved_executable = resolve_updater_paths(install_root)
-    if not resolved_executable.is_file():
-        raise FileNotFoundError(str(resolved_executable))
+    resolved_executable = prepare_updater_runtime_copy(install_root)
     args = ["-update", *parent_args, "--shutdown-timeout", "180", *extra_arg_list]
     cmd = [str(resolved_executable), *args]
     command_line = subprocess.list2cmdline(cmd)
@@ -126,5 +122,4 @@ def launch_updater_process(*extra_args: str) -> None:
 
 
 def install_pending(*, direct: bool):
-    prepare_updater_runtime_copy(resolve_install_root())
     launch_updater_process(*([FLAG_DIRECT_RUN] if direct else []))

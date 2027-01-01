@@ -28,9 +28,7 @@ def _same_path(a: str | Path, b: Path) -> bool:
 
 def _is_updater_process_name(name: str) -> bool:
     lowered = name.lower()
-    return lowered in {"mfwupdater", "mfwupdater.exe"} or lowered.startswith(
-        "mfwupdater."
-    )
+    return lowered.partition(".")[0] in {"mfwupdater", "mfwupdater1"}
 
 
 def process_matches_install_anchor(

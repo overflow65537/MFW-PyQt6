@@ -284,19 +284,32 @@ def seven_zip(**options):
     return stream.getvalue()
 
 
-def test_incremental_seven_zip_is_not_supported_by_released_updater(operation):
+@pytest.mark.parametrize(
+    "modified,accepted", [("missing.exe", False), ("MFW.exe", True)]
+)
+def test_incremental_seven_zip_requires_valid_manifest(operation, modified, accepted):
     import py7zr
 
     request, http = operation
     request = replace(request, target=replace(request.target, kind=UpdateKind.PROJECT))
     stream = io.BytesIO()
     with py7zr.SevenZipFile(stream, "w") as archive:
-        archive.writestr(b'{"modified":["MFW.exe"]}', "changes.json")
-        archive.writestr(b"new binary", "MFW.exe")
+        archive.writestr(
+            json.dumps({"modified": [modified]}).encode(), "wrapped/changes.json"
+        )
+        archive.writestr(b"new binary", "wrapped/MFW.exe")
     payload = stream.getvalue()
     http.replies.extend(
         [mirror(content=payload, update_type="incremental"), payload, response({}, 404)]
     )
+    if accepted:
+        assert update(request).outcome == UpdateOutcome.RESTART
+        pending = pending_update()
+        assert pending.package.name == "update.7z"
+        assert pending.package.read_bytes() == payload
+        assert pending.metadata["mode"] == "hotfix"
+        assert http.calls[0][2]["current_version"] == ["v1"]
+        return
     before = pending_update()
     assert update(request).outcome == UpdateOutcome.FAILED
     assert http.paths[-1].endswith("/releases/tags/v2")

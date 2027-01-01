@@ -8,19 +8,11 @@ from pathlib import Path
 
 APP_BUNDLE_NAME = "MFW.app"
 APP_EXECUTABLE_RELATIVE_PATH = Path("Contents") / "MacOS" / "MFW"
-UPDATER_DIR_NAME = "MFWUpdater"
-UPDATER_COPY_DIR_NAME = "MFWUpdater1"
-UPDATER_EXECUTABLE_NAME = (
-    "MFWUpdater.exe" if sys.platform.startswith("win32") else "MFWUpdater"
-)
 
 
 def is_packed() -> bool:
     """是否为 Nuitka 等打包运行时（``__compiled__`` 或 ``sys.frozen``）。"""
-    return (
-        getattr(sys, "frozen", False)
-        or globals().get("__compiled__") is not None
-    )
+    return getattr(sys, "frozen", False) or globals().get("__compiled__") is not None
 
 
 def resolve_install_anchor() -> Path:
@@ -69,9 +61,11 @@ def resolve_install_root(anchor: Path | str | None = None) -> Path:
     if is_app_bundle_layout(resolved_anchor):
         return resolved_anchor.parents[3]
 
-    if resolved_anchor.parent.name in {UPDATER_DIR_NAME, UPDATER_COPY_DIR_NAME}:
+    if (
+        resolved_anchor.name == "MFWUpdater1"
+        and resolved_anchor.parent.name == "update"
+    ):
         return resolved_anchor.parent.parent
-
     return resolved_anchor.parent
 
 
@@ -102,70 +96,34 @@ def resolve_main_executable(
     return resolved_anchor
 
 
-def resolve_updater_dir(install_root: Path | str | None = None) -> Path:
-    """返回发行根中的 standalone 更新器目录。"""
-    root = Path(install_root or resolve_install_root()).resolve()
-    return root / UPDATER_DIR_NAME
-
-
-def resolve_updater_copy_dir(install_root: Path | str | None = None) -> Path:
-    """返回更新器运行副本目录（启动更新前由正式目录重命名而来）。"""
-    root = Path(install_root or resolve_install_root()).resolve()
-    return root / UPDATER_COPY_DIR_NAME
-
-
-def resolve_updater_executable(updater_dir: Path | str) -> Path:
-    """返回 standalone 更新器目录内的可执行文件路径。"""
-    return Path(updater_dir).resolve() / UPDATER_EXECUTABLE_NAME
-
-
 def resolve_updater_paths(
     install_root: Path | str | None = None,
 ) -> tuple[Path, Path]:
-    """返回正式更新器与运行副本的可执行文件路径。"""
-    updater_dir = resolve_updater_dir(install_root)
-    updater_copy_dir = resolve_updater_copy_dir(install_root)
-    return (
-        resolve_updater_executable(updater_dir),
-        resolve_updater_executable(updater_copy_dir),
-    )
-
-
-def rename_updater_binary(old_name: str | Path, new_name: str | Path) -> bool:
-    """将正式更新器目录重命名为运行副本目录。
-
-    正式目录不存在时跳过并返回 False，避免增量包未带回 ``MFWUpdater/`` 时
-    误删已有 ``MFWUpdater1/``。成功重命名返回 True。
-    """
-    import os
-    import shutil
-
-    old_path = Path(old_name)
-    new_path = Path(new_name)
-    if not old_path.exists():
-        return False
-    if new_path.exists():
-        if new_path.is_dir():
-            shutil.rmtree(new_path)
-        else:
-            os.remove(new_path)
-    os.rename(old_path, new_path)
-    return True
-
-
-def prepare_updater_runtime_copy(
-    install_root: Path | str | None = None,
-) -> tuple[bool, Path]:
-    """准备更新器运行副本：正式目录存在则重命名，否则保留已有副本。
-
-    Returns:
-        (是否执行了重命名, 运行副本目录路径)
-    """
+    """返回单文件更新器和安装期间受保护的运行副本。"""
     root = Path(install_root or resolve_install_root()).resolve()
-    updater_dir = resolve_updater_dir(root)
-    updater_copy_dir = resolve_updater_copy_dir(root)
-    renamed = rename_updater_binary(updater_dir, updater_copy_dir)
-    return renamed, updater_copy_dir
+    if sys.platform == "win32":
+        return root / "MFWUpdater.exe", root / "MFWUpdater1.exe"
+    return root / "MFWUpdater", root / "update" / "MFWUpdater1"
+
+
+def prepare_updater_runtime_copy(install_root: Path | str | None = None) -> Path:
+    """腾出发行路径供更新器自更新。增量包未带回更新器时沿用已有副本。"""
+    official, runtime = resolve_updater_paths(install_root)
+    for path in (runtime.parent, official, runtime):
+        if path.is_symlink() or path.is_junction():
+            raise OSError(f"Unexpected updater link: {path}")
+    executable = official if official.is_file() else runtime
+    if not executable.is_file():
+        raise FileNotFoundError(str(official))
+    if sys.platform != "win32":
+        # ZIP 和 7z 解包后可能缺少可执行位。
+        mode = executable.stat().st_mode
+        if not mode & 0o100:
+            executable.chmod(mode | 0o100)
+    if executable == official:
+        runtime.parent.mkdir(exist_ok=True)
+        official.replace(runtime)
+    return runtime
 
 
 def resolve_schedule_instance_id() -> str:
