@@ -8,6 +8,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
     Signal,
+    Slot,
 )
 from PySide6.QtGui import QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -774,13 +775,15 @@ class ConfigListWidget(BaseListWidget):
 
     _CONFIG_ITEM_HEIGHT = 44
     selection_committed = Signal(object, float)
+    switching = Signal(bool)
 
     def __init__(self, service_coordinator: ServiceCoordinator, parent=None):
         self._permissions = None
+        self._switch = None
         super().__init__(service_coordinator, parent)
         self.configs = ConfigListViewModel(
             service_coordinator.configs,
-            activate=service_coordinator.select_config,
+            activate=self._request_switch,
             state=service_coordinator.get_runtime_state,
             add=service_coordinator.create_config,
             remove=service_coordinator.delete_config,
@@ -789,6 +792,9 @@ class ConfigListWidget(BaseListWidget):
 
         self.service_coordinator.view_signals.config_added.connect(self.add_config)
         self.service_coordinator.view_signals.config_removed.connect(self.remove_config)
+        self.service_coordinator.view_signals.bundle_refreshed.connect(
+            self._cancel_switch
+        )
         self.service_coordinator.view_signals.config_changed.connect(
             self._on_config_changed
         )
@@ -819,18 +825,48 @@ class ConfigListWidget(BaseListWidget):
 
     def _on_item_selected_to_service(self, item_id: str):
         if item_id == self.configs.current:
+            self._cancel_switch()
             return
-        started = monotonic()
-        if self.configs.select(item_id, self._permissions):
-            self.selection_committed.emit(
-                self.service_coordinator.tasks.target, started
-            )
-        else:
+        if not self.configs.select(item_id, self._permissions):
+            self._cancel_switch()
             self._select_config_by_id(self.configs.current)
             if self._permissions is None or self._permissions.can_select(item_id):
                 signalBus.info_bar_requested.emit(
                     "warning", self.tr("Failed to switch configuration")
                 )
+
+    def _request_switch(self, key):
+        self._switch_started = monotonic()
+        self._switch = self.service_coordinator.request_config_switch(
+            key, self._finish_switch
+        )
+        self.switching.emit(True)
+        return True
+
+    @Slot()
+    def _cancel_switch(self):
+        if self._switch is not None:
+            self._switch = None
+            self._select_config_by_id(self.configs.current)
+            self.switching.emit(False)
+
+    @Slot(object)
+    def _finish_switch(self, request):
+        if request is not self._switch:
+            return
+        allowed = self._permissions is None or self._permissions.can_select(request.key)
+        self._switch = None
+        if allowed and self.service_coordinator.commit_config_switch(request):
+            self.selection_committed.emit(
+                self.service_coordinator.tasks.target, self._switch_started
+            )
+        else:
+            self._select_config_by_id(self.configs.current)
+            if allowed and request.source == self.service_coordinator.tasks.target:
+                signalBus.info_bar_requested.emit(
+                    "warning", self.tr("Failed to switch configuration")
+                )
+        self.switching.emit(False)
 
     def update_list(self):
         with QSignalBlocker(self):
@@ -896,7 +932,12 @@ class ConfigListWidget(BaseListWidget):
 
     def _on_config_changed(self, config_id: str):
         """服务层配置切换时同步高亮配置项。"""
-        self._select_config_by_id(self.configs.current)
+        if (
+            self._switch is None
+            or self._switch.source != self.service_coordinator.tasks.target
+        ):
+            self._cancel_switch()
+            self._select_config_by_id(self.configs.current)
         signalBus.title_changed.emit()
 
     def add_config(self, config: ConfigItem):
@@ -907,6 +948,8 @@ class ConfigListWidget(BaseListWidget):
 
     def remove_config(self, config_id: str):
         """移除配置项"""
+        if self._switch is not None and self._switch.key == config_id:
+            self._cancel_switch()
         for i in range(self.count()):
             item = self.item(i)
             widget = self.itemWidget(item)

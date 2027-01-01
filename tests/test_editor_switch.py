@@ -1,14 +1,110 @@
 """A failed switch cannot publish a partially initialized editor or lose the old index."""
 
+from threading import Event, get_ident
 from unittest.mock import patch
 
 import pytest
 from core_case import write_case
+from PySide6.QtCore import QEvent, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
+from app.core.config.interface import InterfaceDocument
 from app.core.item import ConfigItem
 from app.desktop.config_service import ConfigService
 from app.desktop.signals import EditorSignals
+from app.view.task_interface.components.list_widget import ConfigListWidget
+
+
+def _wait_switch(picker):
+    loop = QEventLoop()
+    picker.switching.connect(loop.quit)
+    QTimer.singleShot(3000, loop, loop.quit)
+    loop.exec()
+    QApplication.processEvents()
+    assert picker._switch is None
+
+
+def test_slow_switch_can_be_superseded_before_any_migration(editor, monkeypatch):
+    c, repo, signals = editor
+    picker = ConfigListWidget(c)
+    original = repo.config_path("B").read_bytes()
+    started, release = Event(), Event()
+    prepare = InterfaceDocument._translate_interface
+    workers = []
+
+    def slow(doc):
+        workers.append(get_ident())
+        if len(workers) == 1:
+            started.set()
+            release.wait(3)
+        prepare(doc)
+
+    monkeypatch.setattr(InterfaceDocument, "_translate_interface", slow)
+    try:
+        picker.set_current_config("B")
+        assert started.wait(2) and workers[0] != get_ident()
+        stale = picker._switch
+        assert stale is not None and c.configs.current_config_id == "A"
+        picker.set_current_config("A")
+        assert picker._switch is None
+        loop = QEventLoop()
+        stale.ready.connect(loop.quit)
+        QTimer.singleShot(3000, loop, loop.quit)
+        release.set()
+        loop.exec()
+        QApplication.processEvents()
+        assert stale.editor is not None
+        assert not signals and c.runtime.config_id == "A"
+        assert repo.config_path("B").read_bytes() == original
+        picker.set_current_config("B")
+        _wait_switch(picker)
+        assert signals == ["B"] and c.runtime.config_id == "B"
+        assert repo.load_main_config()["curr_config_id"] == "B"
+    finally:
+        release.set()
+        picker.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("failure", ["load", "save", "activate"])
+def test_picker_restores_selection_when_async_switch_fails(editor, failure):
+    c, repo, signals = editor
+    picker = ConfigListWidget(c)
+    fail = {
+        "load": patch(
+            "app.desktop.coordinator.InterfaceDocument", side_effect=ValueError
+        ),
+        "save": patch.object(c._config_repo, "save_main_config", return_value=False),
+        "activate": patch.object(
+            c, "_activate_runtime_context", side_effect=RuntimeError
+        ),
+    }
+    try:
+        with fail[failure]:
+            picker.set_current_config("B")
+            _wait_switch(picker)
+        assert not signals and c.runtime.config_id == "A"
+        assert repo.load_main_config()["curr_config_id"] == "A"
+        assert picker.itemWidget(picker.currentItem()).item.item_id == "A"
+        assert c.options.current_task_id == "T"
+    finally:
+        picker.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_prepared_switch_rechecks_concurrent_config_write_before_publish(editor):
+    c, repo, _ = editor
+    loop = QEventLoop()
+    request = c.request_config_switch("B", loop.quit)
+    QTimer.singleShot(3000, loop, loop.quit)
+    loop.exec()
+    assert request.editor is not None
+    updated = repo.load_config("B")
+    updated["tasks"][-1]["is_checked"] = False
+    assert repo.save_config("B", updated)
+    assert c.commit_config_switch(request)
+    assert not c.tasks.get_task("T").is_checked
+    assert not c.commit_config_switch(request)
 
 
 @pytest.mark.parametrize(

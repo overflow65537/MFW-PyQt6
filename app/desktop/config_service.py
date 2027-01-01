@@ -136,14 +136,20 @@ class ConfigService(ConfigDefaults):
         self._original_index = deepcopy(candidate)
         return True
 
-    def select(self, value: str, *, remove: str | None = None) -> bool:
+    def select(
+        self,
+        value: str,
+        *,
+        remove: str | None = None,
+        prepared: Callable[[], None] | None = None,
+    ) -> bool:
         """Stage the editor, persist the index, then hand over the prepared objects."""
         if self.editing_blocked or not value or not self._main_config:
             return False
         candidate = deepcopy(self._main_config)
         if remove is not None:
             candidate["config_list"].remove(remove)
-        return self._commit_selection(value, candidate)
+        return self._commit_selection(value, candidate, prepared=prepared)
 
     def refresh(self) -> bool:
         """Invalidate existing targets without rewriting the selected index."""

@@ -4,7 +4,15 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Slot
+from PySide6.QtCore import (
+    QCoreApplication,
+    QObject,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+    Slot,
+)
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
@@ -113,6 +121,54 @@ class _Editor:
     path: Path | None
     tasks: TaskService
     options: OptionService
+
+
+def _file_revision(path: Path) -> tuple[int, int, int]:
+    stat = path.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+class _EditorRequest(QObject):
+    """A read-only preparation. Only the picker holding this request may commit it."""
+
+    ready = Signal(object)
+
+    def __init__(self, key: str, configs: ConfigService, language: str, root: Path):
+        super().__init__()
+        self.key = key
+        self.source = configs.target
+        self.language = language
+        self.root = root
+        self.configs = configs
+        self.staging = EditorSignals(self)
+        self.editor: _Editor | None = None
+
+    def load(self):
+        try:
+            repo = self.configs.repo
+            self.revision = _file_revision(repo.config_path(self.key))
+            config = repo.get(self.key)
+            path = find_interface(repo.bundle_dir(config, self.root))
+            if not path:
+                raise FileNotFoundError("Missing Interface")
+            self.interface_revision = _file_revision(path)
+            document = InterfaceDocument(path, self.language)
+            # Empty ID suppresses the automatic migration/write on construction.
+            tasks = TaskService(
+                self.configs,
+                self.staging,
+                document.get_interface(),
+                config_id="",
+                document=document,
+            )
+            self.config = config
+            self.changed = tasks.prepare_tasks(config)
+            self.editor = _Editor(
+                document, path, tasks, OptionService(tasks, self.staging)
+            )
+        except Exception:  # noqa: BLE001 - always return control to the picker
+            logger.exception("Failed to prepare configuration %s", self.key)
+        self.ready.emit(self)
 
 
 class ServiceCoordinator:
@@ -618,6 +674,60 @@ class ServiceCoordinator:
         self.options.forget(config_id)
         self._instances.discard(config_id)
         self._view_signals.config_removed.emit(config_id)
+
+    def request_config_switch(self, key: str, receiver):
+        request = _EditorRequest(
+            key,
+            self._config_service,
+            self._interface_manager.get_language(),
+            self.migration.root,
+        )
+        request.ready.connect(receiver, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(request.load)
+        return request
+
+    def commit_config_switch(self, request: _EditorRequest) -> bool:
+        """Revalidate the selection and apply migrations only for the winning click."""
+        key, editor = request.key, request.editor
+        configs = self._config_service
+        if (
+            editor is None
+            or not configs.accepts(request.source, write=False)
+            or request.language != self._interface_manager.get_language()
+            or self._instances.closing
+            or self._instances.migrating
+            or not (
+                self._instances.can_manage_configs()
+                or self.is_configuration_running(key)
+            )
+        ):
+            return False
+        try:
+            config = request.config
+            path = self._resolve_interface_path_from_bundle(config.bundle)
+            if (
+                not path
+                or path != editor.path
+                or _file_revision(path) != request.interface_revision
+            ):
+                return False
+            # Normal switches never parse the child twice. A running task may
+            # have atomically replaced it with newer counters while we loaded.
+            if (
+                config._missing_task_ids
+                or _file_revision(configs.repo.config_path(key)) != request.revision
+            ):
+                current = configs.get_config(key)
+                if not current or current.bundle != config.bundle:
+                    return False
+                if not editor.tasks.load_config(current):
+                    return False
+            elif not editor.tasks.install_config(config, request.changed):
+                return False
+        except Exception:  # noqa: BLE001 - leave the previous editor active on failure
+            logger.exception("Could not apply configuration %s", key)
+            return False
+        return configs.select(key, prepared=partial(self._activate_editor, key, editor))
 
     def select_config(self, config_id: str) -> bool:
         """Select the active UI configuration.

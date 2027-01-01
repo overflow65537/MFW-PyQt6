@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app.widget.motion import Transition, preferences
@@ -263,9 +263,7 @@ def test_new_generation_ignores_late_batch_and_failed_switch(editor, surface):
     assert not rows._loading.showing
 
 
-def test_list_deadline_includes_synchronous_config_prepare(
-    editor, surface, monkeypatch
-):
+def test_list_deadline_includes_background_config_prepare(editor, surface, monkeypatch):
     from app.view.task_interface.components import list_widget as lists
 
     services, _, _ = editor
@@ -275,9 +273,13 @@ def test_list_deadline_includes_synchronous_config_prepare(
     rows.show()
     rows.resize(310, 160)
     now = rows._loading.clock()
+    committed = QSignalSpy(picker.selection_committed)
     monkeypatch.setattr(lists, "monotonic", lambda: now - 1.0)
     picker._on_item_selected_to_service("B")
     monkeypatch.setattr(lists, "monotonic", rows._loading.clock)
+    assert services.configs.current_config_id == "A"
+    assert committed.wait(3000)
+    assert services.configs.current_config_id == "B"
     QApplication.processEvents()
     assert rows.rows.target == services.tasks.target
     assert rows._request_started == now - 1.0

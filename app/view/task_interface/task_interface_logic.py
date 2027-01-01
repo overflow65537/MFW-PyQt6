@@ -22,6 +22,8 @@ class TaskInterface(UI_TaskInterface, QWidget):
         self.task_info.set_title(self.tr("Task Information"))
         self.config_selection.set_title(self.tr("Configuration Selection"))
 
+        self._switching = False
+        self.config_selection.task_list.switching.connect(self._on_switching)
         self.run_controls.changed.connect(self._render_run_controls)
         self.run_controls.rejected.connect(self._show_run_error)
         self.start_bar.run_button.clicked.connect(self.run_controls.click)
@@ -69,14 +71,19 @@ class TaskInterface(UI_TaskInterface, QWidget):
             "warning", f"[{config_id}] {self._run_reason(reason)}"
         )
 
+    def _on_switching(self, pending):
+        self._switching = pending
+        self._render_run_controls(self.run_controls.refresh())
+
     def _render_run_controls(self, state):
         button = self.start_bar.run_button
         stop = state.action == "stop"
         button.show_action(self.tr("Stop") if stop else self.tr("Start"), stop)
-        button.setEnabled(state.enabled)
+        button.setEnabled(state.enabled and (stop or not self._switching))
         button.setToolTip(self._run_reason(state.reason))
-        self._set_task_list_editable(state.editable, not stop and state.enabled)
-        self.option_panel.set_editable(state.editable)
+        editable = state.editable and not self._switching
+        self._set_task_list_editable(editable, not stop and button.isEnabled())
+        self.option_panel.set_editable(editable)
         self.config_selection.render_permissions(state)
 
     def _set_task_list_editable(self, enabled: bool, can_start: bool):

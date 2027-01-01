@@ -113,7 +113,14 @@ class TaskService:
         config = self.config_service.get_config(config_id)
         if not config:
             return
+        return self.load_config(config)
+
+    def load_config(self, config: ConfigItem) -> bool:
         config = self.config_service.repo.assign_task_ids(config)
+        return self.install_config(config, self.prepare_tasks(config))
+
+    def prepare_tasks(self, config: ConfigItem) -> bool:
+        """Migrate an isolated snapshot without writing it or publishing any events."""
         changed = ConfigService.prepare_config(config, self.interface)
         changed = sync_task_options(config.tasks, self.interface, self.default_option) or changed
         if not config.interface_task_list_materialized:
@@ -128,8 +135,11 @@ class TaskService:
                 if sealed != task.task_option:
                     task.task_option = sealed
                     changed = True
-        if changed and not self.config_service.update_config(config_id, config):
-            logger.warning("保存任务配置失败: %s", config_id)
+        return changed
+
+    def install_config(self, config: ConfigItem, changed: bool) -> bool:
+        if changed and not self.config_service.update_config(config.item_id, config):
+            logger.warning("保存任务配置失败: %s", config.item_id)
             return False
         self.publish_config(config)
         return True

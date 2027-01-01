@@ -1,4 +1,8 @@
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from collections import deque
+from dataclasses import replace
+from time import monotonic
+
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QIcon, QPainter, QPen, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,15 +27,19 @@ from app.presentation.task.logs import RuntimeLogBinding
 from app.utils.logger import logger
 from app.view.task_interface.components.log_format import display_level, format_message
 from app.view.task_interface.components.log_item_widget import (
+    LOG_PADDING,
+    LOG_ROW_HEIGHT,
+    THUMBNAIL_SIZE,
     LogItemData,
     LogItemWidget,
-    make_thumbnail,
+    LogThumbnails,
 )
 from app.view.task_interface.components.monitor_widget import MonitorWidget
 from app.view.task_interface.components.panel_splitter import (
     PANEL_SECTION_SPACING,
     panel_column_margins,
 )
+from app.widget.loading import LoadingFeedback
 from app.widget.motion import Transition, can_animate, preferences
 from app.widget.visual import (
     ERROR,
@@ -43,6 +51,70 @@ from app.widget.visual import (
     alpha,
     color,
 )
+
+_ROW_SPACING = 10
+_ROW_PITCH = LOG_ROW_HEIGHT + _ROW_SPACING
+
+
+class _LogPlaceholders(QWidget):
+    """One noninteractive drawing surface, bounded by the available viewport."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.loading = LoadingFeedback(self)
+        self.rows = 0
+        self.hide()
+
+    def reserve(self, height, rendered, pending):
+        capacity = (height + _ROW_SPACING) // _ROW_PITCH
+        rows = min(pending, max(0, capacity - rendered))
+        if rows == self.rows:
+            return
+        self.rows = rows
+        if not rows:
+            self.loading.end()
+            self.hide()
+            return
+        self.setFixedHeight(rows * _ROW_PITCH - _ROW_SPACING)
+        self.show()
+        if self.loading.started is None:
+            self.loading.begin()
+
+    def paintEvent(self, event):
+        if not self.loading.showing:
+            return
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            brush = self.loading.brush(QRectF(self.rect()))
+            x = LOG_PADDING + THUMBNAIL_SIZE.width() + 8
+            width = max(0, self.width() - x - LOG_PADDING)
+            for i in range(self.rows):
+                y = i * _ROW_PITCH
+                painter.setBrush(alpha(color(TEXT), 0.035))
+                painter.drawRoundedRect(
+                    QRectF(0, y, self.width(), LOG_ROW_HEIGHT), 8, 8
+                )
+                painter.setBrush(brush)
+                painter.drawRoundedRect(
+                    QRectF(
+                        LOG_PADDING,
+                        y + LOG_PADDING,
+                        THUMBNAIL_SIZE.width(),
+                        THUMBNAIL_SIZE.height(),
+                    ),
+                    5,
+                    5,
+                )
+                for dy, length, height in (
+                    (12, 0.48, 11),
+                    (32, 0.82, 10),
+                    (52, 0.24, 7),
+                ):
+                    painter.drawRoundedRect(
+                        QRectF(x, y + dy, width * length, height), 3, 3
+                    )
 
 
 class _ArchiveButton(PushButton):
@@ -100,6 +172,12 @@ class LogoutputWidget(QWidget):
         # 级别颜色映射（随主题自动更新）
         self._level_color: dict[str, str] = {}
         self._log_items: list[LogItemWidget] = []
+        self._pending_rows = deque()
+        self._replay_timer = QTimer(self)
+        self._replay_timer.setSingleShot(True)
+        self._replay_timer.timeout.connect(self._render_batch)
+        self._thumbnails = LogThumbnails(self)
+        self._thumbnails.ready.connect(self._thumbnail_ready)
         self._pending_scroll_to_bottom = False
         self._scroll_to_bottom_retry_count = 0
         self._recent = _RecentLog(self)
@@ -260,8 +338,11 @@ class LogoutputWidget(QWidget):
         self.log_container = QWidget()
         self.log_list_layout = QVBoxLayout(self.log_container)
         self.log_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.log_list_layout.setSpacing(10)
+        self.log_list_layout.setSpacing(_ROW_SPACING)
         self.log_list_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._placeholders = _LogPlaceholders(self.log_container)
+        self.log_list_layout.addWidget(self._placeholders)
+        self.log_scroll_area.viewport().installEventFilter(self)
         font = QFont("Microsoft YaHei", 11)
         self.log_container.setFont(font)
         self.log_scroll_area.setWidget(self.log_container)
@@ -329,14 +410,41 @@ class LogoutputWidget(QWidget):
     def _replace_logs(self, entries) -> None:
         self._refresh_log_icon()
         self._clear_log_widgets()
-        for entry in entries[-self.logs.visible_limit :]:
-            self._add_log_row(entry)
+        self._pending_rows.extend(entries[-self.logs.visible_limit :])
+        if len(self._pending_rows) <= 3:
+            while self._pending_rows:
+                self._add_log_row(self._pending_rows.popleft())
+        else:
+            self._reserve_rows()
+            self._replay_timer.start(0)
+
+    def _reserve_rows(self):
+        self._placeholders.reserve(
+            self.log_scroll_area.viewport().height(),
+            len(self._log_items),
+            len(self._pending_rows),
+        )
+
+    def _render_batch(self):
+        # Start with the latest entries, preserving chronological order on screen.
+        deadline = monotonic() + 0.005
+        while self._pending_rows:
+            self._add_log_row(self._pending_rows.pop(), prepend=True)
+            if monotonic() >= deadline:
+                break
+        self._reserve_rows()
+        if self._pending_rows:
+            self._replay_timer.start(0)
 
     def clear_log(self):
         self.logs.clear()
 
     def _clear_log_widgets(self):
         """Clear only rendered widgets while switching runtime contexts."""
+        self._replay_timer.stop()
+        self._pending_rows.clear()
+        self._reserve_rows()
+        self._thumbnails.clear()
         self._recent.clear()
         self._finish_log_zip_attention_effect()
         for widget in self._log_items:
@@ -345,7 +453,14 @@ class LogoutputWidget(QWidget):
         self._log_items.clear()
 
     def _on_runtime_log_entry(self, entry) -> None:
+        if (
+            self._pending_rows
+            and len(self._pending_rows) + len(self._log_items)
+            >= self.logs.visible_limit
+        ):
+            self._pending_rows.popleft()
         self._add_log_row(entry)
+        self._reserve_rows()
         if self._log_items[-1].level in {"ERROR", "CRITICAL"}:
             self._start_log_zip_attention_effect()
         self._recent.pending = can_animate(self)
@@ -384,39 +499,53 @@ class LogoutputWidget(QWidget):
         if event is None:
             return False
         if (
-            self._user_event_filter_installed
-            and event.type()
-            in {
-                QEvent.Type.MouseButtonPress,
-                QEvent.Type.MouseButtonDblClick,
-                QEvent.Type.Wheel,
-                QEvent.Type.KeyPress,
-                QEvent.Type.TouchBegin,
-            }
+            event.type() == QEvent.Type.Resize
+            and obj is self.log_scroll_area.viewport()
         ):
+            self._reserve_rows()
+        if self._user_event_filter_installed and event.type() in {
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonDblClick,
+            QEvent.Type.Wheel,
+            QEvent.Type.KeyPress,
+            QEvent.Type.TouchBegin,
+        }:
             self._finish_log_zip_attention_effect()
         return super().eventFilter(obj, event)
 
     def _on_image_changed(self, old, png):
         # A row can already have been recycled by the time encoding finishes.
+        self._thumbnails.discard(old)
+        for index, entry in enumerate(self._pending_rows):
+            if entry.pending_image is old or entry.image_bytes is old:
+                self._pending_rows[index] = replace(
+                    entry, pending_image=None, image_bytes=png
+                )
         thumbnail = None
         for item in self._log_items:
             data = item.data
             if data.pending_image is old or data.image_bytes is old:
                 if png and thumbnail is None:
-                    thumbnail = make_thumbnail(png)
+                    thumbnail = self._thumbnails.request(png)
                 item.set_image(png, thumbnail)
 
-    def _add_log_row(self, entry):
+    def _thumbnail_ready(self, png, thumbnail):
+        for item in self._log_items:
+            if item.data.image_bytes is png:
+                item.set_image(png, thumbnail)
+
+    def _add_log_row(self, entry, *, prepend=False):
         level = display_level(entry.level, entry.text)
         message, rich = format_message(entry.text, self._level_color["INFO"])
-        previous = self._log_items[-1].data if self._log_items else None
+        previous = (
+            self._log_items[0 if prepend else -1].data if self._log_items else None
+        )
         # Consecutive entries commonly share one immutable PNG. Reuse just
         # the existing thumbnail, keeping no pixmap cache after eviction.
         thumbnail = (
             previous.thumbnail
             if previous and previous.image_bytes is entry.image_bytes
-            else make_thumbnail(entry.image_bytes)
+            else self._thumbnails.request(entry.image_bytes)
         )
         data = LogItemData(
             level=level,
@@ -435,6 +564,11 @@ class LogoutputWidget(QWidget):
         item = None
         while len(self._log_items) >= limit:
             oldest = self._log_items.pop(0)
+            if oldest.data.image_bytes is not entry.image_bytes and not any(
+                row.data.image_bytes is oldest.data.image_bytes
+                for row in self._log_items
+            ):
+                self._thumbnails.discard(oldest.data.image_bytes)
             if self._recent.item is oldest:
                 self._recent.clear()
             self.log_list_layout.removeWidget(oldest)
@@ -451,8 +585,9 @@ class LogoutputWidget(QWidget):
             )
         else:
             item.set_data(data, placeholder_icon=self._placeholder_icon)
-        self.log_list_layout.insertWidget(len(self._log_items), item)
-        self._log_items.append(item)
+        index = 0 if prepend else len(self._log_items)
+        self.log_list_layout.insertWidget(index + 1, item)
+        self._log_items.insert(index, item)
         base = self._level_color["INFO"]
         item.apply_theme(
             base_text_color=base, level_color=self._level_color.get(level, base)

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtCore import QObject, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -17,6 +17,8 @@ from qfluentwidgets import BodyLabel, ScrollArea, ToolTipFilter, ToolTipPosition
 from app.widget.visual import CAPTION, PanelCard, accent, alpha, color
 
 THUMBNAIL_SIZE = QSize(54, 54)
+LOG_PADDING = 9
+LOG_ROW_HEIGHT = THUMBNAIL_SIZE.height() + 2 * LOG_PADDING
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,19 +41,71 @@ def _image(pixels: bytes | None) -> QPixmap:
     return pixmap
 
 
-def make_thumbnail(pixels: bytes | None) -> QIcon | None:
-    if not pixels:
-        return None
-    pixmap = _image(pixels)
-    if pixmap.isNull():
-        return None
-    return QIcon(
-        pixmap.scaled(
-            THUMBNAIL_SIZE,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+def _thumbnail(pixels: bytes) -> QImage:
+    image = QImage.fromData(pixels)
+    if image.isNull():
+        return image
+    return image.scaled(
+        THUMBNAIL_SIZE,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
     )
+
+
+class _Delivery(QObject):
+    ready = Signal(object, object)
+
+
+class LogThumbnails(QObject):
+    """Decode one screenshot at a time. Only the GUI thread creates pixmaps."""
+
+    ready = Signal(object, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._pending = {}
+        self._active = None
+        self._delivery = _Delivery()
+        self._delivery.ready.connect(self._finish, Qt.ConnectionType.QueuedConnection)
+
+    def clear(self):
+        self._pending.clear()
+
+    def discard(self, pixels):
+        self._pending.pop(id(pixels), None)
+
+    def request(self, pixels):
+        if not pixels:
+            return None
+        # A PNG already no larger than the icon needs no background resampling.
+        if (
+            pixels.startswith(b"\x89PNG\r\n\x1a\n")
+            and int.from_bytes(pixels[16:20]) <= THUMBNAIL_SIZE.width()
+            and int.from_bytes(pixels[20:24]) <= THUMBNAIL_SIZE.height()
+        ):
+            return QIcon(QPixmap.fromImage(_thumbnail(pixels)))
+        if pixels is not self._active:
+            self._pending[id(pixels)] = pixels
+            self._next()
+        return None
+
+    def _next(self):
+        if self._active is not None or not self._pending:
+            return
+        self._active = pixels = self._pending.pop(next(iter(self._pending)))
+        delivery = self._delivery
+
+        def decode():
+            delivery.ready.emit(pixels, _thumbnail(pixels))
+
+        QThreadPool.globalInstance().start(decode)
+
+    @Slot(object, object)
+    def _finish(self, pixels, image):
+        self._active = None
+        if not image.isNull():
+            self.ready.emit(pixels, QIcon(QPixmap.fromImage(image)))
+        self._next()
 
 
 class LogItemWidget(PanelCard):
@@ -68,6 +122,7 @@ class LogItemWidget(PanelCard):
         self._emphasis = 0.0
         self.setClickEnabled(False)
         self.setBorderRadius(8)
+        self.setMinimumHeight(LOG_ROW_HEIGHT)
         self._data = data
         self._text_color = None
         self._placeholder_icon = placeholder_icon or QIcon()
@@ -101,7 +156,7 @@ class LogItemWidget(PanelCard):
         # SimpleCardWidget 内部已有布局，我们需要创建内容容器
         content_widget = QWidget(self)
         root = QHBoxLayout(content_widget)
-        root.setContentsMargins(9, 9, 9, 9)
+        root.setContentsMargins(LOG_PADDING, LOG_PADDING, LOG_PADDING, LOG_PADDING)
         root.setSpacing(8)
 
         # 左侧：预览图标（可选）

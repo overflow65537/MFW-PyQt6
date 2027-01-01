@@ -1,12 +1,13 @@
 """Bounded rows, icon invalidation, and mouse releases across log eviction."""
 
 import asyncio
-from threading import Event
+from threading import Event, get_ident
+from time import monotonic
 from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image
-from PySide6.QtCore import QEvent, QEventLoop, Qt
+from PySide6.QtCore import QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QToolButton
@@ -15,6 +16,7 @@ from app.common.config import cfg
 from app.desktop import runtime_logs
 from app.presentation.task.logs import RuntimeLogBinding
 from app.view.task_interface.components.log_format import display_level, format_message
+from app.view.task_interface.components.log_item_widget import LOG_ROW_HEIGHT
 from app.view.task_interface.components.logoutput_widget import LogoutputWidget
 from app.view.task_interface.components.panel_splitter import LOG_PANEL_MIN_WIDTH
 
@@ -48,7 +50,108 @@ def history(editor, monkeypatch):
 
 
 def icon_color(button):
-    return button.icon().pixmap(8, 8).toImage().pixelColor(4, 4)
+    image = button.icon().pixmap(8, 8).toImage()
+    return image.pixelColor(image.rect().center())
+
+
+def _wait_until(ready):
+    deadline = monotonic() + 3
+    while not ready():
+        assert monotonic() < deadline
+        loop = QEventLoop()
+        QTimer.singleShot(5, loop.quit)
+        loop.exec()
+
+
+def test_replay_reserves_only_full_visible_cards_and_keeps_history(editor, monkeypatch):
+    services = editor[0]
+    saved = cfg.get
+    monkeypatch.setattr(
+        cfg, "get", lambda key: 25 if key is cfg.log_max_images else saved(key)
+    )
+    context = services.get_runtime_context("B")
+    context.current_task = "T"
+    context.monitor.update_frame(Image.new("RGB", (8, 8), "blue"))
+    for i in range(25):
+        context.logs.append("INFO", str(i))
+    panel = LogoutputWidget(services)
+    try:
+        panel.resize(360, 472)
+        panel.show()
+        QApplication.processEvents()
+        assert services.select_config("B")
+        panel._replay_timer.stop()
+        skeleton = panel._placeholders
+        assert not skeleton.loading.showing
+        skeleton.loading.begin(monotonic() - 1)
+        QApplication.processEvents()
+        assert skeleton.loading.showing
+        assert 4 <= skeleton.rows <= 5
+        assert skeleton.height() <= panel.log_scroll_area.viewport().height()
+        assert skeleton.height() >= skeleton.rows * LOG_ROW_HEIGHT
+        assert not skeleton.grab().isNull()
+        panel.resize(360, 272)
+        QApplication.processEvents()
+        assert 1 <= skeleton.rows <= 3
+        context.logs.append("INFO", "25")
+        panel._replay_timer.start(0)
+        _wait_until(lambda: not panel._pending_rows)
+        assert not skeleton.isVisible()
+        assert [r.data.message for r in panel._log_items] == [
+            str(i) for i in range(1, 26)
+        ]
+        assert all(r.height() >= LOG_ROW_HEIGHT for r in panel._log_items)
+        assert len(context.logs.snapshot_images()) == 25
+        assert len(context.logs.entries) == 26
+    finally:
+        panel.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_late_thumbnail_and_pending_rows_do_not_cross_configs(editor, monkeypatch):
+    from app.view.task_interface.components import log_item_widget as images
+
+    services = editor[0]
+    context = services.get_runtime_context("A")
+    context.current_task = "T"
+    context.monitor.update_frame(Image.new("RGB", (320, 180), "blue"))
+    for i in range(25):
+        context.logs.append("INFO", str(i))
+    started, release = Event(), Event()
+    worker = []
+    decode = images._thumbnail
+
+    def delayed(png):
+        worker.append(get_ident())
+        started.set()
+        release.wait(3)
+        return decode(png)
+
+    monkeypatch.setattr(images, "_thumbnail", delayed)
+    panel = LogoutputWidget(services)
+    try:
+        _wait_until(started.is_set)
+        assert worker[0] != get_ident()
+        assert panel._log_items[-1].data.message == "24"
+        assert services.select_config("B")
+        services.runtime.logs.append("INFO", "new")
+        release.set()
+        _wait_until(lambda: panel._thumbnails._active is None)
+        assert not panel._pending_rows and not panel._placeholders.rows
+        assert [r.data.message for r in panel._log_items] == ["new"]
+        assert panel._log_items[0].data.thumbnail is None
+        assert services.select_config("A")
+        _wait_until(
+            lambda: (
+                len(panel._log_items) == 25
+                and all(row.data.thumbnail is not None for row in panel._log_items)
+            )
+        )
+        assert icon_color(panel._log_items[-1]._preview_button) == QColor("blue")
+    finally:
+        release.set()
+        panel.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_wrapped_log_keeps_all_lines_between_task_and_time_after_resize(history):
