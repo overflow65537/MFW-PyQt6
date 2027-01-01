@@ -123,8 +123,8 @@ class NoticeMessageBox(MessageBoxBase):
             min(640, max(1, self.height() - 48)),
         )
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
         self._fit_to_window()
 
     def __update_text(self, text: str):
@@ -152,7 +152,10 @@ class NoticeMessageBox(MessageBoxBase):
     class NoticeIndexCard(HeaderCardWidget):
         index_changed = Signal(str)
 
-        def __init__(self, title: str, content, parent=None):
+        # Fluent wraps the base constructor in a singledispatchmethod descriptor.
+        def __init__(  # pyright: ignore[reportIncompatibleVariableOverride]
+            self, title: str, content, parent=None
+        ):
             super().__init__(parent)
             self.setTitle(title)
 
@@ -214,8 +217,8 @@ class DelayedCloseNoticeMessageBox(NoticeMessageBox):
         self.button_layout.addWidget(self._countdown_label)
         self._countdown_label.setVisible(enable_delay)
 
-    def showEvent(self, event):
-        super().showEvent(event)
+    def showEvent(self, e):
+        super().showEvent(e)
         if self._enable_delay:
             self._can_close = False
             self.button_yes.setEnabled(False)
@@ -241,9 +244,9 @@ class DelayedCloseNoticeMessageBox(NoticeMessageBox):
         self._countdown_timer.stop()
         super().hideEvent(event)
 
-    def done(self, result):
+    def done(self, code):
         if self._can_close:
-            super().done(result)
+            super().done(code)
 
     def closeEvent(self, event):
         if self._can_close:

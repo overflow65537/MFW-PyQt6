@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 import pytest
 from core_case import CoreCase
-from update_http import OfflineHttp, github
+from update_http import OfflineHttp, github, require_pending_update
 
 from app.core.config.locks import ConfigBusy, bundle_lock
 from app.core.model import CoreError
@@ -19,7 +19,7 @@ from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, Updat
 from app.desktop.update_request import prepare_request
 from app.desktop.update_worker import UpdateWorker
 from app.update import hotfix as hotfix_transaction
-from app.utils.local_update import Staging, pending_update, stage_local_update_package
+from app.utils.local_update import Staging, stage_local_update_package
 
 
 class BundleOwnershipTests(CoreCase):
@@ -213,7 +213,7 @@ def test_incomplete_rollback_keeps_original_files(hotfix, tmp_path, monkeypatch)
     ):
         hotfix_transaction.install(updater.request, staging, "v2", lambda: None)
     assert staging.recovery == backup
-    assert (staging.recovery / "interface.json").read_bytes() == original
+    assert (backup / "interface.json").read_bytes() == original
     assert (bundle / "res/pipeline/old.json").read_text() == "old"
 
 
@@ -225,6 +225,7 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
     with ZipFile(tmp_path / "waiting.zip", "w") as archive:
         archive.writestr("app.exe", "old")
     pending = stage_local_update_package(tmp_path / "waiting.zip", version="v10")
+    assert pending is not None
     original = files(pending.parent)
     other = tmp_path / "update/staging/unrelated/keep"
     other.parent.mkdir()
@@ -245,7 +246,7 @@ def test_hotfix_keeps_a_pending_installer_and_other_staging(hotfix, tmp_path, ou
         updater.run()
     assert updater.result.outcome == outcome
     assert updater.files_released
-    assert pending_update().metadata["version"] == "v10"
+    assert require_pending_update().metadata["version"] == "v10"
     assert files(pending.parent) == original
     assert other.read_text() == "keep"
     assert not (other.parent.parent / updater.target.operation_id).exists()

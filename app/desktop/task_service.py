@@ -220,7 +220,13 @@ class TaskService:
                     raw, interface=interface, task_name=name
                 ) if isinstance(raw, dict) else {}
             else:
+                assert definition is not None  # Presets only contain resource tasks.
                 values = self.gen_single_task_default_option(definition, interface)
+                overrides = entry.get("option")
+                if isinstance(overrides, dict):
+                    values = preset_options(
+                        definition, values, overrides, interface.get("option", {})
+                    )
             task = TaskItem(
                 name=name,
                 item_id=TaskItem.generate_id(),
@@ -229,10 +235,6 @@ class TaskService:
                 task_source=source,
                 builtin_key=builtin_key,
             )
-            if not shared and isinstance(entry.get("option"), dict):
-                task.task_option = preset_options(
-                    definition, values, entry["option"], interface.get("option", {})
-                )
             additions.append(task)
         if shared_tasks is not None:
             sync_task_options(additions, interface)

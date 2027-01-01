@@ -16,8 +16,8 @@ def editor(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     app = QApplication.instance() or QApplication([])
-    for name in "AB":
-        repo = write_case(tmp_path, name)
+    write_case(tmp_path, "A")
+    repo = write_case(tmp_path, "B")
     index = repo.load_main_config()
     index["curr_config_id"] = "A"
     repo.save_main_config(index)

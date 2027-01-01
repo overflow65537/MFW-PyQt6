@@ -24,6 +24,7 @@ from app.widget.visual import (
     SectionIcon,
     accent,
     alpha,
+    set_text_color,
 )
 
 
@@ -68,13 +69,13 @@ class _ActionCard(PanelCard):
 
         title_label = BodyLabel(title, self)
         title_label.setObjectName("V5ActionTitle")
-        title_label.setTextColor(*TEXT)
+        set_text_color(title_label, TEXT)
         text_col.addWidget(title_label)
 
         desc_label = CaptionLabel(description, self)
         desc_label.setObjectName("V5ActionDesc")
         desc_label.setWordWrap(True)
-        desc_label.setTextColor(*SECONDARY)
+        set_text_color(desc_label, SECONDARY)
         text_col.addWidget(desc_label)
         root.addLayout(text_col, 1)
 
@@ -88,35 +89,35 @@ class _ActionCard(PanelCard):
 
         arrow = BodyLabel("›", self)
         arrow.setObjectName("V5ActionArrow")
-        arrow.setTextColor(*CAPTION)
+        set_text_color(arrow, CAPTION)
         root.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if on_click is not None:
             self.clicked.connect(on_click)
 
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj, e):
         if obj is getattr(self, "action_button", None) and self._clickable:
-            if event.type() == QEvent.Type.Enter:
+            if e.type() == QEvent.Type.Enter:
                 self.feedback.to(0)
-            elif event.type() == QEvent.Type.Leave and self.underMouse():
+            elif e.type() == QEvent.Type.Leave and self.underMouse():
                 self.feedback.to(1)
-        return super().eventFilter(obj, event)
+        return super().eventFilter(obj, e)
 
-    def enterEvent(self, event):
+    def enterEvent(self, e):
         if self._clickable and self.isEnabled():
             self.feedback.to(1)
-        super().enterEvent(event)
+        super().enterEvent(e)
 
-    def leaveEvent(self, event):
+    def leaveEvent(self, e):
         self.feedback.to(0)
-        super().leaveEvent(event)
+        super().leaveEvent(e)
 
     def hideEvent(self, event):
         self.feedback.to(0, start=0)
         super().hideEvent(event)
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
+    def paintEvent(self, e):
+        super().paintEvent(e)
         level = self.feedback.value
         if level > 0 and self.isEnabled():
             ink = accent()
@@ -144,10 +145,10 @@ class _ActionCard(PanelCard):
             return
         super().mousePressEvent(e)
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, e):
         # The card already navigated on press. CardWidget would emit clicked again.
         self.feedback.to(float(self._clickable and self.underMouse()), PRESS_MS)
-        event.accept()
+        e.accept()
 
 
 class DashboardActions(QGridLayout):

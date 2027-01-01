@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import os
 from collections import deque
-from typing import Any, Awaitable, Callable, Protocol
+from typing import Any, Awaitable, Callable, Literal, Protocol
 
 from PySide6.QtCore import Qt
 
@@ -49,11 +49,11 @@ class _WindowProtocol(Protocol):
 
     def isVisible(self) -> bool: ...
     def show(self) -> None: ...
-    def windowState(self): ...
+    def windowState(self) -> Qt.WindowState: ...
     def showNormal(self) -> None: ...
     def raise_(self) -> None: ...
     def activateWindow(self) -> None: ...
-    def winId(self): ...
+    def winId(self) -> int: ...
 
 
 class AppCommandDispatcher:
@@ -77,7 +77,6 @@ class AppCommandDispatcher:
         self._loop = loop
         self._close_callback = close_callback
         self._window: _WindowProtocol | None = None
-        self._coordinator: _CoordinatorProtocol | None = None
         self._pending_commands: deque[IpcRequest] = deque()
         self._command_queue: asyncio.Queue[IpcRequest] = asyncio.Queue()
         self._worker_task: asyncio.Task[Any] | None = None
@@ -87,7 +86,13 @@ class AppCommandDispatcher:
 
     @property
     def ready(self) -> bool:
-        return self._window is not None and self._coordinator is not None
+        return self._window is not None
+
+    @property
+    def _coordinator(self) -> _CoordinatorProtocol:
+        if self._window is None:
+            raise RuntimeError("No application window attached")
+        return self._window.service_coordinator
 
     @property
     def window(self) -> Any | None:
@@ -102,7 +107,6 @@ class AppCommandDispatcher:
         if self._closed:
             return
         self._window = window
-        self._coordinator = window.service_coordinator
         self._ensure_worker()
         while self._pending_commands:
             self._command_queue.put_nowait(self._pending_commands.popleft())
@@ -313,7 +317,7 @@ class AppCommandDispatcher:
         return value.strip()
 
     @staticmethod
-    def _optional_config_id(params: dict[str, Any]) -> str | bool | None:
+    def _optional_config_id(params: dict[str, Any]) -> str | Literal[False] | None:
         value = params.get("config_id")
         if value is None:
             return None

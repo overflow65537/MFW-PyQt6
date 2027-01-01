@@ -358,7 +358,7 @@ class RunRuleConfigWidget(QWidget):
             return provider()
         return datetime.now()
 
-    def _on_value_changed(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+    def _on_value_changed(self, *args: Any, **kwargs: Any) -> None:
         if self._updating:
             return
         self._sync_visibility()

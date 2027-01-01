@@ -117,13 +117,13 @@ class _BorderlessToolTip(ToolTip):
             self.opacityAni.stop()
             self.setWindowOpacity(1)
 
-    def showEvent(self, event):
+    def showEvent(self, e):
         self.opacityAni.setDuration(0 if preferences().reduced else self._fade_ms)
-        super().showEvent(event)
+        super().showEvent(e)
 
-    def hideEvent(self, event):
+    def hideEvent(self, e):
         self.opacityAni.stop()
-        super().hideEvent(event)
+        super().hideEvent(e)
 
     def setText(self, text: str) -> None:
         self._ToolTip__text = text or ""

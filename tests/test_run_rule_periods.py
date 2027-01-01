@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import importlib.util
+from typing import NotRequired, TypedDict
 
 import pytest
 
@@ -34,8 +35,15 @@ def test_normalize_at_bad_values_use_default(bad):
     assert normalize_at(bad, default="00:00") == "00:00"
 
 
+class _Period(TypedDict):
+    period: str
+    hour: int
+    minute: int
+    day: NotRequired[int]
+
+
 def test_daily_period_boundaries_are_left_closed_right_open():
-    at = dict(period="daily", hour=5, minute=0)
+    at = _Period(period="daily", hour=5, minute=0)
     before = datetime(2026, 12, 21, 4, 59, 59)
     boundary = datetime(2026, 12, 21, 5, 0, 0)
     before_start = current_period_start(before, **at)
@@ -47,20 +55,19 @@ def test_daily_period_boundaries_are_left_closed_right_open():
 
 def test_weekly_period_uses_selected_weekday():
     # 2024-01-15 is Monday, 2024-01-16 is Tuesday.
-    args = dict(period="weekly", hour=5, minute=0, weekday=2)
+    args = _Period(period="weekly", hour=5, minute=0)
     monday = datetime(2024, 1, 15, 10, 0)
     tuesday = datetime(2024, 1, 16, 5, 0)
-    assert current_period_start(monday, **args) == datetime(2024, 1, 9, 5, 0)
-    assert current_period_start(tuesday, **args) == datetime(2024, 1, 16, 5, 0)
-    next_args = dict(period="weekly", hour=5, minute=0)
-    assert next_period_start(tuesday, **next_args) == datetime(2024, 1, 23, 5, 0)
+    assert current_period_start(monday, weekday=2, **args) == datetime(2024, 1, 9, 5, 0)
+    assert current_period_start(tuesday, weekday=2, **args) == datetime(2024, 1, 16, 5, 0)
+    assert next_period_start(tuesday, **args) == datetime(2024, 1, 23, 5, 0)
     assert current_period_start(
-        datetime(2024, 1, 16, 4, 59, 59), **args
+        datetime(2024, 1, 16, 4, 59, 59), weekday=2, **args
     ) == datetime(2024, 1, 9, 5, 0)
 
 
 def test_monthly_day_31_is_clamped_to_last_day_and_rolls_to_next_month():
-    args = dict(period="monthly", hour=5, minute=0, day=31)
+    args = _Period(period="monthly", hour=5, minute=0, day=31)
     # Leap year: day 31 clamps to Feb 29.
     assert current_period_start(datetime(2024, 2, 15, 10), **args) == datetime(
         2024, 1, 31, 5
@@ -81,7 +88,7 @@ def test_monthly_day_31_is_clamped_to_last_day_and_rolls_to_next_month():
 
 
 def test_monthly_wraps_across_year_boundary():
-    args = dict(period="monthly", hour=5, minute=0, day=1)
+    args = _Period(period="monthly", hour=5, minute=0, day=1)
     now = datetime(2025, 1, 1, 4, 0)
     assert current_period_start(now, **args) == datetime(2024, 12, 1, 5)
     assert next_period_start(datetime(2024, 12, 1, 5), **args) == datetime(

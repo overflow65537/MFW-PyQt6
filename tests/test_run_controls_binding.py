@@ -48,7 +48,8 @@ class ModeChanges(CoreCase):
         )
         self.page = page = CompatibilitySettings(coordinator)
         self.addCleanup(page.deleteLater)
-        page._confirm_enable_multi_resource = Mock(return_value=True)
+        self.confirm = Mock(return_value=True)
+        page._confirm_enable_multi_resource = self.confirm
         self.assertFalse(self.changes)
 
     async def test_foreground_and_background_lock_both_directions_until_last_release(
@@ -72,7 +73,7 @@ class ModeChanges(CoreCase):
                 assert all(card.isEnabled() for card in cards)
                 assert not self.changes
         assert self.saved.read_text() == "unchanged"
-        self.page._confirm_enable_multi_resource.assert_not_called()
+        self.confirm.assert_not_called()
         self.page._service_coordinator.enable_multi_resource.assert_not_called()
 
     async def test_recheck_after_dialog_and_prevent_new_starts_during_migration(self):
@@ -83,7 +84,7 @@ class ModeChanges(CoreCase):
                 running.append("B")
                 return True
 
-            self.page._confirm_enable_multi_resource.side_effect = confirm
+            self.confirm.side_effect = confirm
             self.page.multi_resource_adaptation_card.setChecked(True)
             assert not self.changes
             assert self.saved.read_text() == "unchanged"
@@ -112,7 +113,7 @@ class ModeChanges(CoreCase):
         self.page._service_coordinator.enable_multi_resource.assert_not_called()
 
     async def test_cancel_and_migration_exception_do_not_change_preference(self):
-        self.page._confirm_enable_multi_resource.return_value = False
+        self.confirm.return_value = False
         self.page.multi_resource_adaptation_card.setChecked(True)
         assert not self.changes
         with self.assertRaises(OSError), self.manager.migrating_resources():

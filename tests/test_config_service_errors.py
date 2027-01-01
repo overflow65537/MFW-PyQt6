@@ -1,9 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 from app.desktop.config_service import ConfigService, initialize_index
+from app.desktop.signals import EditorSignals
 from app.core.config.repository import ConfigLoadError, JsonConfigRepository
 
 
@@ -52,15 +53,12 @@ class JsonConfigRepositoryErrorTests(unittest.TestCase):
 
 class ConfigServiceErrorBoundaryTests(unittest.TestCase):
     def test_programming_error_from_repository_is_not_swallowed(self):
-        repository = SimpleNamespace(
-            interface={},
-            load_main_config=lambda: (_ for _ in ()).throw(
-                ValueError("invalid repository state")
-            ),
-        )
+        repository = Mock(spec=JsonConfigRepository, interface={}, main_config_path=Mock())
+        repository.main_config_path.exists.return_value = True
+        repository.load_main_config.side_effect = ValueError("invalid repository state")
 
         with self.assertRaisesRegex(ValueError, "invalid repository state"):
-            ConfigService(repository, SimpleNamespace())
+            ConfigService(repository, EditorSignals())
 
 
 class DesktopConfigRecoveryTests(unittest.TestCase):

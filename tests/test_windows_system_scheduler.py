@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app.desktop.schedule_service import (
     SCHEDULE_DAILY,
@@ -44,7 +44,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
-    def test_single_trigger_xml(self, _mock_command: object) -> None:
+    def test_single_trigger_xml(self, _mock_command: Mock) -> None:
         xml = build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_SINGLE,
@@ -59,7 +59,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run --force-restart"),
     )
-    def test_force_start_uses_cli_arguments(self, mock_command: object) -> None:
+    def test_force_start_uses_cli_arguments(self, mock_command: Mock) -> None:
         build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_SINGLE,
@@ -78,7 +78,7 @@ class BuildTaskXmlTests(unittest.TestCase):
             "--config-id=cfg_demo --direct-run --reuse-existing",
         ),
     )
-    def test_reuse_existing_uses_cli_arguments(self, mock_command: object) -> None:
+    def test_reuse_existing_uses_cli_arguments(self, mock_command: Mock) -> None:
         build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_SINGLE,
@@ -94,7 +94,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
-    def test_daily_trigger_xml(self, _mock_command: object) -> None:
+    def test_daily_trigger_xml(self, _mock_command: Mock) -> None:
         xml = build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_DAILY,
@@ -114,7 +114,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
-    def test_weekly_trigger_xml(self, _mock_command: object) -> None:
+    def test_weekly_trigger_xml(self, _mock_command: Mock) -> None:
         xml = build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_WEEKLY,
@@ -137,7 +137,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
-    def test_elevated_trigger_xml(self, _mock_command: object) -> None:
+    def test_elevated_trigger_xml(self, _mock_command: Mock) -> None:
         xml = build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_SINGLE,
@@ -151,7 +151,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
-    def test_non_elevated_trigger_xml(self, _mock_command: object) -> None:
+    def test_non_elevated_trigger_xml(self, _mock_command: Mock) -> None:
         xml = build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_SINGLE,
@@ -165,7 +165,7 @@ class BuildTaskXmlTests(unittest.TestCase):
         "app.desktop.system_scheduler.windows.resolve_schedule_launch_command",
         return_value=(r"C:\MFW\MFW.exe", "--config-id=cfg_demo --direct-run"),
     )
-    def test_monthly_dow_trigger_xml(self, _mock_command: object) -> None:
+    def test_monthly_dow_trigger_xml(self, _mock_command: Mock) -> None:
         xml = build_task_xml(
             self._entry(
                 schedule_type=SCHEDULE_MONTHLY,

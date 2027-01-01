@@ -4,11 +4,19 @@ import errno
 import json
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 import requests
-from update_http import OfflineHttp, github, mirror, package, response
+from update_http import (
+    OfflineHttp,
+    github,
+    mirror,
+    package,
+    require_pending_update,
+    response,
+)
 
 from app.update import engine
 from app.update.engine import update
@@ -48,11 +56,13 @@ def setup(tmp_path, monkeypatch):
 def broken_stream():
     result = response(b"bad and incomplete")
 
-    def stream(_):
+    assert isinstance(result, requests.Response)
+
+    def stream(chunk_size=1, decode_unicode=False):
         yield b"bad"
         raise requests.exceptions.ChunkedEncodingError("https://cdn.invalid?sig=secret")
 
-    result.iter_content = stream
+    result.iter_content = Mock(side_effect=stream)
     return result
 
 
@@ -64,7 +74,7 @@ def old_package():
 
 
 def check_pair(origin, mode, content, version="v2"):
-    pending = pending_update()
+    pending = require_pending_update()
     assert pending.package.read_bytes() == content
     assert pending.metadata["package_name"] == pending.package.name
     assert (pending.metadata["source"], pending.metadata["mode"]) == (origin, mode)
@@ -222,7 +232,7 @@ def test_download_failure_cleans_staging_then_retries_exact_tag(setup, fault, ca
 
     def fallback():
         assert not list(Path("update/staging").glob("*"))
-        assert pending_update().metadata["version"] == "v0"
+        assert require_pending_update().metadata["version"] == "v0"
         return github("v2", "demo.zip")
 
     http.replies.extend([fallback, data])
@@ -235,6 +245,7 @@ def test_download_failure_cleans_staging_then_retries_exact_tag(setup, fault, ca
     if fault == "test_cdk":
         assert result.failures[0].code == 8009
     if fault == "quota":
+        assert result.cdk_status is not None
         assert result.cdk_status.state == CdkState.QUOTA
     assert repr(result).find("secret") == -1 and "sig=secret" not in caplog.text
     assert http.paths[-2:] == [
@@ -283,6 +294,7 @@ def test_no_trusted_version_uses_latest(setup, bad):
     result = update(request)
     assert result.version == "v3" and result.origin == Origin.GITHUB
     if result.failures[0].code == 7001:
+        assert result.cdk_status is not None
         assert result.cdk_status.state == CdkState.EXPIRED
     assert http.paths[1].endswith("/releases/latest")
     check_pair("github", "full", data, "v3")

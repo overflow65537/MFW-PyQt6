@@ -8,7 +8,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
-from update_http import OfflineHttp, github, mirror
+from update_http import OfflineHttp, github, mirror, require_pending_update
 
 from app.desktop.contracts import UpdateKind, UpdateOutcome, UpdateSource, UpdateTarget
 from app.desktop.update_worker import UpdateWorker
@@ -37,6 +37,7 @@ def contents(directory):
 def existing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     first = stage_local_update_package(package(tmp_path, "v1"), version="v1")
+    assert first is not None
     return first.parent, package(tmp_path, "v2")
 
 
@@ -69,7 +70,7 @@ def test_old_pair_survives_fault_at_each_handoff_step(existing, monkeypatch, fai
     with pytest.raises((OSError, ValueError)):
         stage_local_update_package(replacement, version="v2")
     assert contents(destination) == before
-    assert pending_update().metadata["version"] == "v1"
+    assert require_pending_update().metadata["version"] == "v1"
     assert replacement.exists()
     assert not list((destination.parent / "staging").iterdir())
 
@@ -113,9 +114,9 @@ def test_missing_destination_recovers_after_interrupted_rename(existing, monkeyp
         with pytest.raises(OSError, match="previous"):
             stage_local_update_package(replacement, version="v2")
     assert not destination.exists()
-    assert pending_update().metadata["version"] == "v1"
+    assert require_pending_update().metadata["version"] == "v1"
     assert contents(destination) == before
-    assert pending_update().metadata["version"] == "v1"
+    assert require_pending_update().metadata["version"] == "v1"
 
 
 @pytest.mark.parametrize("source", ["local", "github", "mirror"])
@@ -147,6 +148,7 @@ def test_external_reader_sees_a_matching_pair(existing, source, monkeypatch):
         )
         worker = UpdateWorker(request)
         worker.run()
+        assert worker.result is not None
         assert worker.result.outcome == UpdateOutcome.RESTART
         assert worker.files_released
     assert set(contents(destination)) == {"update_metadata.json", "update.zip"}
@@ -159,7 +161,7 @@ def test_external_reader_sees_a_matching_pair(existing, source, monkeypatch):
     assert metadata["version"] == "v2"
     with ZipFile(destination / metadata["package_name"]) as archive:
         assert archive.read("application") == b"v2"
-    assert pending_update().package == destination / "update.zip"
+    assert require_pending_update().package == destination / "update.zip"
     assert not list((destination.parent / "staging").iterdir())
 
 
@@ -218,8 +220,9 @@ def test_local_format_is_detected_before_publication(existing, extension):
     else:
         source.write_bytes(b"zip stub" + replacement.read_bytes())
     staged = stage_local_update_package(source)
+    assert staged is not None
     assert staged == destination / (
         "update" + (".zip" if extension == ".exe" else extension)
     )
     assert staged.read_bytes() == source.read_bytes()
-    assert pending_update().package == staged
+    assert require_pending_update().package == staged

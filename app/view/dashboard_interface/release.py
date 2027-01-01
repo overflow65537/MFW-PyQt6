@@ -6,7 +6,7 @@ from qfluentwidgets import BodyLabel
 
 from app.utils.markdown_helper import render_markdown
 from app.utils.rich_text_helper import apply_rich_text_html
-from app.widget.visual import CAPTION, SECONDARY, TEXT, PanelCard
+from app.widget.visual import CAPTION, SECONDARY, TEXT, PanelCard, set_text_color
 
 
 class LatestRelease(PanelCard):
@@ -24,7 +24,7 @@ class LatestRelease(PanelCard):
             QCoreApplication.translate("DashboardInterface", "Update Log"), self
         )
         header.setObjectName("V5SectionTitle")
-        header.setTextColor(*TEXT)
+        set_text_color(header, TEXT)
         box.addWidget(header)
 
         self.version = BodyLabel(self)
@@ -44,12 +44,12 @@ class LatestRelease(PanelCard):
         )
         self.hint.setObjectName("V5InfoKey")
         self.hint.setWordWrap(True)
-        self.hint.setTextColor(*CAPTION)
+        set_text_color(self.hint, CAPTION)
         box.addWidget(self.hint)
         self.render_note(note)
 
     def render_note(self, note):
-        self.version.setTextColor(*(TEXT if note else SECONDARY))
+        set_text_color(self.version, TEXT if note else SECONDARY)
         self.content.setVisible(note is not None)
         self.hint.setVisible(note is not None)
         if note is None:

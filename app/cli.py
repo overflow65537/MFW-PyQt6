@@ -188,7 +188,7 @@ async def _run(root, repo, config_id, mode, out):
             on_event=report,
             interact=_confirm,
         )
-        stopping = None
+        stopping: asyncio.Task[RunResult | None] | None = None
 
         def stop():
             nonlocal stopping

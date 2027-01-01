@@ -68,7 +68,8 @@ class RuntimeLogBinding(QObject):
 
     @property
     def visible_limit(self):
-        return self.current.store.visible_limit
+        store = self.current.store if self.current else self.runtime.logs
+        return store.visible_limit
 
     def clear(self):
         if self.current and self.current.store is self.runtime.logs:

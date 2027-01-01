@@ -66,7 +66,11 @@ class TestDescriptionContentHeight(unittest.TestCase):
         self.assertGreater(needed, scroll.viewport().height())
         self.assertGreaterEqual(label.height(), needed)
 
-        margins = label.parentWidget().layout().contentsMargins()
+        parent = label.parentWidget()
+        assert parent is not None
+        layout = parent.layout()
+        assert layout is not None
+        margins = layout.contentsMargins()
         reach = scroll.verticalScrollBar().maximum() + scroll.viewport().height()
         self.assertGreaterEqual(
             reach, label.height() + margins.top() + margins.bottom()

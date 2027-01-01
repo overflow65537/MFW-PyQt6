@@ -87,7 +87,7 @@ class Mirror:
             size if type(size) is int and size > 0 else None,
         )
 
-    def reject(self, code: int, http_status: int, stage: Stage) -> UpdateError:
+    def reject(self, code: int, http_status: int | None, stage: Stage) -> UpdateError:
         if self.client.request.cdk and code in _CDK_STATES:
             self.status = replace(
                 self.status, state=_CDK_STATES[code], code=code, expires=None

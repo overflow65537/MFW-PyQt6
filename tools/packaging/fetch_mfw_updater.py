@@ -104,7 +104,10 @@ def extract_archive(archive_path: Path, executable: Path) -> None:
             member = members[0]
             if member.name != executable.name or not member.isfile() or not member.size:
                 raise RuntimeError(error)
-            with archive.extractfile(member) as src, executable.open("xb") as dst:
+            src = archive.extractfile(member)
+            if src is None:
+                raise RuntimeError(error)
+            with src, executable.open("xb") as dst:
                 shutil.copyfileobj(src, dst)
         executable.chmod(0o755)
 

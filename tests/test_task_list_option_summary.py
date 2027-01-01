@@ -81,7 +81,7 @@ class TestTaskListOptionSummary(unittest.TestCase):
         widget = self._item("t_demo", "战斗辅助", {})
         widget.update_status("cancelled")
         self.assertFalse(widget.status_widget.isHidden())
-        self.assertIsNotNone(widget._status_icon)
+        assert widget._status_icon is not None
         self.assertEqual(FIF.CANCEL, widget._status_icon._icon)
 
 

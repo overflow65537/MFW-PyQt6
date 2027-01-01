@@ -226,6 +226,7 @@ class ConfigService(ConfigDefaults):
         candidate = deepcopy(self._main_config)
         ids = candidate.setdefault("config_list", [])
         written = []
+        key = items[0].item_id
         committed = False
         try:
             for item in items:

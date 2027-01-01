@@ -295,7 +295,7 @@ class OptionItemBase(QWidget):
 
         # 动画控制标志：初始化和配置应用时跳过动画
         self._animation_enabled = False
-        self._children_animator: Optional[HeightAnimator] = None
+        self._children_animator: HeightAnimator
 
         # 选项映射（用于 label <-> name 转换）
         self._option_map: Dict[str, str] = {}  # label -> name

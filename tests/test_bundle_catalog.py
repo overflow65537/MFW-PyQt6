@@ -303,6 +303,7 @@ def test_selection_license_welcome_and_refresh_follow_the_same_key(
     try:
         assert not page.welcome_button.isEnabled()
         page.list_widget.setCurrentRow(1)
+        assert page.model.current is not None
         assert page.model.current.key == "B"
         for button, message in [
             (page.license_button, "license B"),
@@ -320,6 +321,8 @@ def test_selection_license_welcome_and_refresh_follow_the_same_key(
         old = page.rows["B"]
         c.view_signals.bundle_refreshed.emit(str(path.parent))
         assert page.list_widget.currentRow() == 1
+        assert page.model.current is not None
+        assert page.detail is not None
         assert page.model.current.key == "B"
         assert any(
             "description after update" in label.text()
@@ -416,10 +419,12 @@ def test_bundle_selection_and_progress_stay_local(catalog, editor):
         a, b = page.rows["A"], page.rows["B"]
         for i in range(20):
             page.list_widget.setCurrentRow(i % 2)
+            assert page.model.current is not None
             assert page.detail_card.key == page.model.current.key
             assert (a.selection.goal, b.selection.goal) == (1 - i % 2, i % 2)
         old = page.detail
         page.list_widget.setCurrentRow(0)
+        assert old is not None
         assert old.isHidden() and page.detail_card.key == "A"
         assert a.height() == b.height() == 64
         buttons = (a.update_button, a.update_log_button, a.delete_button)

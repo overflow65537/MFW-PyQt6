@@ -2,11 +2,12 @@ import unittest
 
 from app.common.constants import _CONTROLLER_, _PRETASK_, _RESOURCE_, POST_ACTION
 from app.core.item import TaskItem
+from app.presentation.task.task_list import TaskRow, task_row
 from app.view.task_interface.components.list_widget import TaskDragListWidget
 
 
-def _task(item_id: str, name: str | None = None) -> TaskItem:
-    return TaskItem(name or item_id, item_id, True, {})
+def _task(item_id: str, name: str | None = None) -> TaskRow:
+    return task_row(TaskItem(name or item_id, item_id, True, {}), {})
 
 
 class TaskDragProtectedPositionTests(unittest.TestCase):

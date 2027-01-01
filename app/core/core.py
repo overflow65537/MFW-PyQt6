@@ -172,7 +172,7 @@ class Core:
             try:
                 await run.finish(code, detail)
             finally:
-                detail = run.events.scrub(detail)
+                detail = run.events.scrub_text(detail)
                 run.events.secrets = ()
         if run.cleanup_errors:
             self._broken = True
@@ -180,7 +180,7 @@ class Core:
 
     async def stop(self, run_id: str | None = None) -> RunResult | None:
         run, operation = self._current, self._operation
-        if run is None or (run_id is not None and run.id != run_id):
+        if run is None or operation is None or (run_id is not None and run.id != run_id):
             return None
         run.request_stop()
         return await asyncio.shield(operation)

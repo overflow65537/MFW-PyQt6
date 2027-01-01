@@ -117,7 +117,7 @@ class PostActionPanel(QWidget):
         column = _column(self)
         column.addWidget(BodyLabel(self.tr("Finish")))
         column.addSpacing(8)
-        self.actions = {}
+        self.action_boxes = {}
         labels = {
             "always_run": self.tr("always run"),
             "none": self.tr("Do nothing"),
@@ -131,7 +131,7 @@ class PostActionPanel(QWidget):
             checkbox = CheckBox(label)
             checkbox.toggled.connect(lambda value, k=key: self._change(k, value))
             column.addWidget(checkbox)
-            self.actions[key] = checkbox
+            self.action_boxes[key] = checkbox
             if key == "always_run":
                 apply_fluent_tooltip(
                     checkbox,
@@ -183,7 +183,7 @@ class PostActionPanel(QWidget):
             self.options.get_option("post_action")
         )
         state = self.options.form_values(self.binding, "action", saved)
-        for key, checkbox in self.actions.items():
+        for key, checkbox in self.action_boxes.items():
             with QSignalBlocker(checkbox):
                 checkbox.setChecked(bool(state[key]))
         with QSignalBlocker(self.configs):

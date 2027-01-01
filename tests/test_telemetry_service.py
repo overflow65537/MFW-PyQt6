@@ -270,7 +270,8 @@ class TestTelemetryConfiguration(unittest.TestCase):
             )
 
         self.assertTrue(service.is_active)
-        task_span = fake_sentry.transaction.children[0]  # type: ignore[union-attr]
+        assert fake_sentry.transaction is not None
+        task_span = fake_sentry.transaction.children[0]
         self.assertEqual("mfw.task", task_span.op)
         self.assertEqual("mfw.node", task_span.children[0].op)
         self.assertEqual("internal_error", task_span.children[0].status)
@@ -285,6 +286,8 @@ class TestTelemetryConfiguration(unittest.TestCase):
         second.on_run_start(["B"])
         second.on_run_finished()
         second.shutdown()
+        assert b.transaction is not None
+        assert a.transaction is not None
         self.assertTrue(b.transaction.finished)
         self.assertFalse(a.transaction.finished)
         self.assertFalse(a.guard.closed)
@@ -369,7 +372,7 @@ class TestFailureAttachmentsAndRunFailed(unittest.TestCase):
         service = _make_service(fake_sentry)
         service.on_run_start(["Task"], {"name": "Win32", "type": "Win32"})
         transaction = fake_sentry.transaction
-        self.assertIsNotNone(transaction)
+        assert transaction is not None
 
         service.on_run_failed(
             attachments=[
@@ -405,6 +408,7 @@ class TestFailureAttachmentsAndRunFailed(unittest.TestCase):
             ],
         )
         self.assertEqual("pipeline failed", fake_sentry.messages[0]["message"])
+        assert fake_sentry.transaction is not None
         self.assertEqual("failed", fake_sentry.transaction.data["result"])
         self.assertTrue(fake_sentry.transaction.finished)
 
@@ -423,7 +427,7 @@ class TestTaskTerminalStatus(unittest.TestCase):
             {"name": "task", "task_id": 7, "status": status, "task": "Entry"}
         )
         transaction = fake_sentry.transaction
-        self.assertIsNotNone(transaction)
+        assert transaction is not None
         return service, fake_sentry, transaction
 
     def test_cancelled_status_finishes_task_span_as_cancelled(self):
@@ -484,6 +488,7 @@ class TestObservabilityEnhancements(unittest.TestCase):
             },
         )
 
+        assert fake_sentry.transaction is not None
         task_span = fake_sentry.transaction.children[0]
         node_span = task_span.children[0]
         self.assertEqual("mfw.node", node_span.op)
@@ -519,6 +524,7 @@ class TestObservabilityEnhancements(unittest.TestCase):
             },
         )
 
+        assert fake_sentry.transaction is not None
         task_span = fake_sentry.transaction.children[0]
         self.assertEqual("ok", task_span.children[0].status)
         self.assertEqual("matched", task_span.children[0].data["reason"])
@@ -542,6 +548,7 @@ class TestObservabilityEnhancements(unittest.TestCase):
             },
         )
 
+        assert fake_sentry.transaction is not None
         task_span = fake_sentry.transaction.children[0]
         self.assertEqual([], task_span.children)
         self.assertEqual("NodeA", task_span.data["transition_from"])
@@ -557,18 +564,20 @@ if __name__ == "__main__":
 class TestRealSdkIsolation(unittest.TestCase):
     def test_real_sdk_transactions_are_sent_to_the_owning_client_only(self):
         import sentry_sdk as sdk
+        from sentry_sdk.transport import Transport
 
         original = sdk.get_client()
         envelopes = []
 
-        class Transport(sdk.transport.Transport):
+        class RecordingTransport(Transport):
             def capture_envelope(self, envelope):
+                assert self.options is not None
                 envelopes.append((self.options["dsn"], envelope))
 
         real = sdk.Client
 
         def client(**kwargs):
-            return real(transport=Transport, **kwargs)
+            return real(transport=RecordingTransport, **kwargs)
 
         with patch.object(sdk, "Client", side_effect=client):
             services = [
@@ -580,6 +589,7 @@ class TestRealSdkIsolation(unittest.TestCase):
             ]
             for i, service in enumerate(services):
                 self.assertTrue(service.is_active)
+                assert service._client is not None
                 self.assertFalse(service._client.should_send_default_pii())
                 self.assertFalse(service._client.options["data_collection"]["user_info"])
                 service.on_run_start([str(i)])

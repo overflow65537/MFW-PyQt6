@@ -18,6 +18,7 @@ from app.widget.visual import (
     accent,
     alpha,
     color,
+    set_text_color,
 )
 
 
@@ -81,7 +82,7 @@ class BundleListItem(QWidget):
 
         # 当前版本
         self.version_label = BodyLabel(bundle_version, self)
-        self.version_label.setTextColor(*SECONDARY)
+        set_text_color(self.version_label, SECONDARY)
         self.version_label.setStyleSheet(
             f"font-size: 12px; color: {color(SECONDARY).name()};"
         )
@@ -91,7 +92,7 @@ class BundleListItem(QWidget):
 
         # 最新版本
         self.latest_version_label = BodyLabel("", self)
-        self.latest_version_label.setTextColor(*INFO)
+        set_text_color(self.latest_version_label, INFO)
         self.latest_version_label.setStyleSheet(
             f"font-size: 12px; color: {color(INFO).name()};"
         )

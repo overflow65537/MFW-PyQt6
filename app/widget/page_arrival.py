@@ -22,7 +22,7 @@ class PageArrival(QWidget):
 
     def play(self):
         stack = self.parentWidget()
-        if not can_animate(stack):
+        if stack is None or not can_animate(stack):
             self.hide()
             return
         self.setGeometry(0, 0, stack.width(), min(132, stack.height()))

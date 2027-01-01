@@ -53,13 +53,17 @@ class Events:
         self.secrets: tuple[str, ...] = ()
         self._sequence = 0
 
+    def scrub_text(self, value: str) -> str:
+        for secret in self.secrets:
+            value = value.replace(secret, "******")
+        return value
+
     def scrub(self, value):
         if not self.secrets:
             return value
         if isinstance(value, str):
-            for secret in self.secrets:
-                value = value.replace(secret, "******")
-        elif isinstance(value, dict):
+            return self.scrub_text(value)
+        if isinstance(value, dict):
             return {key: self.scrub(v) for key, v in value.items()}
         elif isinstance(value, (tuple, list)):
             return [self.scrub(v) for v in value]

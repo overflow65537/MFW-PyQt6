@@ -35,8 +35,8 @@ class _DetailPanel(PanelCard):
             self.key = key
             self.selection.to(1 if key else 0, CONTENT_MS, start=0)
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
+    def paintEvent(self, e):
+        super().paintEvent(e)
         if not self.selection.value:
             return
         with QPainter(self) as painter:

@@ -168,8 +168,9 @@ def _disable_shadow(self: QWidget, *_args: Any, **_kwargs: Any) -> None:
 
 
 def _style_tooltip(widget: ToolTip) -> None:
-    if widget.layout() is not None:
-        widget.layout().setContentsMargins(0, 0, 0, 0)
+    layout = widget.layout()
+    if layout is not None:
+        layout.setContentsMargins(0, 0, 0, 0)
     _clear_graphics_effect(widget, "container")
     setCustomStyleSheet(widget, _TOOLTIP_LIGHT_QSS, _TOOLTIP_DARK_QSS)
 
@@ -219,11 +220,11 @@ def _patch_init(cls: type[Any], styler: Callable[[Any], None]) -> None:
     cls.__init__ = patched_init
 
 
-def _paint_borderless_flyout_view(self: FlyoutViewBase, _event: Any) -> None:
+def _paint_borderless_flyout_view(self: FlyoutViewBase, e: Any) -> None:
     painter = QPainter(self)
-    painter.setRenderHints(QPainter.Antialiasing)
+    painter.setRenderHints(QPainter.RenderHint.Antialiasing)
     painter.setBrush(self.backgroundColor())
-    painter.setPen(Qt.NoPen)
+    painter.setPen(Qt.PenStyle.NoPen)
     rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
     painter.drawRoundedRect(rect, 8, 8)
 

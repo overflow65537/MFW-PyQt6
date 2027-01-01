@@ -116,6 +116,8 @@ def test_monthly_by_weekday_never_runs_on_start_day_by_accident():
         ("single", {}),
         ("weekly", {}),
         ("monthly", {"month": 2, "day": 30}),
+        ("monthly", {"month": None}),
+        ("monthly", {"day": None}),
         ("monthly", {"use_ordinal": True, "weekday": None}),
         ("monthly", {"use_ordinal": True, "ordinal": None}),
     ],
@@ -189,7 +191,9 @@ def test_long_configuration_keeps_selection_and_actions_visible(schedules):
         assert selector.currentData() == "A"
         assert selector.currentText() == name == selector.toolTip()
         assert "…" in QPushButton.text(selector)
-        assert table.item(0, 0).text() == name == table.item(0, 0).toolTip()
+        cell = table.item(0, 0)
+        assert cell is not None
+        assert cell.text() == name == cell.toolTip()
         assert table.columnWidth(2) >= table.columnWidth(0) - 1
         assert table.horizontalScrollBar().maximum() == 0
         action = table.cellWidget(0, 8)
@@ -213,14 +217,20 @@ def test_toggle_and_remove_are_confirmed_by_system_and_local_time_is_shown(sched
     table = page.listing.schedule_table
 
     def enabled():
-        return table.cellWidget(0, 7).findChild(CheckBox)
+        checkbox = table.cellWidget(0, 7).findChild(CheckBox)
+        assert checkbox is not None
+        return checkbox
 
     def remove():
-        return table.cellWidget(0, 8).findChild(TransparentToolButton)
+        button = table.cellWidget(0, 8).findChild(TransparentToolButton)
+        assert button is not None
+        return button
 
     async def run():
         await services.schedules.ensure_loaded()
-        assert table.item(0, 3).text() == next_run.astimezone().strftime(
+        cell = table.item(0, 3)
+        assert cell is not None
+        assert cell.text() == next_run.astimezone().strftime(
             "%Y-%m-%d %H:%M"
         )
         backend.set_enabled.return_value = False
@@ -390,6 +400,7 @@ def test_leap_day_and_distant_interval():
     weekly = ScheduleDraft("A", "weekly", start, weekdays=(0,), interval=2)
     now = start + timedelta(weeks=800)
     result = weekly.entry("Alpha", start).compute_next_run(now)
+    assert result is not None
     assert result.weekday() == 0 and now < result <= now + timedelta(weeks=2)
 
 

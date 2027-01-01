@@ -97,14 +97,19 @@ class DesktopShutdownTests(unittest.IsolatedAsyncioTestCase):
         deps.coordinator.begin_shutdown.assert_called_once()
 
 
+class _Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.stackedWidget = QWidget(self)
+
+
 class WindowExitTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = QWidget()
-        self.window.stackedWidget = QWidget(self.window)
+        self.window = _Window()
         self.cleanup = Mock()
         deps = self.deps = services()
         self.flow = WindowExit(self.window, **vars(deps), cleanup=[self.cleanup])
@@ -122,12 +127,14 @@ class WindowExitTests(unittest.TestCase):
         prompt = self.flow._prompt
         self.flow.user_close()
         self.assertIs(prompt, self.flow._prompt)
+        assert prompt is not None
         prompt.finished.emit(QDialog.DialogCode.Rejected)
         self.assertFalse(self.flow.started)
         self.assertTrue(self.window.stackedWidget.isEnabled())
         self.cleanup.assert_not_called()
         self.deps.coordinator.begin_shutdown.assert_not_called()
         self.flow.user_close()
+        assert self.flow._prompt is not None
         self.flow._prompt.finished.emit(QDialog.DialogCode.Accepted)
         self.assertTrue(self.flow.started)
         self.flow.user_close()

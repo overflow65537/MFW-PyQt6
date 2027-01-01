@@ -12,6 +12,9 @@ from app.core.plan import build_plan
 from app.desktop.contracts import FormField
 from app.presentation.options.form import FormViewModel
 from app.view.task_interface.components.option_framework import OptionFormWidget
+from app.view.task_interface.components.option_framework.items.checkbox import (
+    CheckBoxOptionItem,
+)
 from app.view.task_interface.components.option_panels import PreTaskPanel
 from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
     ControllerSettingWidget,
@@ -119,6 +122,7 @@ def test_pretask_preset_absent_empty_and_explicit_order_and_filtering(editor):
     config = repo.get("A")
     plan = build_plan(config, spec)
     assert [(p.index, p.executable) for p in plan.pretasks] == [(1, "two"), (3, "four")]
+    assert plan.pretasks[0].options is not None
     assert plan.pretasks[0].options["login"]["value"] == {
         "account": "test",
         "password": "",
@@ -245,6 +249,7 @@ def test_checkbox_can_be_filled_incrementally_but_not_run_incomplete(editor):
     }
     form = _task_form(c)
     item = form.option_items["multi"]
+    assert isinstance(item, CheckBoxOptionItem)
     a, b, extra = item._toggle_buttons
     a.click()
     assert a.isChecked()

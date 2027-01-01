@@ -30,7 +30,7 @@ class RunButton(TransparentPushButton):
         self.setIcon(FIF.CLOSE if stop else FIF.PLAY)
         self.stopping.to(float(stop))
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         level = self.feedback.value
         base = mix(accent(), color(ERROR), self.stopping.value)

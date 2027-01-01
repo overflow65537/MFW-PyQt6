@@ -105,9 +105,9 @@ def find_interface(directory):
     )
 
 
-def validated_bundle_name(value):
+def validated_bundle_name(value) -> str:
     try:
-        validate_id(value)
+        value = validate_id(value)
         if value != value.strip():
             raise ValueError
     except ValueError as exc:

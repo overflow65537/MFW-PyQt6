@@ -22,8 +22,8 @@ class OptionCard(PanelCard):
         self.loading.end()
         self.reveal.to(0, CONTENT_MS, start=1)
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
+    def paintEvent(self, e):
+        super().paintEvent(e)
         if not self.loading.showing and not self.reveal.value:
             return
         with QPainter(self) as painter:

@@ -17,7 +17,7 @@ from app.widget.motion import preferences
 class _Wallpaper(BodyLabel):
     """Keep the original pixmap. Temper only backgrounds that obscure window text."""
 
-    shade = None
+    shade: QColor | None = None
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -130,7 +130,9 @@ class WindowTheme(QObject):
         if hasattr(hints, "colorSchemeChanged"):
             hints.colorSchemeChanged.connect(self.follow_system)
         else:
-            QApplication.instance().paletteChanged.connect(self.follow_system)
+            app = QApplication.instance()
+            if isinstance(app, QApplication):
+                app.paletteChanged.connect(self.follow_system)
 
     @Slot()
     def follow_system(self):

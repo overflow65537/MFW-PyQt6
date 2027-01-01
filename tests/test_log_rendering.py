@@ -148,7 +148,7 @@ def test_burst_has_one_highlight_and_archive_mark_is_interruptible(history):
         QTest.qWait(20)
         pulse.assert_called_once()
         assert panel._recent.item is panel._log_items[-1]
-        assert panel._recent.item.data.message == "batched 11"
+        assert panel._log_items[-1].data.message == "batched 11"
     with patch.object(archive.mark, "to", wraps=archive.mark.to) as mark:
         logs.append("ERROR", "failure")
         logs.append("ERROR", "repeated")

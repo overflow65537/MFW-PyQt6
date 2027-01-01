@@ -18,7 +18,15 @@ def package(**files):
     return stream.getvalue()
 
 
-def mirror(version="v2", code=0, content=None, **fields):
+def require_pending_update():
+    from app.utils.local_update import pending_update
+
+    pending = pending_update()
+    assert pending is not None
+    return pending
+
+
+def mirror(version: object = "v2", code=0, content=None, **fields):
     if content is not None:
         fields.setdefault("url", "https://cdn.invalid/mirror.zip")
         fields.setdefault("update_type", "full")

@@ -212,6 +212,7 @@ def test_startup_recovers_before_interface_discovery(embedded, mode, tmp_path, w
             assert not target.exists()
             assert not mode
             assert fresh.interface_path == tmp_path / "interface.json"
+        assert fresh.interface_path is not None
         assert (Path(fresh.interface_path).parent / "res/item").read_text() == "data"
         assert fresh.tasks.interface["name"] == "project A"
     finally:

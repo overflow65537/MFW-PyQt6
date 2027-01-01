@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSignalBlocker, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QMouseEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
@@ -493,39 +493,39 @@ class AddTaskDialog(BaseAddDialog):
         # Keyboard activation uses clicked(). Mouse presses are counted below.
         self._add_task_selection(button.property("taskName"))
 
-    def eventFilter(self, watched, event) -> bool:
+    def eventFilter(self, obj, e) -> bool:
         """拦截任务按钮点击：左键增加，右键减少；每次点击都计数。"""
-        if not isinstance(watched, TogglePushButton):
-            return super().eventFilter(watched, event)
+        if not isinstance(obj, TogglePushButton) or not isinstance(e, QMouseEvent):
+            return super().eventFilter(obj, e)
 
-        task_name = str(watched.property("taskName") or "").strip()
+        task_name = str(obj.property("taskName") or "").strip()
 
-        if event.type() == QEvent.Type.MouseButtonDblClick:
+        if e.type() == QEvent.Type.MouseButtonDblClick:
             if task_name:
-                if event.button() == Qt.MouseButton.LeftButton:
+                if e.button() == Qt.MouseButton.LeftButton:
                     self._add_task_selection(task_name)
-                elif event.button() == Qt.MouseButton.RightButton:
+                elif e.button() == Qt.MouseButton.RightButton:
                     self._remove_task_selection(task_name)
             return True
 
-        if event.type() in (
+        if e.type() in (
             QEvent.Type.MouseButtonPress,
             QEvent.Type.MouseButtonRelease,
         ):
-            if event.button() not in (
+            if e.button() not in (
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.RightButton,
             ):
-                return super().eventFilter(watched, event)
+                return super().eventFilter(obj, e)
 
-            if event.type() == QEvent.Type.MouseButtonPress and task_name:
-                if event.button() == Qt.MouseButton.LeftButton:
+            if e.type() == QEvent.Type.MouseButtonPress and task_name:
+                if e.button() == Qt.MouseButton.LeftButton:
                     self._add_task_selection(task_name)
-                elif event.button() == Qt.MouseButton.RightButton:
+                elif e.button() == Qt.MouseButton.RightButton:
                     self._remove_task_selection(task_name)
             return True
 
-        return super().eventFilter(watched, event)
+        return super().eventFilter(obj, e)
 
     def _add_task_selection(self, task_name: str) -> None:
         self._selected_tasks.append(task_name)

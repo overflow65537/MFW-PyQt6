@@ -38,10 +38,11 @@ class VisualPreferences(QObject):
     def _refresh(self):
         hints = self._hints
         self.high_contrast = (
-            hasattr(hints, "contrastPreference")
+            hints is not None
+            and hasattr(hints, "contrastPreference")
             and hints.contrastPreference() == Qt.ContrastPreference.HighContrast
         )
-        if hasattr(hints, "motionPreference"):
+        if hints is not None and hasattr(hints, "motionPreference"):
             reduced = hints.motionPreference() == Qt.MotionPreference.ReducedMotion
         else:
             reduced = not QApplication.style().styleHint(
@@ -59,9 +60,13 @@ class VisualPreferences(QObject):
 
 def preferences() -> VisualPreferences:
     app = QApplication.instance()
-    if not hasattr(app, "_mfw_visual_preferences"):
-        app._mfw_visual_preferences = VisualPreferences(app)
-    return app._mfw_visual_preferences
+    if app is None:
+        raise RuntimeError("Visual preferences require an application")
+    current = getattr(app, "_mfw_visual_preferences", None)
+    if current is None:
+        current = VisualPreferences(app)
+        setattr(app, "_mfw_visual_preferences", current)
+    return current
 
 
 def can_animate(target: QWidget) -> bool:

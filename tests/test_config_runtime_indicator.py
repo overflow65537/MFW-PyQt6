@@ -9,7 +9,8 @@ from app.view.task_interface.components.list_widget import ConfigListWidget
 class ConfigRuntimeIndicatorTests(unittest.TestCase):
     def test_indicator_runs_for_active_runtime_states_and_stops_when_idle(self):
         indicator = Mock()
-        item = SimpleNamespace(
+        item = Mock(
+            spec=ConfigListItem,
             _runtime_state="idle",
             runtime_indicator=indicator,
         )
@@ -29,7 +30,8 @@ class ConfigRuntimeIndicatorTests(unittest.TestCase):
 
     def test_failed_runtime_hides_indicator(self):
         indicator = Mock()
-        item = SimpleNamespace(
+        item = Mock(
+            spec=ConfigListItem,
             _runtime_state="running",
             runtime_indicator=indicator,
         )
@@ -52,7 +54,8 @@ class ConfigRuntimeIndicatorTests(unittest.TestCase):
             rows[0]: config_a,
             rows[1]: config_b,
         }
-        config_list = SimpleNamespace(
+        config_list = Mock(
+            spec=ConfigListWidget,
             count=lambda: len(rows),
             item=lambda index: rows[index],
             itemWidget=lambda row: widgets[row],

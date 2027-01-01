@@ -80,7 +80,9 @@ class CallbackLogProcessor(QObject):
             return
         message = self.tr("Resource Loading Failed")
         self.runner_events.log_output.emit("ERROR", message)
-        errors = signal.get("errors") if isinstance(signal, dict) else None
+        if not isinstance(signal, dict):
+            return
+        errors = signal.get("errors")
         if not isinstance(errors, list) or not errors:
             return
         logger.debug(

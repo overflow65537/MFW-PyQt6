@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QTextDocument
+from PySide6.QtGui import QDesktopServices, QMouseEvent, QTextDocument
 from qfluentwidgets import isDarkTheme, qconfig
 
 from app.utils.logger import logger
@@ -138,27 +138,20 @@ class _RichTextLinkFilter(QObject):
         if obj is not self._label:
             return super().eventFilter(obj, event)
 
-        if event.type() == QEvent.Type.MouseButtonRelease:
-            mouse = event
-            if mouse.button() == Qt.MouseButton.LeftButton:
-                pos = (
-                    mouse.position().toPoint()
-                    if hasattr(mouse, "position")
-                    else mouse.pos()
-                )
-                url = _anchor_at_label(self._label, pos)
-                if url:
-                    self._handle_link(url)
-                    return True
+        if not isinstance(event, QMouseEvent):
+            return super().eventFilter(obj, event)
+
+        if (
+            event.type() == QEvent.Type.MouseButtonRelease
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            url = _anchor_at_label(self._label, event.position().toPoint())
+            if url:
+                self._handle_link(url)
+                return True
 
         if event.type() == QEvent.Type.MouseMove:
-            mouse = event
-            pos = (
-                mouse.position().toPoint()
-                if hasattr(mouse, "position")
-                else mouse.pos()
-            )
-            over_link = bool(_anchor_at_label(self._label, pos))
+            over_link = bool(_anchor_at_label(self._label, event.position().toPoint()))
             self._label.setCursor(
                 Qt.CursorShape.PointingHandCursor
                 if over_link
@@ -178,10 +171,11 @@ def configure_rich_text_label(
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
     label.setOpenExternalLinks(False)
 
-    link_filter = getattr(label, "_rich_text_link_filter", None)
-    if not isinstance(link_filter, _RichTextLinkFilter):
+    link_filter = label.findChild(
+        _RichTextLinkFilter, options=Qt.FindChildOption.FindDirectChildrenOnly
+    )
+    if link_filter is None:
         link_filter = _RichTextLinkFilter(label)
-        label._rich_text_link_filter = link_filter
         label.installEventFilter(link_filter)
     link_filter.on_image_link = on_image_link
     link_filter.style_links()

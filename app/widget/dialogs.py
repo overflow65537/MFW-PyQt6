@@ -1,6 +1,6 @@
 """Keep Fluent layout and validation. Only the backdrop fades on entry."""
 
-from PySide6.QtCore import QAbstractAnimation
+from PySide6.QtCore import QVariantAnimation
 from PySide6.QtWidgets import QDialog, QGraphicsOpacityEffect
 from qfluentwidgets import InfoBar as FluentInfoBar
 from qfluentwidgets import MessageBox as FluentMessageBox
@@ -24,25 +24,28 @@ class _MaskOpacity(Transition):
 
 class _DialogMotion:
     _answered_once = False
-    _shade = None
+    _shade: _MaskOpacity | None = None
 
-    def showEvent(self, event):
+    def showEvent(self, e):
         # Fluent normally fades the whole dialog and defers QDialog.done().
         # Keep the controls fully visible from the first frame.
         self._answered_once = False
-        QDialog.showEvent(self, event)
-        if can_animate(self) and hasattr(self, "windowMask"):
+        assert isinstance(self, QDialog)
+        QDialog.showEvent(self, e)
+        mask = getattr(self, "windowMask", None)
+        if mask is not None and can_animate(self):
             if self._shade is None:
-                self._shade = _MaskOpacity(self.windowMask)
+                self._shade = _MaskOpacity(mask)
             self._shade.to(1, 220, start=0.35)
 
-    def done(self, result):
+    def done(self, code):
         if self._answered_once:
             return
         self._answered_once = True
         if self._shade is not None:
             self._shade.settle()
-        QDialog.done(self, result)
+        assert isinstance(self, QDialog)
+        QDialog.done(self, code)
 
 
 class MessageBoxBase(_DialogMotion, FluentMessageBoxBase):
@@ -71,7 +74,7 @@ class InfoBar(FluentInfoBar):
         # Optional properties installed by the position manager on show.
         for key in ("slideAni", "dropAni"):
             animation = self.property(key)
-            if isinstance(animation, QAbstractAnimation):
+            if isinstance(animation, QVariantAnimation):
                 animation.setDuration(0)
                 if animation.state() == animation.State.Running:
                     animation.setCurrentTime(0)

@@ -21,8 +21,8 @@ def setup(root):
     from core_case import write_case
     from test_cli import wait
 
-    for key, delay in (("A", 90), ("B", 0)):
-        repo = write_case(root, key, tasks=[wait(delay)], interface={"task": []})
+    write_case(root, "A", tasks=[wait(90)], interface={"task": []})
+    repo = write_case(root, "B", tasks=[wait(0)], interface={"task": []})
     settings = root / "config/config.json"
     data = json.loads(settings.read_text(encoding="utf8"))
     data.update(
@@ -76,6 +76,7 @@ def exercise(root, executable, upgrade_from=None):
     expected = saved_tasks()
 
     def wait_for(process, active, running):
+        response = None
         end = time.monotonic() + 60
         while time.monotonic() < end:
             assert process.poll() is None, process.returncode

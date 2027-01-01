@@ -15,7 +15,6 @@ from app.core.item import TaskItem
 from app.core.model import Event, Outcome, Phase, RunMode, RunResult, TaskResult
 from app.desktop.notifications import RunNotifications, Timing
 from app.desktop.post_actions import PostActionHandler
-from app.utils import notice
 from app.utils.notice_settings import CHANNELS
 
 
@@ -70,8 +69,8 @@ class NotificationTests(DesktopCase):
         result = await self.drain(self.a)
         self.assertTrue(result.ok)
         self.assertEqual(2, len(result.tasks))
-        notice.broadcast_enabled_notices.assert_called_once()
-        args = notice.broadcast_enabled_notices.call_args
+        self.broadcast.assert_called_once()
+        args = self.broadcast.call_args
         channels, payload = args.args
         self.assertIn(r"\*custom\*", payload.markdown_body)
         self.assertEqual(("Webhook",), tuple(t.channel.name for t in channels))
@@ -81,16 +80,16 @@ class NotificationTests(DesktopCase):
         self.assertTrue(self.a.logs.entries)
         self.manager.get("B")
         self.manager.get("A")
-        notice.broadcast_enabled_notices.assert_called_once()
+        self.broadcast.assert_called_once()
 
     async def test_delivery_failure_is_not_task_failure(self):
         self.trust_both()
-        notice.broadcast_enabled_notices.side_effect = ValueError("channel")
+        self.broadcast.side_effect = ValueError("channel")
         with self.enable([Timing.WHEN_TASK_SUCCESS, Timing.WHEN_POST_TASK]):
             self.assertTrue(await self.manager.start("A"))
         result = await self.drain(self.a)
         self.assertTrue(result.ok)
-        self.assertEqual(2, notice.broadcast_enabled_notices.call_count)
+        self.assertEqual(2, self.broadcast.call_count)
         self.assertEqual(3, self.native.screencap_test.call_count)
 
     async def test_only_requested_outcomes_take_images(self):
@@ -99,7 +98,7 @@ class NotificationTests(DesktopCase):
             await self.manager.start("A")
         self.assertTrue((await self.drain(self.a)).ok)
         self.native.screencap_test.assert_called_once()
-        notice.broadcast_enabled_notices.assert_not_called()
+        self.broadcast.assert_not_called()
 
     async def test_hourly_reminder_repeats_until_stopped_and_never_controls_tasks(self):
         messages = []
@@ -128,7 +127,7 @@ class NotificationTests(DesktopCase):
                 ):
                     fn(*args)
             self.assertEqual(2, len(messages))
-            self.assertEqual(2, notice.broadcast_enabled_notices.call_count)
+            self.assertEqual(2, self.broadcast.call_count)
             notices.consume(event("phase", phase=Phase.STOPPING))
             timeouts[-1][-1].cancel.assert_called_once()
             self.assertIsNone(notices.timer)
@@ -175,8 +174,8 @@ class PostActionTests(DesktopCase):
     async def test_order_and_priority_and_exactly_three_seconds(self):
         seq = []
 
-        async def close(device):
-            self.assertIs(device, self.result.device)
+        async def close(target):
+            self.assertIs(target, self.result.device)
             seq.append("close")
 
         async def program(settings):
@@ -185,6 +184,7 @@ class PostActionTests(DesktopCase):
         async def delay(seconds):
             self.assertEqual(0.5, seconds)
             seq.append("delay")
+            return False
 
         self.handler._close = close
         self.handler._program = program

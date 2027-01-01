@@ -49,6 +49,7 @@ class TestOptionSecret(unittest.TestCase):
         sealed = encrypt_option_tree(stored, interface_options)
         sealed_password = sealed["账号登录"]["value"]["password"]
         self.assertNotEqual("s3cret", sealed_password)
+        assert crypto_manager is not None
         self.assertTrue(crypto_manager.is_encrypted_text(sealed_password))
         self.assertEqual("alice", sealed["账号登录"]["value"]["username"])
 
@@ -74,6 +75,7 @@ class TestOptionSecret(unittest.TestCase):
     @unittest.skipUnless(crypto_manager is not None, "cryptography is not installed")
     def test_decrypt_input_values_for_pipeline(self):
         option_def = _login_option()["账号登录"]
+        assert crypto_manager is not None
         encrypted = crypto_manager.encrypt_text("token")
         values = decrypt_input_values(
             option_def, {"username": "bob", "password": encrypted}

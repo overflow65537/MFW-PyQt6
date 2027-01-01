@@ -72,7 +72,7 @@ class LogItemWidget(PanelCard):
         self._text_color = None
         self._placeholder_icon = placeholder_icon or QIcon()
 
-        self._preview_button: QToolButton | None = None
+        self._preview_button: QToolButton
         self._level_label = BodyLabel(self._level_text(data.level))
         self._task_label = BodyLabel(data.task_name)
         self._message_label = BodyLabel(data.message)
@@ -85,8 +85,8 @@ class LogItemWidget(PanelCard):
         self._emphasis = value
         self.update()
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
+    def paintEvent(self, e):
+        super().paintEvent(e)
         if self._emphasis:
             with QPainter(self) as painter:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)

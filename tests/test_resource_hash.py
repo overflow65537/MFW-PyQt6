@@ -21,7 +21,8 @@ def test_resolve_resource_path_strips_project_dir(tmp_path: Path):
 
 def test_resolve_resource_path_returns_none_for_missing(tmp_path: Path):
     assert resolve_resource_path(tmp_path, "missing") is not None
-    assert not resolve_resource_path(tmp_path, "missing").exists()
+    missing = resolve_resource_path(tmp_path, "missing")
+    assert missing is not None and not missing.exists()
 
 
 class _FakeWaitResult:

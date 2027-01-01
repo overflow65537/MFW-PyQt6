@@ -96,7 +96,7 @@ def test_headless_snapshot_uses_own_task_and_frame_and_survives_switch(
     services, _, _ = editor
     a, b = (services.get_runtime_context(key) for key in "AB")
     # Invoke the export callback without ever constructing a task panel.
-    task_page = SimpleNamespace(service_coordinator=services)
+    task_page = Mock(spec=TaskInterface, service_coordinator=services)
     with patch.object(runtime_logs, "logger") as logger:
         for context, label, value in ((a, "Daily A", 10), (b, "Daily B", 80)):
             context.monitor.update_frame(frame(value))
@@ -142,6 +142,7 @@ def test_headless_snapshot_uses_own_task_and_frame_and_survives_switch(
     stamp3 = images[1].timestamp.replace(":", "_")
     names = [f"live/0001_Daily_A_{stamp}.png", f"live/0003_event_fallback_{stamp3}.png"]
     assert images[0].task_id == images[1].task_id == "T"
+    assert result.path is not None
     with ZipFile(result.path) as archive:
         assert archive.namelist() == names
         for name, image in zip(names, images, strict=True):
@@ -163,6 +164,7 @@ def test_same_frame_is_copied_sampled_and_encoded_once(window):
         state.update_frame(source)
         source.putpixel((0, 0), (255,) * 3)
         stored = state._latest_frame
+        assert stored is not None
         with patch.object(stored, "resize", wraps=stored.resize) as sample:
             for i in range(1000):
                 logs.append("INFO", str(i))
@@ -177,6 +179,7 @@ def test_same_frame_is_copied_sampled_and_encoded_once(window):
         images = logs.snapshot_images()
         assert len(images) == 25
         assert all(image.pixels is images[0].pixels for image in images)
+        assert isinstance(images[0].pixels, bytes)
         assert Image.open(BytesIO(images[0].pixels)).getpixel((0, 0)) == (15,) * 3
         logs.clear()
         assert not logs.entries and not logs.snapshot_images()
@@ -191,6 +194,7 @@ def test_similarity_compares_to_the_last_encoded_image_and_checks_geometry():
     ) as encode:
         images.update(frame(10))
         first = images.capture()
+        assert isinstance(first, bytes)
         assert Image.open(BytesIO(first)).size == (16, 8)
         images.update(frame(12))
         assert images.capture() is first
@@ -198,7 +202,9 @@ def test_similarity_compares_to_the_last_encoded_image_and_checks_geometry():
         assert images.capture() != first
         for size, expected in (((1800, 900), (1440, 720)), ((900, 1800), (720, 1440))):
             images.update(frame(13, size))
-            assert Image.open(BytesIO(images.capture())).size == expected
+            captured = images.capture()
+            assert isinstance(captured, bytes)
+            assert Image.open(BytesIO(captured)).size == expected
         assert encode.call_count == 4
 
 
@@ -218,7 +224,8 @@ def test_connection_changes_and_broken_frames_never_reuse_old_png():
     damaged.close()
     state.update_frame(damaged)
     assert images.capture() is None
-    assert state.latest_frame.size == (16, 8)
+    latest = state.latest_frame
+    assert latest is not None and latest.size == (16, 8)
     state.update_frame(frame(size=(0, 8)))
     assert images.capture() is None
     state.update_frame(frame())
@@ -241,13 +248,15 @@ def test_detaching_preview_keeps_only_ui_replay(editor):
         assert state.log_images.capture()
         runtime.monitor = RuntimeMonitorState()
         signals.active_runtime_changed.emit("B")
-        assert state.latest_frame.getpixel((0, 0)) == (10,) * 3
+        latest = state.latest_frame
+        assert latest is not None and latest.getpixel((0, 0)) == (10,) * 3
         assert state.log_images.capture() is None
         runtime.monitor = state
         signals.active_runtime_changed.emit("A")
         assert state.log_images.capture() is None
         state.update_frame(frame(20))
         assert state.log_images.capture()
+        assert controls.current is not None
         controls.current.stop()
         assert state.log_images.capture() is None
     finally:
@@ -364,6 +373,7 @@ def test_bounded_encoder_retries_only_for_future_rows_and_keeps_export_snapshots
             == (40,) * 3
         )
         result = await archive
+        assert result.path is not None
         with ZipFile(result.path) as data:
             files = data.namelist()
             assert files and all("Run_A" in name for name in files)

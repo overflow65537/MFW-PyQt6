@@ -160,9 +160,11 @@ def test_real_worker_cancel_before_start_does_not_download(workers):
     worker = UpdateWorker(prepare_request(target, {}))
     network = Mock()
     worker.stop()
-    assert worker.result is None
+    initial = worker.result
+    assert initial is None
     with patch("requests.get", network):
         worker.run()
+    assert worker.result is not None
     assert worker.result.outcome == UpdateOutcome.CANCELLED
     assert worker.files_released
     network.assert_not_called()
@@ -308,7 +310,11 @@ def test_bundle_list_single_update_cancel_and_recreate(editor, workers, monkeypa
     page = BundleInterface(c)
 
     def first_row(widget):
-        return widget.list_widget.itemWidget(widget.list_widget.item(0))
+        from app.view.bundle_interface.rows import BundleListItem
+
+        row = widget.list_widget.itemWidget(widget.list_widget.item(0))
+        assert isinstance(row, BundleListItem)
+        return row
 
     first_row(page).update_button.click()
     (worker,) = created

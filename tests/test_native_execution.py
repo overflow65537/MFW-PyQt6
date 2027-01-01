@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -28,7 +29,7 @@ class OfflineController(CustomController):
     def screencap(self):
         return np.zeros((720, 1280, 3), np.uint8)
 
-    def refuse(self, *args):
+    def refuse(self, *args, **kwargs):
         return False
 
     start_app = stop_app = click = swipe = touch_down = touch_move = touch_up = refuse
@@ -60,13 +61,14 @@ def prepare(folder, emit=None):
 def test_failed_capture_never_reuses_the_last_successful_image(tmp_path):
     fw = prepare(tmp_path)
     try:
-        assert fw.screencap_test().size > 0
+        image = fw.screencap_test()
+        assert image is not None and image.size > 0
 
-        def disconnected():
-            raise RuntimeError("test window closed")
-
-        fw.controller.screencap = disconnected
-        assert fw.screencap_test() is None
+        assert isinstance(fw.controller, OfflineController)
+        with patch.object(
+            fw.controller, "screencap", side_effect=RuntimeError("test window closed")
+        ):
+            assert fw.screencap_test() is None
     finally:
         fw.release()
 
@@ -92,6 +94,7 @@ def test_two_native_tasks_can_be_stopped_without_spare_task_workers(tmp_path):
             assert [j.result(timeout=6) for j in jobs] == [TaskRunResult.CANCELLED] * 2
             for fw in native:
                 fw.wait_stopped()
+                assert fw.tasker is not None
                 assert not fw.tasker.running
     finally:
         for fw in native:
@@ -107,7 +110,8 @@ def test_natural_completion_does_not_post_stop_or_break_monitor(tmp_path):
         assert fw.run_task("Check") is TaskRunResult.SUCCEEDED
         fw.release(keep_controller=True)
         assert fw.controller is not None
-        assert fw.screencap_test().shape == (720, 1280, 3)
+        image = fw.screencap_test()
+        assert image is not None and image.shape == (720, 1280, 3)
         assert any(e.get("name") == "node" for e in events)
         assert fw._stop_job is None
     finally:
@@ -245,6 +249,7 @@ def test_core_owns_native_tasks_manual_preview_and_actual_stop(tmp_path):
                 ).connection_id == preview.connection_id
                 result = await asyncio.wait_for(core.stop(), 5)
                 assert result is await running
+                assert result is not None
                 assert result.outcome == Outcome.CANCELLED
                 assert result.tasks[0].native_outcome == "cancelled"
                 assert result.cleanup_errors == ()
@@ -413,6 +418,7 @@ def test_stopping_agent_task_does_not_race_the_native_stop_dispatcher(tmp_path):
             assert task.result(6) == TaskRunResult.CANCELLED
             assert fw._task_sinks is not None
             fw.wait_stopped()
+            assert fw.tasker is not None
             assert not fw.tasker.running
     finally:
         fw.release()

@@ -47,10 +47,11 @@ def scenario(root, large, *, preview=False, matrix=False, long_labels=False):
         "task": [{"name": "Daily", "entry": "Start", "option": ["mode", *flags[1:]]}],
         "option": options,
     }
+    label = "很长的活动名称・イベント名・A very long option name " * 5
     if long_labels:
-        label = "很长的活动名称・イベント名・A very long option name " * 5
         spec["task"][0]["label"] = label + "Daily"
         options["flag1"]["label"] = label + "Switch"
+    repo = None
     for key in "AB":
         tasks = [
             TaskItem(
@@ -65,6 +66,7 @@ def scenario(root, large, *, preview=False, matrix=False, long_labels=False):
             config = repo.load_config(key)
             config["name"] = f"{key} {label}配置"
             repo.save_config(key, config)
+    assert repo is not None
     data = repo.load_main_config()
     data["curr_config_id"] = "A"
     repo.save_main_config(data)
@@ -111,8 +113,11 @@ def sample(args):
         from app.widget.motion import preferences
 
         preferences().set_static(True)
+    window_context = nullcontext()
     if native:
-        from desktop_native import exercise, native_window
+        from desktop_native import native_window
+
+        window_context = native_window(app)
     elif sys.platform == "win32":
         # Offscreen Qt on Windows has no system fonts by default.
         from PySide6.QtGui import QFont, QFontDatabase
@@ -240,6 +245,8 @@ def sample(args):
             stamp("interactive", started)
             results["initial_writes"] = dict(counts)
             if native:
+                from desktop_native import exercise
+
                 results.update(await exercise(app, window, rows))
                 return
             if args.images:
@@ -387,7 +394,7 @@ def sample(args):
         patch("app.update.transport.requests.get", side_effect=Timeout()),
         patch("app.core.core.MaaFW", side_effect=lambda *a, **k: fake_native()),
         patch.object(type(repo), "_save_json", staticmethod(track)),
-        native_window(app) if native else nullcontext(),
+        window_context,
         loop,
     ):
         started = perf_counter()
@@ -401,7 +408,9 @@ def sample(args):
         )
         coordinator = window.service_coordinator
         contexts = {}
-        rows = window.findChild(TaskDragListWidget)
+        task_list = window.findChild(TaskDragListWidget)
+        assert task_list is not None
+        rows = task_list
         window.show()
         app.aboutToQuit.connect(loop.stop)
         task = loop.create_task(measure())
