@@ -131,7 +131,7 @@ class ControllerSettingWidget(QWidget):
             apply_fluent_tooltip(combo, description)
             self.description_changed.emit(description)
             values = self.model.values()
-            device = values.pop("device_name", None) or self.tr("Unknown Device")
+            device = values.pop("device_name", None) or ""
             for key, value in values.items():
                 widget = fields.get("gpu_combo" if key == "gpu" else key)
                 if isinstance(widget, (LineEdit, PathLineEdit)):
@@ -215,6 +215,7 @@ class ControllerSettingWidget(QWidget):
         self.resource_setting_widgets["search_combo_label"] = search_label
 
         search_combo = DeviceFinderWidget(self.model.options.device_search())
+        search_combo.combo_box.setPlaceholderText(self.tr("Unknown Device"))
         self.resource_setting_widgets["search_combo"] = search_combo
 
         search_combo.no_device_found.connect(self._on_no_device_found)

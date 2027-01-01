@@ -7,10 +7,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from app.widget.elided_combo_box import ElidedComboBox
+from app.common.constants import _CONTROLLER_
+from app.desktop import device_discovery
+from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
+    ControllerSettingWidget,
+)
 from app.view.task_interface.components.option_widget_mixin.device_finder_widget import (
     DeviceFinderWidget,
 )
+from app.widget.elided_combo_box import ElidedComboBox
 
 LONG_DEVICE_NAME = (
     "MumuPlayer-15.0-0[0](127.0.0.1:16384) 一个非常非常长的设备名称用于测试省略号"
@@ -64,11 +69,58 @@ def test_device_dropdown_adapts_to_row_width_and_elides_long_names(qapp):
         qapp.processEvents()
 
 
+def test_search_auto_selects_first_device_only_without_a_selection(
+    editor, qapp, monkeypatch
+):
+    c, repo, _ = editor
+    c._task_service.interface["controller"].append({"name": "Android", "type": "Adb"})
+    assert c.options.select_task(c.tasks.target, _CONTROLLER_)
+    assert c.options.update_controller_selection(c.options.binding, "Android")
+    before = repo.load_config("A")
+    scheduled = []
+    monkeypatch.setattr(device_discovery, "_submit", scheduled.append)
+    panel = ControllerSettingWidget(c)
+    panel.create_settings()
+    fields = panel.resource_setting_widgets
+    finder = fields["search_combo"]
+    combo = finder.combo_box
+
+    def search(devices):
+        finder.search_button.click()
+        scheduled.pop().deliver(devices)
+        qapp.processEvents()
+
+    try:
+        assert not scheduled
+        search({})
+        assert combo.text() == panel.tr("Unknown Device")
+        assert combo.count() == 0
+        assert repo.load_config("A") == before
+
+        devices = {
+            "MuMu": {"address": "127.0.0.1:16384", "adb_path": "adb.exe"},
+            "Other": {"address": "127.0.0.1:5555", "adb_path": "other.exe"},
+        }
+        search(devices)
+        assert combo.currentText() == "MuMu"
+        assert combo.count() == 2
+        assert fields["address"].text() == "127.0.0.1:16384"
+        assert fields["adb_path"].text() == "adb.exe"
+        saved = next(t for t in repo.get("A").tasks if t.item_id == _CONTROLLER_)
+        assert saved.task_option["Android"]["device_name"] == "MuMu"
+        assert saved.task_option["Android"]["address"] == "127.0.0.1:16384"
+
+        combo.setCurrentIndex(1)
+        search(devices)
+        assert combo.currentText() == "Other"
+        assert fields["address"].text() == "127.0.0.1:5555"
+    finally:
+        panel.deleteLater()
+
+
 def test_reverse_and_empty_results_preserve_current_candidates(
     editor, qapp, monkeypatch
 ):
-    from app.common.constants import _CONTROLLER_
-    from app.desktop import device_discovery
     from app.desktop.controller_fields import profile_for
 
     c, _, _ = editor
@@ -127,7 +179,6 @@ def test_adb_in_worker_and_window_enumeration_on_gui_thread(qapp, monkeypatch):
 
     from PySide6.QtCore import QThreadPool
 
-    from app.desktop import device_discovery
     from app.desktop.contracts import EditorTarget, FormTarget
     from app.desktop.controller_fields import profile_for
 

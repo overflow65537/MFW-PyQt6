@@ -78,10 +78,10 @@ class DeviceFinderWidget(QWidget):
         with QSignalBlocker(self.combo_box):
             self.combo_box.clear()
             names = list(self.device_mapping)
-            if self._selected not in names:
+            if self._selected and self._selected not in self.device_mapping:
                 names.insert(0, self._selected)
             self.combo_box.addItems(names)
-            self.combo_box.setCurrentIndex(names.index(self._selected))
+            self.combo_box.setCurrentIndex(self.combo_box.findText(self._selected))
 
     def _on_search_clicked(self):
         if (
@@ -114,6 +114,9 @@ class DeviceFinderWidget(QWidget):
             return
         self.device_mapping = devices
         self._render()
+        if not self._selected:
+            # Select outside the render blocker so the form saves the device as usual.
+            self.combo_box.setCurrentIndex(0)
 
     def _select(self, name):
         if name in self.device_mapping:
