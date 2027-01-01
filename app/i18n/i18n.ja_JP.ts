@@ -6627,6 +6627,18 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <translation>タスク「{}」に失敗しました。</translation>
         </message>
         <message>
+            <source>Task Flow Stopped</source>
+            <translation>タスクフローを停止しました</translation>
+        </message>
+        <message>
+            <source>Task flow completed · {count} failed ({names})</source>
+            <translation>タスクフローが完了しました（失敗 {count} 件：{names}）</translation>
+        </message>
+        <message>
+            <source>, </source>
+            <translation>、</translation>
+        </message>
+        <message>
             <source>Task flow cancelled</source>
             <translation>タスクフローをキャンセルしました</translation>
         </message>

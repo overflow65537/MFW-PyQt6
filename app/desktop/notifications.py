@@ -171,10 +171,9 @@ class RunNotifications:
             if d.get("external"):
                 self._send(None, tr("Run rule notification"), message)
 
-    def finish(self, result: RunResult):
+    def finish(self, result: RunResult, title: str):
         self.cancel_timer()
         if result.started and not result.stop_requested and not self.single:
-            title = tr("Task Flow Completed") if result.ok else tr("Task Flow Failed")
             self._send(
                 Timing.WHEN_POST_TASK,
                 title,

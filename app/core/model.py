@@ -101,6 +101,7 @@ class RunResult:
     save_errors: tuple[str, ...] = ()
     cleanup_errors: tuple[str, ...] = ()
     device: dict[str, Any] = field(default_factory=dict, repr=False)
+    completed_all_tasks: bool = False
 
     @property
     def ok(self) -> bool:

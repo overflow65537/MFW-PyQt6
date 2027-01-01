@@ -367,7 +367,8 @@ def test_live_events_use_separate_run_snapshots_and_logs(host, monkeypatch):
         b.consume(_event("run_summary"))
         for run in (b, a):
             run.finish(
-                RunResult(run.name, "run", RunMode(), Outcome.SUCCEEDED, (), True, 1)
+                RunResult(run.name, "run", RunMode(), Outcome.SUCCEEDED, (), True, 1),
+                "Task Flow Completed",
             )
     calls = [call.args for call in submit.call_args_list]
     assert [target.values["token"] for target, _ in calls] == ["first"] * 5 + [
@@ -451,7 +452,8 @@ def test_no_end_summary_for_single_stopped_or_unstarted_run(
             started,
             1,
             stop_requested=stopped,
-        )
+        ),
+        "Task Flow Completed",
     )
     assert run.summary_image is None
     submit.assert_not_called()

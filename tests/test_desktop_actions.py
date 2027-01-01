@@ -12,7 +12,17 @@ from app.common.config import cfg
 from app.common.constants import POST_ACTION
 from app.core.device.targets import target_lock
 from app.core.item import TaskItem
-from app.core.model import Event, Outcome, Phase, RunMode, RunResult, TaskResult
+from app.core.model import (
+    CoreError,
+    Event,
+    Outcome,
+    Phase,
+    RunMode,
+    RunResult,
+    TaskResult,
+)
+from app.core.runner.maafw import TaskRunResult as Native
+from app.desktop.contracts import RuntimeState
 from app.desktop.notifications import RunNotifications, Timing
 from app.desktop.post_actions import PostActionHandler
 from app.utils.notice_settings import CHANNELS
@@ -99,6 +109,78 @@ class NotificationTests(DesktopCase):
         self.assertTrue((await self.drain(self.a)).ok)
         self.native.screencap_test.assert_called_once()
         self.broadcast.assert_not_called()
+
+    async def test_completed_flow_summarizes_failed_tasks_in_log_and_notice(self):
+        self.write(
+            [TaskItem(name, name, True, {}) for name in ("Guardian", "Daily", "Exit")],
+            interface={
+                "task": [
+                    {"name": "Guardian", "entry": "Map", "label": "维系者行动"},
+                    {"name": "Daily", "entry": "Claim"},
+                    {"name": "Exit", "entry": "Close"},
+                ]
+            },
+        )
+        self.native.run_task.side_effect = [
+            Native.FAILED,
+            Native.FAILED,
+            Native.SUCCEEDED,
+        ]
+        with self.enable([Timing.WHEN_POST_TASK]):
+            await self.manager.start("A")
+        result = await self.drain(self.a)
+        self.assertTrue(result.completed_all_tasks)
+        self.assertFalse(result.ok)
+        self.assertEqual(RuntimeState.IDLE, self.a.state)
+        summary = self.a.logs.entries[-1]
+        self.assertEqual("WARNING", summary.level)
+        self.assertEqual(
+            "Task flow completed · 2 failed (维系者行动, Daily)", summary.text
+        )
+        self.broadcast.assert_called_once()
+        payload = self.broadcast.call_args.args[1]
+        self.assertEqual(f"[测试 A] {summary.text}", payload.title)
+        self.assertIn(summary.text, payload.plain_text)
+
+    async def test_manual_stop_after_failure_keeps_task_error_without_end_notice(self):
+        self.write([TaskItem("Daily", key, True, {}) for key in ("one", "two")])
+        entered, _ = self.block(self.native)
+        blocked = self.native.run_task.side_effect
+        assert callable(blocked)
+        self.native.run_task.side_effect = lambda *args: (
+            Native.FAILED if self.native.run_task.call_count == 1 else blocked(*args)
+        )
+        with self.enable([Timing.WHEN_POST_TASK]):
+            await self.manager.start("A")
+        await self.wait_for(entered)
+        await self.manager.stop("A")
+        result = await self.drain(self.a)
+        self.assertEqual(
+            [Outcome.FAILED, Outcome.CANCELLED], [t.outcome for t in result.tasks]
+        )
+        self.assertTrue(result.stop_requested)
+        self.assertEqual(RuntimeState.IDLE, self.a.state)
+        self.assertTrue(
+            any(e.level == "ERROR" and e.task_id == "one" for e in self.a.logs.entries)
+        )
+        summary = self.a.logs.entries[-1]
+        self.assertEqual(("INFO", "Task Flow Stopped"), (summary.level, summary.text))
+        self.broadcast.assert_not_called()
+
+    async def test_fatal_error_in_last_task_still_fails_flow(self):
+        self.write([TaskItem("Daily", key, True, {}) for key in ("one", "two")])
+        self.native.run_task.side_effect = [Native.FAILED, CoreError("AGENT_EXITED")]
+        with self.enable([Timing.WHEN_POST_TASK]):
+            await self.manager.start("A")
+        result = await self.drain(self.a)
+        self.assertFalse(result.completed_all_tasks)
+        self.assertEqual("AGENT_EXITED", result.code)
+        self.assertEqual(RuntimeState.FAILED, self.a.state)
+        summary = self.a.logs.entries[-1]
+        self.assertEqual(("ERROR", "Task Flow Failed"), (summary.level, summary.text))
+        self.assertEqual(
+            "[测试 A] Task Flow Failed", self.broadcast.call_args.args[1].title
+        )
 
     async def test_hourly_reminder_repeats_until_stopped_and_never_controls_tasks(self):
         messages = []

@@ -167,6 +167,8 @@ class Run:
             (task for task in self.tasks if task.outcome == Outcome.FAILED), None
         )
         cancelled = self.cancel.requested.is_set() or code == "CANCELLED"
+        # A completed plan can still inherit a failed task's code below.
+        completed_all_tasks = self.started and not code and not cancelled
         if failed or (code and code != "CANCELLED"):
             outcome = Outcome.FAILED
             if failed and code in ("", "CANCELLED"):
@@ -192,6 +194,7 @@ class Run:
             save_errors=tuple(self.save_errors),
             cleanup_errors=tuple(self.cleanup_errors),
             device=self.target,
+            completed_all_tasks=completed_all_tasks,
         )
 
     async def _finish_telemetry(self, result: RunResult):

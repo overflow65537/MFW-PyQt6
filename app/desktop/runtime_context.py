@@ -400,6 +400,29 @@ class RuntimeContext(QObject):
         self._state(RuntimeState.STARTING)
         return await asyncio.shield(accepted)
 
+    def _flow_summary(self, result: RunResult) -> tuple[str, str]:
+        if result.stop_requested or result.outcome == Outcome.CANCELLED:
+            title = tr("Task Flow Stopped") if self._manual else tr("Task flow cancelled")
+            return "INFO", title
+        if result.outcome in (Outcome.SUCCEEDED, Outcome.SKIPPED):
+            title = (
+                tr("All tasks skipped")
+                if result.outcome == Outcome.SKIPPED
+                else tr("Task Flow Completed")
+            )
+            return ("INFO" if result.ok else "WARNING"), title
+        if not result.completed_all_tasks:
+            return "ERROR", tr("Task Flow Failed")
+
+        names = [
+            self.inputs.task_labels.get(task.task_id) or task.name
+            for task in result.tasks
+            if task.outcome == Outcome.FAILED
+        ]
+        return "WARNING", tr("Task flow completed · {count} failed ({names})").format(
+            count=len(names), names=tr(", ").join(names)
+        )
+
     async def _drive(self, mode):
         accepted = self._accepted
         assert accepted is not None
@@ -421,7 +444,8 @@ class RuntimeContext(QObject):
             if result.cleanup_errors:
                 # A poisoned Core permanently rejects both runs and new previews.
                 self.reusable = False
-            failed = not result.ok and result.outcome != Outcome.CANCELLED
+            level, title = self._flow_summary(result)
+            failed = bool(result.cleanup_errors or result.save_errors or level == "ERROR")
             if not self._run_id:
                 message = (
                     tr("Configuration is already in use")
@@ -443,14 +467,8 @@ class RuntimeContext(QObject):
             if result.cleanup_errors:
                 self._warning(tr("Cleanup failed. Restart the application to use this configuration again."))
             if result.started:
-                title = {
-                    Outcome.SUCCEEDED: tr("Task Flow Completed"),
-                    Outcome.CANCELLED: tr("Task flow cancelled"),
-                    Outcome.SKIPPED: tr("All tasks skipped"),
-                    Outcome.FAILED: tr("Task Flow Failed"),
-                }[result.outcome]
-                self._log("ERROR" if failed else "INFO", title)
-            notices.finish(result)
+                self._log(level, title)
+            notices.finish(result, title)
             if self.inputs.changed or self._saved:
                 try:
                     self.manager.refresh(self.config_id)
