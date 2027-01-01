@@ -24,7 +24,15 @@ from qfluentwidgets import (
 from app.common.fluent_tooltip import apply_fluent_tooltip
 from app.presentation.schedule import ScheduleRow
 from app.widget.motion import PAGE_MS, Transition
-from app.widget.visual import SECONDARY, SUCCESS, PanelCard, SectionTitle, alpha, color
+from app.widget.visual import (
+    SECONDARY,
+    SUCCESS,
+    PanelCard,
+    SectionTitle,
+    alpha,
+    color,
+    set_text_color,
+)
 
 
 class _ScheduleTable(TableWidget):
@@ -54,7 +62,7 @@ class ScheduleList(PanelCard):
     def __init__(self, supports_disabled, parent=None):
         super().__init__(parent)
         self._generation = 0
-        self.pending_id = None
+        self.pending_id: str | None = None
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
@@ -112,7 +120,7 @@ class ScheduleList(PanelCard):
         self.empty_label = CaptionLabel(
             QCoreApplication.translate("ScheduleInterface", "No schedules yet.")
         )
-        self.empty_label.setTextColor(*SECONDARY)
+        set_text_color(self.empty_label, SECONDARY)
         empty_page = QWidget()
         empty_layout = QVBoxLayout(empty_page)
         empty_layout.setContentsMargins(0, 4, 0, 4)

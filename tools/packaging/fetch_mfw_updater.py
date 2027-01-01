@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 MFW-Updater 独立仓库的 GitHub Release 下载预编译 standalone 产物。"""
+"""从 MFW-Updater 独立仓库的 GitHub Release 下载Go 单文件更新器。"""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
-import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -35,9 +35,10 @@ def _download_file(url: str, destination: Path, token: str | None) -> None:
         headers["Accept"] = "application/octet-stream"
     request = urllib.request.Request(url, headers=headers)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(request, timeout=600) as response, destination.open(
-        "wb"
-    ) as handle:
+    with (
+        urllib.request.urlopen(request, timeout=600) as response,
+        destination.open("wb") as handle,
+    ):
         shutil.copyfileobj(response, handle)
 
 
@@ -54,7 +55,7 @@ def resolve_release(repo: str, tag: str, token: str | None) -> dict:
         url = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
     payload = _request_json(url, token)
     if not isinstance(payload, dict):
-        raise RuntimeError(f"unexpected GitHub API response for {url}")
+        raise TypeError(f"unexpected GitHub API response for {url}")
     return payload
 
 
@@ -76,20 +77,39 @@ def resolve_asset_download_url(
     )
 
 
-def extract_archive(archive_path: Path, output_dir: Path) -> None:
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    suffix = archive_path.suffix.lower()
-    if archive_path.name.endswith(".tar.gz"):
-        with tarfile.open(archive_path, "r:gz") as archive:
-            archive.extractall(output_dir)
-        return
-    if suffix == ".zip":
+def extract_archive(archive_path: Path, executable: Path) -> None:
+    """只接受单文件发行包，避免把旧版依赖或任意归档路径写入发行根。"""
+    error = (
+        f"expected a single regular file named {executable.name} in {archive_path.name}"
+    )
+    if archive_path.suffix == ".zip":
         with zipfile.ZipFile(archive_path) as archive:
-            archive.extractall(output_dir)
-        return
-    raise RuntimeError(f"unsupported updater archive: {archive_path}")
+            entries = archive.infolist()
+            if len(entries) != 1:
+                raise RuntimeError(error)
+            info = entries[0]
+            if (
+                info.filename != executable.name
+                or not info.file_size
+                or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+            ):
+                raise RuntimeError(error)
+            with archive.open(info) as src, executable.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+    else:
+        with tarfile.open(archive_path, "r:gz") as archive:
+            members = archive.getmembers()
+            if len(members) != 1:
+                raise RuntimeError(error)
+            member = members[0]
+            if member.name != executable.name or not member.isfile() or not member.size:
+                raise RuntimeError(error)
+            src = archive.extractfile(member)
+            if src is None:
+                raise RuntimeError(error)
+            with src, executable.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+        executable.chmod(0o755)
 
 
 def fetch_mfw_updater(
@@ -104,18 +124,15 @@ def fetch_mfw_updater(
     release = resolve_release(repo, tag, token)
     name = asset_name(platform, arch)
     download_url = resolve_asset_download_url(repo, release, name, token)
-    with tempfile.TemporaryDirectory(prefix="mfw-updater-fetch-") as tmp:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    executable = output_dir / ("MFWUpdater.exe" if platform == "win" else "MFWUpdater")
+    with tempfile.TemporaryDirectory(dir=output_dir, prefix=".updater-") as tmp:
         archive_path = Path(tmp) / name
         _download_file(download_url, archive_path, token)
-        extract_archive(archive_path, output_dir)
-    executable = (
-        output_dir / "MFWUpdater.exe"
-        if platform == "win"
-        else output_dir / "MFWUpdater"
-    )
-    if not executable.is_file():
-        raise RuntimeError(f"extracted updater missing executable: {executable}")
-    return output_dir
+        staged = Path(tmp) / executable.name
+        extract_archive(archive_path, staged)
+        staged.replace(executable)
+    return executable
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,13 +152,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("build/updater.dist"),
-        help="解压目标目录（Nuitka updater.dist 布局）",
+        default=Path("build/mfw-release"),
+        help="发行根目录，保留已有的其他文件",
     )
     args = parser.parse_args(argv)
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     try:
-        fetch_mfw_updater(
+        executable = fetch_mfw_updater(
             repo=args.repo,
             platform=args.platform,
             arch=args.arch,
@@ -149,10 +166,16 @@ def main(argv: list[str] | None = None) -> int:
             tag=args.tag,
             token=token,
         )
-    except (urllib.error.URLError, RuntimeError) as exc:
+    except (
+        OSError,
+        TypeError,
+        RuntimeError,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+    ) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
-    print(f"[INFO] updater ready at {args.output.resolve()}")
+    print(f"[INFO] updater ready at {executable}")
     return 0
 
 

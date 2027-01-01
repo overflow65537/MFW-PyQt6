@@ -14,7 +14,7 @@ import sys
 from tempfile import gettempdir
 import threading
 import time
-from typing import Callable
+from typing import Callable, cast
 
 from maa.agent_client import AgentClient
 from maa.library import Library
@@ -26,6 +26,7 @@ from app.core.plan import DeviceSpec
 from app.utils.install_paths import is_packed, resolve_install_anchor
 
 if sys.platform == "win32":
+    import pywintypes
     import win32api
     import win32con
     import win32job
@@ -106,6 +107,8 @@ def agent_command(
 
 def timeout_ms(entry: dict, controller_timeout: int | None) -> int | None:
     for raw in (controller_timeout, entry.get("timeout")):
+        if raw is None:
+            continue
         try:
             seconds = int(raw)
         except (TypeError, ValueError):
@@ -121,14 +124,16 @@ def _windows_job():
     """Close-on-host-exit for Agent processes, including venv launchers."""
     if sys.platform != "win32":
         return None
-    job = win32job.CreateJobObject(None, "")
+    # pywin32 returns an owning PyHANDLE. Its stubs use None for creation
+    # and int for the job APIs. Keep the handle object alive across both calls.
+    job = cast(int, win32job.CreateJobObject(None, ""))
     kind = win32job.JobObjectExtendedLimitInformation
     info = win32job.QueryInformationJobObject(job, kind)
     info["BasicLimitInformation"]["LimitFlags"] |= (
         win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     )
     win32job.SetInformationJobObject(job, kind, info)
-    return job
+    return cast(pywintypes.HANDLEType, job)
 
 
 def _attach(job, proc):
@@ -141,7 +146,7 @@ def _attach(job, proc):
         try:
             win32job.AssignProcessToJobObject(job, process)
         finally:
-            process.Close()
+            cast(pywintypes.HANDLEType, process).Close()
         return job
     except win32api.error:
         # Some parent jobs disallow nested assignments. Keep the normal
@@ -167,7 +172,7 @@ def _close_job(job):
                 handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
             except win32api.error:
                 continue  # already exited
-            handles.callback(handle.Close)
+            handles.callback(cast(pywintypes.HANDLEType, handle).Close)
             processes.append(handle)
         win32job.TerminateJobObject(job, 1)
         deadline = time.monotonic() + 3
@@ -199,6 +204,7 @@ class AgentGroup:
         self._generation = object()
 
     def _read(self, index: int, process: subprocess.Popen, generation: object) -> None:
+        assert process.stdout is not None  # Spawned with stdout=PIPE.
         with process.stdout as output:
             for line in output:
                 if generation is not self._generation:

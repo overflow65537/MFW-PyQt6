@@ -139,17 +139,17 @@ def test_uses_original_pretask_index(source):
 
 def test_modes_keep_checked_hidden_and_start_semantics(source):
     def ids(mode):
-        return [p.task.item_id for p in build_plan(*source, mode).tasks]
+        return [p.task.item_id for p in build_plan(*source, mode=mode).tasks]
 
     assert ids(RunMode(task_id="off")) == []
     assert ids(RunMode(task_id="hide")) == []
     assert ids(RunMode(task_id="two")) == ["two"]
     assert ids(RunMode(start_from="off")) == ["two"]
-    result = build_plan(*source, RunMode(start_from="missing"))
+    result = build_plan(*source, mode=RunMode(start_from="missing"))
     assert result.warnings == ("START_TASK_NOT_FOUND",)
     assert len(result.tasks) == 2
     with pytest.raises(CoreError) as failure:
-        build_plan(*source, RunMode(task_id="missing"))
+        build_plan(*source, mode=RunMode(task_id="missing"))
     assert failure.value.code == "INVALID_TASK"
 
 

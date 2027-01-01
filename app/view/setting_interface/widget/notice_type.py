@@ -76,6 +76,7 @@ class BaseNoticeType(MessageBoxBase):
             label = QCoreApplication.translate(context, field.label)
             value = values[key]
             if key == "ssl":
+                assert port_row is not None
                 control = CheckBox(label, self)
                 control.setChecked(bool(value))
                 self.inputs[key] = control
@@ -112,6 +113,7 @@ class BaseNoticeType(MessageBoxBase):
                     control.setPlaceholderText("https://example.com/hook")
             self.inputs[key] = control
             if key == "port":
+                assert port_row is not None
                 port_row.setSpacing(10)
                 port_row.addWidget(control)
                 layout.addRow(BodyLabel(label, self), port_row)

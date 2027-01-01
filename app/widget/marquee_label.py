@@ -10,7 +10,10 @@ from app.widget.motion import preferences
 class OptionLabel(BodyLabel):
     """支持跑马灯滚动的文本标签。"""
 
-    def __init__(self, text: str = "", parent=None):
+    # Fluent wraps the base constructor in a singledispatchmethod descriptor.
+    def __init__(  # pyright: ignore[reportIncompatibleVariableOverride]
+        self, text: str = "", parent=None
+    ):
         # 只传 parent，走 BodyLabel 的单参数 __init__；不可 super().__init__("", parent)，
         # 否则会命中 (text, parent) 重载并再次调用 self.__init__(parent) 导致递归。
         BodyLabel.__init__(self, parent)
@@ -54,10 +57,10 @@ class OptionLabel(BodyLabel):
         self._step_px = self._speed_px_per_sec * (self._interval_ms / 1000.0)
         self.refresh_scroll(reset_offset=False)
 
-    def text(self) -> str:  # type: ignore[override]
+    def text(self) -> str:
         return self._marquee_text
 
-    def setText(self, text: str) -> None:  # type: ignore[override]
+    def setText(self, text: str) -> None:
         self._marquee_text = text or ""
         super().setText("")
         self._offset_px = 0.0

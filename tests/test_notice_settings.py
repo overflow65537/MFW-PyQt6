@@ -143,6 +143,7 @@ def test_draft_test_and_dismissal_never_touch_saved_settings(host, sender, dismi
 
 def test_late_test_result_does_not_release_next_form(host, sender):
     ids = []
+    box = None
     for _ in range(2):
         box = dialog(host)
         box.inputs["url"].setText("http://test.invalid")
@@ -152,6 +153,7 @@ def test_late_test_result_does_not_release_next_form(host, sender):
             box.close()
             box.deleteLater()
             QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert box is not None
     assert ids[0] != ids[1]
     sender.test_finished.emit(ids[0])
     assert not box.testButton.isEnabled()

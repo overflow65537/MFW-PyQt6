@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
-from controller_case import controller_coordinator
+from controller_case import ControllerWidgetCase
 from app.core.runner.maafw import MaaFW
 import asyncio
 from pathlib import Path
@@ -243,11 +243,7 @@ class MaaFWLinuxControllerTests(unittest.IsolatedAsyncioTestCase):
                 fw.connect_linux({})
 
 
-class LinuxControllerSettingUiTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
+class LinuxControllerSettingUiTests(ControllerWidgetCase):
     def _build_widget(self, platform: str = "linux"):
         interface = _interface(
             {
@@ -263,12 +259,8 @@ class LinuxControllerSettingUiTests(unittest.TestCase):
             is_checked=True,
             task_option={"controller_type": ANDROID},
         )
-        coordinator = controller_coordinator(task, interface)
         with patch("sys.platform", platform):
-            widget = ControllerSettingWidget(coordinator)
-            widget.create_settings()
-            self.app.processEvents()
-        return widget, task
+            return self.controller_widget(task, interface), task
 
     def _select(self, widget: ControllerSettingWidget, name: str):
         combo = widget.resource_setting_widgets["ctrl_combo"]

@@ -49,6 +49,7 @@ class RuntimeUiReplayTests(unittest.TestCase):
         signals.active_runtime_changed.emit("A")
         signals.active_runtime_changed.emit("A")
         # Simulate deliveries queued before disconnection.
+        assert old is not None
         old.clear()
         old.append(store_b.entries[-1])
         store_a.append("INFO", "new-a")
@@ -94,6 +95,7 @@ class RuntimeUiReplayTests(unittest.TestCase):
         state_b.update_roi({"x": 4})
         runtime.monitor = state_a
         signals.active_runtime_changed.emit("A")
+        assert old is not None
         old.roi({"x": 5})
         old.capture("stale")
         self.assertEqual([{"x": 1}, {"x": 2}, {"x": 4}, {"x": 3}], applied_rois)
@@ -104,7 +106,8 @@ class RuntimeUiReplayTests(unittest.TestCase):
     def test_click_mapping_uses_actual_size_and_rejects_letterbox(self):
         from PySide6.QtCore import QSize
 
-        monitor = SimpleNamespace(
+        monitor = Mock(
+            spec=MonitorInterface,
             _current_pil_image=SimpleNamespace(size=(300, 500)),
             _preview_scaled_size=QSize(150, 250),
             preview_label=SimpleNamespace(width=lambda: 250, height=lambda: 250),
@@ -171,10 +174,11 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
+        from app.desktop.coordinator import ServiceCoordinator
         from app.view.task_interface.components.monitor_widget import MonitorWidget
 
         page = MonitorInterface(
-            SimpleNamespace(runtime=self.runtime, view_signals=self.signals)
+            Mock(spec=ServiceCoordinator, runtime=self.runtime, view_signals=self.signals)
         )
         mini = MonitorWidget(page.feed)
         page.resize(980, 680)
@@ -185,7 +189,7 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
             self.first.gate.clear()
             page.controls.toggle()
             started = page.feed.loading_since
-            self.assertIsNotNone(started)
+            assert started is not None
             overlays = [p._loading_overlay for p in (page, mini)]
             for overlay in overlays:
                 self.assertEqual(overlay.loading.started, started)
@@ -223,6 +227,7 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
             self.first.click.assert_not_called()
             delivered = []
             page.feed.loading_changed.connect(delivered.append)
+            frame = None
             for _ in range(2):
                 frame = SimpleNamespace(
                     connection_id="A", size=(160, 90), image=Image.new("RGB", (160, 90))
@@ -238,6 +243,8 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
             )
             old = page.controls.current
             self.switch(self.b, self.second)
+            assert old is not None
+            assert frame is not None
             old.capture(frame.image)
             await self.settle()
             self.assertIsNone(page._display_frame)
@@ -313,6 +320,7 @@ class RuntimeUiMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.a.set_ready(False)
         self.switch(self.a, self.first)
         await self.settle()
+        assert old is not None
         old.capture("stale")
         self.assertIsNone(self.a.latest_frame)
         closing = asyncio.create_task(self.controls.close())

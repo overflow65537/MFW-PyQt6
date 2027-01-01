@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
-from controller_case import controller_coordinator
+from controller_case import ControllerWidgetCase
 import asyncio
 from pathlib import Path
 from app.core.device.connection import Connector
@@ -158,11 +158,7 @@ class Win32DeferredBindConnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("win32_program_path_empty", self.hints[-1]["reason"])
 
 
-class Win32DeferredBindUiTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
+class Win32DeferredBindUiTests(ControllerWidgetCase):
     def _build_widget(self):
         interface = _interface()
         task = TaskItem(
@@ -171,11 +167,7 @@ class Win32DeferredBindUiTests(unittest.TestCase):
             is_checked=True,
             task_option={"controller_type": ANDROID},
         )
-        coordinator = controller_coordinator(task, interface)
-        widget = ControllerSettingWidget(coordinator)
-        widget.create_settings()
-        self.app.processEvents()
-        return widget, task
+        return self.controller_widget(task, interface), task
 
     def _select(self, widget: ControllerSettingWidget, name: str):
         combo = widget.resource_setting_widgets["ctrl_combo"]

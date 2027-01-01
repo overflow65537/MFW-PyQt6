@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from app.core.item import ConfigItem, TaskItem
@@ -9,21 +10,24 @@ from app.desktop.task_service import TaskService
 from app.view.task_interface.components.list_widget import TaskDragListWidget
 
 
-class _ConfigStore:
+class _ConfigStore(ConfigService):
     def __init__(self, config: ConfigItem):
-        self.current_config_id = config.item_id
         self.config = config
         self.update_calls = 0
 
-    def accepts(self, target):
+    @property
+    def current_config_id(self) -> str:
+        return self.config.item_id
+
+    def accepts(self, target, *, write=True):
         return target == EditorTarget(self.current_config_id, 1)
 
     def get_config(self, config_id: str):
         return self.config if config_id == self.config.item_id else None
 
-    def update_config(self, config_id: str, config: ConfigItem) -> bool:
+    def update_config(self, config_id: str, config_data: ConfigItem) -> bool:
         self.update_calls += 1
-        self.config = config
+        self.config = config_data
         return True
 
 
@@ -49,19 +53,8 @@ class Stage4ServiceCommandTests(unittest.TestCase):
     def test_config_rename_is_owned_by_service(self):
         config = ConfigItem("old", "config-1", [], [], "bundle")
 
-        class _Service:
-            def __init__(self):
-                self.update_calls = 0
-
-            def get_config(self, config_id: str):
-                return config if config_id == config.item_id else None
-
-            def update_config(self, config_id: str, item: ConfigItem) -> bool:
-                self.update_calls += 1
-                return True
-
-        service = _Service()
-        self.assertTrue(ConfigService.rename_config(service, "config-1", " new "))
+        service = _ConfigStore(config)
+        self.assertTrue(service.rename_config("config-1", " new "))
         self.assertEqual("new", config.name)
         self.assertEqual(1, service.update_calls)
 
@@ -109,15 +102,13 @@ class Stage4ViewCommandTests(unittest.TestCase):
         task = TaskItem("demo", "task-1", False, {})
         checkbox = _Checkbox()
         rows = _Rows()
-        widget = type("_Widget", (), {"checkbox": checkbox, "task": task, "target": "A"})()
-        view = type(
-            "_View",
-            (),
-            {
-                "rows": rows, "_editable": True,
-                "_task_widgets": {"task-1": widget},
-            },
-        )()
+        widget = SimpleNamespace(checkbox=checkbox, task=task, target="A")
+        view = Mock(
+            spec=TaskDragListWidget,
+            rows=rows,
+            _editable=True,
+            _task_widgets={"task-1": widget},
+        )
 
         TaskDragListWidget._on_task_checkbox_changed(view, "A", "task-1", True)
 

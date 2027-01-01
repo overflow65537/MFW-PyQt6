@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from PySide6.QtWidgets import QApplication
 
 from app.desktop.coordinator import ServiceCoordinator, _CoreUiSignalBridge
+from app.desktop.runtime_context import RuntimeContext
 from app.desktop.facade.runtime_facade import RuntimeFacade
 from app.desktop.schedule_service import ScheduleEntry, ScheduleService
 from app.desktop.signals import ViewSignalBus
@@ -123,10 +124,21 @@ class ConfigFacadeBundleTests(unittest.TestCase):
 
 class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.context = SimpleNamespace(config_id="A", run_task=object(), current_task="a",
-                                       is_running=True, stop=AsyncMock(return_value=True),
-                                       monitor=Mock(), logs=Mock(), events=Mock(), subscribe=AsyncMock(),
-                                       unsubscribe=AsyncMock(), core=Mock(), statuses={"a":"running"})
+        self.context = Mock(
+            spec=RuntimeContext,
+            config_id="A",
+            run_task=object(),
+            current_task="a",
+            is_running=True,
+            stop=AsyncMock(return_value=True),
+            monitor=Mock(),
+            logs=Mock(),
+            events=Mock(),
+            subscribe=AsyncMock(),
+            unsubscribe=AsyncMock(),
+            core=Mock(),
+            statuses={"a": "running"},
+        )
         self.manager = Mock(start_result=AsyncMock(return_value=True))
         self.facade = RuntimeFacade(lambda: self.context, self.manager)
 
@@ -134,7 +146,7 @@ class RuntimeFacadeTests(unittest.IsolatedAsyncioTestCase):
         run = self.facade.request_start("A", "a")
         stop = self.facade.stop()
         origin = self.context
-        self.context = SimpleNamespace(config_id="B")
+        self.context = Mock(spec=RuntimeContext, config_id="B")
         self.assertTrue(await run)
         self.assertTrue(await stop)
         origin.stop.assert_awaited_once_with(manual=True)

@@ -97,9 +97,10 @@ class Run:
         if interact is None:
             raise CoreError("NEEDS_CONFIRMATION")
         request = Interaction(self.config_id, self.id, uuid4().hex, dict(identity))
-        self.interaction = asyncio.ensure_future(interact(request))
+        interaction = asyncio.ensure_future(interact(request))
+        self.interaction = interaction
         try:
-            answer = await asyncio.wait_for(self.interaction, timeout=timeout)
+            answer = await asyncio.wait_for(interaction, timeout=timeout)
         except asyncio.CancelledError:
             raise CoreError("CANCELLED") from None
         except TimeoutError as exc:
@@ -176,6 +177,7 @@ class Run:
             outcome = Outcome.SKIPPED
         else:
             outcome = Outcome.SUCCEEDED
+        assert self.status.started_at is not None
         return RunResult(
             self.config_id,
             self.id,
@@ -185,7 +187,7 @@ class Run:
             self.started,
             time.monotonic() - self.status.started_at,
             code=code,
-            detail=self.events.scrub(detail),
+            detail=self.events.scrub_text(detail),
             stop_requested=cancelled,
             save_errors=tuple(self.save_errors),
             cleanup_errors=tuple(self.cleanup_errors),

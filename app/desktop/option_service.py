@@ -89,8 +89,10 @@ class OptionService:
         self.selection += 1
         self.form_structure = {}
 
-    def save_task_options(self, task_id: str, option_data: dict) -> bool:
+    def save_task_options(self, task_id: str | None, option_data: dict) -> bool:
         """Apply a sealed delta to this specific task, including a background draft."""
+        if not task_id:
+            return False
         task = deepcopy(self.task_service.get_task(task_id))
         if not task:
             return False
@@ -441,7 +443,11 @@ class OptionService:
             if not isinstance(value, str):
                 return False
         elif field == "target_config":
-            if not action["run_other"] or not self.task_service.config_service.get_config(value):
+            if (
+                not action["run_other"]
+                or not isinstance(value, str)
+                or not self.task_service.config_service.get_config(value)
+            ):
                 return False
         elif not isinstance(value, bool):
             return False
@@ -503,7 +509,10 @@ class OptionService:
         return normalize_state(saved.task_option.get(STATE_KEY))
 
     def update_speedrun_config(self, config: dict, *, task_id: str | None = None) -> bool:
-        task = self.task_service.get_task(task_id or self.current_task_id)
+        task_id = task_id or self.current_task_id
+        if not task_id:
+            return False
+        task = self.task_service.get_task(task_id)
         if not task or task.is_base_task() or task.is_builtin_task() or task.is_hidden:
             return False
         normalized = self.task_service.build_speedrun_config(task.name, config)

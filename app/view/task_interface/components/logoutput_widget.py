@@ -49,8 +49,8 @@ class _ArchiveButton(PushButton):
     def _postInit(self):
         self.mark = Transition(self)
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
+    def paintEvent(self, e):
+        super().paintEvent(e)
         if self.mark.value:
             with QPainter(self) as painter:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -381,9 +381,10 @@ class LogoutputWidget(QWidget):
         self._user_event_filter_installed = False
 
     def eventFilter(self, obj, event):
+        if event is None:
+            return False
         if (
             self._user_event_filter_installed
-            and event is not None
             and event.type()
             in {
                 QEvent.Type.MouseButtonPress,

@@ -37,6 +37,7 @@ class StageLocalUpdatePackageTests(unittest.TestCase):
                 staged = stage_local_update_package(source, version="v9.9.9")
                 target_dir = local_update_package_dir()
                 self.assertEqual(staged, target_dir / "update.zip")
+                assert staged is not None
                 self.assertTrue(staged.is_file())
                 metadata = json.loads(
                     (target_dir / "update_metadata.json").read_text(encoding="utf-8")

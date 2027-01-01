@@ -133,8 +133,9 @@ class TutorialHighlightOverlay(QWidget):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        if self.parentWidget():
-            self.parentWidget().removeEventFilter(self)
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.removeEventFilter(self)
         if self._target_widget:
             self._target_widget.removeEventFilter(self)
         self.closed.emit()

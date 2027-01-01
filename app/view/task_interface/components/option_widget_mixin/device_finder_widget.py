@@ -1,5 +1,5 @@
 from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QPen
+from PySide6.QtGui import QIcon, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 from qfluentwidgets import FluentIcon as FIF
 
@@ -13,9 +13,9 @@ class _SearchButton(ActionButton):
         super()._postInit()
         self.loading = LoadingFeedback(self)
 
-    def _drawIcon(self, icon, painter, rect):
+    def _drawIcon(self, icon, painter, rect, state=QIcon.State.Off):
         if not self.loading.showing:
-            return super()._drawIcon(icon, painter, rect)
+            return super()._drawIcon(icon, painter, rect, state)
         painter.setOpacity(1)
         pen = QPen(accent(), 2)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -65,7 +65,8 @@ class DeviceFinderWidget(QWidget):
 
     def bind(self, target, profile, selected):
         if self._binding != target or profile != self._profile:
-            self._search.cancel()
+            if self._search is not None:
+                self._search.cancel()
             self._binding = target
             self._profile = profile
             self._set_searching(False)
@@ -83,7 +84,12 @@ class DeviceFinderWidget(QWidget):
             self.combo_box.setCurrentIndex(names.index(self._selected))
 
     def _on_search_clicked(self):
-        if self._binding and self._search.start(self._binding, self._profile):
+        if (
+            self._search is not None
+            and self._binding
+            and self._profile is not None
+            and self._search.start(self._binding, self._profile)
+        ):
             self._set_searching(True)
 
     def _set_searching(self, busy):
@@ -103,7 +109,8 @@ class DeviceFinderWidget(QWidget):
     def _finished(self, devices):
         self._set_searching(False)
         if not devices:
-            self.no_device_found.emit(self._profile.kind)
+            if self._profile is not None:
+                self.no_device_found.emit(self._profile.kind)
             return
         self.device_mapping = devices
         self._render()

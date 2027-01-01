@@ -51,7 +51,7 @@ class DashboardInterface(QWidget):
         self.setObjectName("DashboardInterface")
         self.model = DashboardViewModel(service_coordinator, self)
         self._start_task = start_task
-        self.actions = DashboardActions(
+        self.action_layout = DashboardActions(
             open_task=open_task,
             start_task=self._start,
             open_monitor=open_monitor,
@@ -63,7 +63,7 @@ class DashboardInterface(QWidget):
         self._hero_cover_backdrop: BodyLabel | None = None
         self._hero_cover_label: BodyLabel | None = None
         self._hero_cover_pixmap: QPixmap | None = None
-        self.title_label: OptionLabel | None = None
+        self.title_label: OptionLabel
         self._hero_cover_needs_refresh = True
 
         self._init_ui()
@@ -94,7 +94,7 @@ class DashboardInterface(QWidget):
         layout.addWidget(self._build_hero_card())
         self.release = LatestRelease(self.model.state.note, self)
         layout.addWidget(self.release)
-        layout.addLayout(self.actions)
+        layout.addLayout(self.action_layout)
         layout.addStretch(1)
 
     def _build_hero_card(self) -> QWidget:
@@ -260,7 +260,8 @@ class DashboardInterface(QWidget):
         image_fill = self._mix_colors(start, QColor("#101318"), 0.58)
 
         if isinstance(self._hero_card, LiquidGlassHeroCard):
-            self._hero_card.set_palette(*stops, border)
+            left, center, right = stops
+            self._hero_card.set_palette(left, center, right, border)
 
         self._hero_cover_stage.setStyleSheet(
             "\n".join(

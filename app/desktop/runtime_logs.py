@@ -35,7 +35,7 @@ class RuntimeLogEntry:
 def _encode_png(frame: Image.Image) -> bytes:
     short = min(frame.size)
     if short > 720:
-        size = tuple(dimension * 720 // short for dimension in frame.size)
+        size = (frame.width * 720 // short, frame.height * 720 // short)
         frame = frame.resize(size, Image.Resampling.BILINEAR)
     buffer = BytesIO()
     frame.save(buffer, format="PNG", compress_level=1)
@@ -58,7 +58,11 @@ class _ImageCache:
     def encode(self, frame: Image.Image) -> bytes | None:
         try:
             sample = frame.resize((64, 64), Image.Resampling.NEAREST).convert("L")
-            if frame.size == self.size and _similar(sample, self.sample):
+            if (
+                self.sample is not None
+                and frame.size == self.size
+                and _similar(sample, self.sample)
+            ):
                 return self.png
             png = _encode_png(frame if frame.mode == "RGB" else frame.convert("RGB"))
             if len(png) <= MAX_LOG_IMAGE_BYTES:
@@ -149,7 +153,7 @@ class LogImages:
     def capture(self, encoder=None, ready=None) -> bytes | Future[bytes | None] | None:
         if self._connection and self._connection_id != self._connection():
             self.invalidate()
-        if self._pending:
+        if self._pending and self._frame is not None:
             if encoder and encoder.full:
                 # This row has no image. A later log can still try the same frame.
                 return None
@@ -204,7 +208,11 @@ class RuntimeLogStore(QObject):
     def snapshot_images(self) -> tuple[LiveImage, ...]:
         return tuple(
             LiveImage(
-                index, entry.timestamp, entry.task_name, image, task_id=entry.task_id
+                index,
+                entry.timestamp,
+                entry.task_name or entry.task_id or "",
+                image,
+                task_id=entry.task_id,
             )
             for index, entry in enumerate(self._entries[-self.visible_limit :])
             if (image := entry.image_bytes or entry.pending_image) is not None

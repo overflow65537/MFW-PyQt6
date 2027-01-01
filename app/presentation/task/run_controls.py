@@ -76,19 +76,21 @@ class RunControlsViewModel(QObject):
         self.refresh()
 
     @Slot()
-    def refresh(self):
+    def refresh(self) -> RunControlsState:
         updated = derive_run_controls(
             self._runtime.snapshot(), frozenset(self._pending)
         )
         if self.state != updated:
             self.state = updated
             self.changed.emit(updated)
+        # A synchronous listener may have switched the active configuration.
+        assert self.state is not None
+        return self.state
 
     @Slot()
     def click(self):
         shown = self.state
-        self.refresh()
-        state = self.state
+        state = self.refresh()
         if not state.enabled or not shown or not shown.enabled:
             return None
         key = (state.config_id, state.action)
@@ -103,8 +105,7 @@ class RunControlsViewModel(QObject):
 
     def start(self, target=None, task_id=None, from_here=False):
         """Home, hotkeys and the context menu keep the existing logs."""
-        self.refresh()
-        state = self.state
+        state = self.refresh()
         if target is not None and state.config_id != target.config_id:
             return None
         if not state.enabled or state.action != "start":
@@ -122,17 +123,17 @@ class RunControlsViewModel(QObject):
         )
 
     def restart(self, target):
-        self.refresh()
-        if self.state.config_id != target.config_id or not self.state.enabled:
+        state = self.refresh()
+        if state.config_id != target.config_id or not state.enabled:
             return None
         return self._submit(
             (target.config_id, "restart"), lambda: self._runtime.restart(target)
         )
 
     def stop(self):
-        self.refresh()
-        if self.state.enabled and self.state.action == "stop":
-            return self._submit((self.state.config_id, "stop"), self._runtime.stop)
+        state = self.refresh()
+        if state.enabled and state.action == "stop":
+            return self._submit((state.config_id, "stop"), self._runtime.stop)
         return None
 
     def _submit(self, key, factory):

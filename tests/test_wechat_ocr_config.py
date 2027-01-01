@@ -105,7 +105,7 @@ class ApplyWeChatOcrConfigTests(unittest.TestCase):
                 fw = MaaFW(wechat_ocr=raw)
                 with patch("app.core.runner.maafw.Resource", return_value=resource):
                     self.assertTrue(fw.load_resource("C:/bundle"))
-                calls = [("use_auto_ep",)]
+                calls: list[tuple] = [("use_auto_ep",)]
                 if expected is not None:
                     calls.append(("configure_wechat_ocr", expected))
                 self.assertEqual(calls + [("post_bundle", "C:/bundle")], resource.calls)

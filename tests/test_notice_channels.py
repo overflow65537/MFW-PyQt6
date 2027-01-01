@@ -34,9 +34,16 @@ def response(data=None, status=200):
 def post(monkeypatch):
     http = Mock()
     monkeypatch.setattr(requests, "post", http)
-    monkeypatch.setattr(smtplib, "SMTP", MagicMock(side_effect=AssertionError))
-    monkeypatch.setattr(smtplib, "SMTP_SSL", MagicMock(side_effect=AssertionError))
     return http
+
+
+@pytest.fixture(autouse=True)
+def smtp_clients(monkeypatch):
+    plain = MagicMock(side_effect=AssertionError)
+    secure = MagicMock(side_effect=AssertionError)
+    monkeypatch.setattr(smtplib, "SMTP", plain)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", secure)
+    return plain, secure
 
 
 def test_dingtalk_markdown_and_signed_query(post):
@@ -76,8 +83,9 @@ def test_lark_uses_signed_interactive_markdown_card(post):
 
 @pytest.mark.parametrize("ssl", [True, False])
 @pytest.mark.parametrize("image", [True, False])
-def test_smtp_headers_body_and_inline_and_attached_screenshot(ssl, image):
-    method = smtplib.SMTP_SSL if ssl else smtplib.SMTP
+def test_smtp_headers_body_and_inline_and_attached_screenshot(ssl, image, smtp_clients):
+    plain, secure = smtp_clients
+    method = secure if ssl else plain
     method.side_effect = None
     client = method.return_value.__enter__.return_value
     client.sendmail.return_value = {}
@@ -108,16 +116,17 @@ def test_smtp_headers_body_and_inline_and_attached_screenshot(ssl, image):
         ]
         assert images[0]["Content-ID"] == "<screenshot>"
         assert all(part.get_payload(decode=True) == IMAGE for part in images)
-        assert "cid:screenshot" in mail.get_payload()[0].get_content()
+        assert "cid:screenshot" in next(mail.iter_parts()).get_content()
     else:
         assert mail.get_content_type() == "text/html"
         assert PAYLOAD.html_body in mail.get_content()
     method.return_value.__exit__.assert_called_once()
 
 
-def test_smtp_login_failure_closes_connection_and_redacts_error():
-    smtplib.SMTP.side_effect = None
-    client = smtplib.SMTP.return_value.__enter__.return_value
+def test_smtp_login_failure_closes_connection_and_redacts_error(smtp_clients):
+    plain, _ = smtp_clients
+    plain.side_effect = None
+    client = plain.return_value.__enter__.return_value
     client.login.side_effect = smtplib.SMTPAuthenticationError(535, b"private")
     values = {
         "host": "localhost",
@@ -131,7 +140,7 @@ def test_smtp_login_failure_closes_connection_and_redacts_error():
     result = deliver(target, PAYLOAD)
     assert result.code == Code.SMTP_CONNECT_FAILED
     assert "private" not in result.message
-    smtplib.SMTP.return_value.__exit__.assert_called_once()
+    plain.return_value.__exit__.assert_called_once()
     client.sendmail.assert_not_called()
 
 

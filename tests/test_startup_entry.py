@@ -97,28 +97,31 @@ def desktop(monkeypatch):
     dialogs.show_stale_instance_recovery_failed = Mock(return_value=False)
     monkeypatch.setattr(entry, "SingleInstanceGuard", Mock(return_value=guard))
     monkeypatch.setattr(entry, "StartupDialogManager", Mock(return_value=dialogs))
-    monkeypatch.setattr(entry, "_create_gui", Mock(return_value=app))
+    calls = Mock()
+    calls.create_gui.return_value = app
+    calls.run_owner.return_value = 0
+    monkeypatch.setattr(entry, "_create_gui", calls.create_gui)
     monkeypatch.setattr(entry, "install_translations", Mock())
-    monkeypatch.setattr(entry, "init_language_on_first_run", Mock())
+    monkeypatch.setattr(entry, "init_language_on_first_run", calls.init_language)
     monkeypatch.setattr(
         entry, "is_running_with_admin_privileges", Mock(return_value=False)
     )
-    monkeypatch.setattr(entry, "launch_as_admin", Mock())
-    monkeypatch.setattr(entry, "_run_owner", Mock(return_value=0))
+    monkeypatch.setattr(entry, "launch_as_admin", calls.launch_as_admin)
+    monkeypatch.setattr(entry, "_run_owner", calls.run_owner)
     monkeypatch.setattr(
         sys,
         "argv",
         ["main.py", "--force-restart", "-dev", "--", "-platform", "offscreen"],
     )
-    return guard, dialogs
+    return guard, dialogs, calls
 
 
 def test_normal_start_owns_the_lock_even_if_restart_requested(desktop, tmp_path):
-    guard, dialogs = desktop
+    guard, dialogs, calls = desktop
     guard.acquire.return_value = True
     assert entry.run_desktop(tmp_path) == 0
-    entry._create_gui.assert_called_once_with(["-platform", "offscreen"])
-    entry._run_owner.assert_called_once()
+    calls.create_gui.assert_called_once_with(["-platform", "offscreen"])
+    calls.run_owner.assert_called_once()
     dialogs.show_deprecated_cli.assert_called_once()
     guard.shutdown_owner.assert_not_called()
     guard.close.assert_called_once()
@@ -127,10 +130,10 @@ def test_normal_start_owns_the_lock_even_if_restart_requested(desktop, tmp_path)
 def test_handover_finishes_immediately_and_does_not_quit_next_event_loop(
     desktop, tmp_path
 ):
-    guard, dialogs = desktop
+    guard, dialogs, calls = desktop
     guard.acquire.side_effect = [False, False, True]
 
-    original = QApplication.instance().quitOnLastWindowClosed()
+    original = QApplication.quitOnLastWindowClosed()
 
     def run(app, loop, *args):
         assert app.quitOnLastWindowClosed() == original
@@ -138,21 +141,21 @@ def test_handover_finishes_immediately_and_does_not_quit_next_event_loop(
         loop.run_forever()
         return 0
 
-    entry._run_owner.side_effect = run
+    calls.run_owner.side_effect = run
     assert entry.run_desktop(tmp_path) == 0
     dialogs.show_deprecated_cli.assert_called_once()
     guard.shutdown_owner.assert_called_once_with(b"original")
     guard.close.assert_called_once()
-    entry.init_language_on_first_run.assert_called_once()
+    calls.init_language.assert_called_once()
 
 
 def test_failure_in_desktop_handover_always_releases_guard(desktop, tmp_path):
-    guard, _ = desktop
+    guard, _, calls = desktop
     guard.shutdown_owner.side_effect = OSError("transport error")
     with pytest.raises(OSError):
         entry.run_desktop(tmp_path)
     guard.close.assert_called_once()
-    entry.init_language_on_first_run.assert_not_called()
+    calls.init_language.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -162,24 +165,24 @@ def test_failure_in_desktop_handover_always_releases_guard(desktop, tmp_path):
 def test_only_explicit_recovery_choice_can_request_elevation(
     desktop, tmp_path, choice, owner, count
 ):
-    guard, dialogs = desktop
+    guard, dialogs, calls = desktop
     guard.owner.side_effect = [b"original", owner]
     dialogs.show_stale_instance_recovery_failed.return_value = choice
-    entry.launch_as_admin.side_effect = OSError("cancelled")
+    calls.launch_as_admin.side_effect = OSError("cancelled")
     with patch.object(
         entry, "recover_instance", AsyncMock(return_value=Recovery.FAILED)
     ):
         assert entry.run_desktop(tmp_path) == 1
-    assert entry.launch_as_admin.call_count == count
-    entry.init_language_on_first_run.assert_not_called()
-    entry._run_owner.assert_not_called()
+    assert calls.launch_as_admin.call_count == count
+    calls.init_language.assert_not_called()
+    calls.run_owner.assert_not_called()
 
 
 @pytest.mark.parametrize("failure", ["ipc", "qt"])
 def test_failed_reuse_does_not_create_a_gui_or_attempt_recovery(
     desktop, monkeypatch, tmp_path, failure
 ):
-    guard, dialogs = desktop
+    guard, dialogs, calls = desktop
     if failure == "ipc":
         guard.activate.side_effect = RuntimeError
     else:
@@ -188,8 +191,8 @@ def test_failed_reuse_does_not_create_a_gui_or_attempt_recovery(
         monkeypatch.setattr(entry, "QCoreApplication", core)
     monkeypatch.setattr(sys, "argv", ["main.py", "--reuse-existing", "--force-restart"])
     assert entry.run_desktop(tmp_path) == 3
-    entry._create_gui.assert_not_called()
-    entry.init_language_on_first_run.assert_not_called()
+    calls.create_gui.assert_not_called()
+    calls.init_language.assert_not_called()
     dialogs.show_deprecated_cli.assert_not_called()
     guard.shutdown_owner.assert_not_called()
     guard.close.assert_called_once()

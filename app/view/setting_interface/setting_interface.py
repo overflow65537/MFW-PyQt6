@@ -80,7 +80,7 @@ class SettingInterface(QWidget):
             service_coordinator, self.header.reset_resource, self.groups
         )
         self.compatibility = CompatibilitySettings(service_coordinator, self.groups)
-        surfaces = {self.header: 12}
+        surfaces: dict[QWidget, int] = {self.header: 12}
         for group in (
             self.startup,
             self.tasks,

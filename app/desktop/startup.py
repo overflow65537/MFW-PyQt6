@@ -129,7 +129,7 @@ class StartupFlow(QObject):
         self._bundles()
 
     def _bundles(self):
-        if self.closed or self.outcome:
+        if self.closed or self.outcome or self.intent is None:
             return
         if self.intent.bundles:
             self.waiting_for = uuid4().hex
@@ -252,6 +252,8 @@ class StartupFlow(QObject):
         if self.closed or self.outcome or self.prompt or self.waiting_for:
             return
         intent = self.intent
+        if intent is None:
+            return
         config = self.coordinator.configs.get_config(intent.config_id)
         bundle = (
             self.coordinator.configs.get_bundle_info_for_config(config)

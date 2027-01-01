@@ -193,6 +193,7 @@ class _Operation:
                 report(Stage.VERIFY)
                 self.client.checkpoint()
                 archive = verify_package(plan, path, self.client.checkpoint)
+                incoming_paths = None
                 if plan.in_place:
                     try:
                         incoming_paths = hotfix.prepare(
@@ -210,7 +211,7 @@ class _Operation:
                         ) from None
                 self.client.checkpoint()
                 report(Stage.INSTALL)
-                if plan.in_place:
+                if incoming_paths is not None:
                     hotfix.install(
                         self.request,
                         staging,

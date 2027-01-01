@@ -95,7 +95,10 @@ def prepare(
                     continue
                 if not item.isfile():
                     raise ValueError("Unsupported hotfix entry")
-                with source.extractfile(item) as stream:
+                stream = source.extractfile(item)
+                if stream is None:
+                    raise ValueError("Missing hotfix entry data")
+                with stream:
                     _copy_entry(stream, destinations[item.name], checkpoint)
                 # Keep Unix executable bits without restoring special permissions.
                 if item.mode & 0o111:

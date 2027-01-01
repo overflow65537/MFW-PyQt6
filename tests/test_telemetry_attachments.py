@@ -5,6 +5,8 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from random import Random
+from unittest.mock import Mock
 
 from app.core.utils.telemetry_attachments import (
     collect_failure_diagnostic_files,
@@ -32,15 +34,10 @@ class TestShouldSampleAttachments(unittest.TestCase):
         self.assertTrue(should_sample_attachments(1.0))
 
     def test_mid_rate_uses_rng(self):
-        class _FixedRng:
-            def __init__(self, value: float):
-                self._value = value
-
-            def random(self) -> float:
-                return self._value
-
-        self.assertTrue(should_sample_attachments(0.5, rng=_FixedRng(0.49)))
-        self.assertFalse(should_sample_attachments(0.5, rng=_FixedRng(0.5)))
+        rng = Mock(spec=Random)
+        rng.random.side_effect = [0.49, 0.5]
+        self.assertTrue(should_sample_attachments(0.5, rng=rng))
+        self.assertFalse(should_sample_attachments(0.5, rng=rng))
 
 
 class TestCollectFailureDiagnosticFiles(unittest.TestCase):

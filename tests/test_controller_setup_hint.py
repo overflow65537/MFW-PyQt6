@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock
+
 from PySide6.QtWidgets import QApplication
 
 from app.desktop.preflight import controller_hint
 from app.view.main_window.tutorial import Tutorial
-
-
-class _FakeWindow:
-    def tr(self, text: str) -> str:
-        return text
 
 
 class ControllerSetupHintTests(unittest.TestCase):
@@ -77,7 +74,7 @@ class ControllerSetupHintTests(unittest.TestCase):
 
     def test_hint_message_prefers_controller_display_name(self):
         message = Tutorial.hint_message(
-            _FakeWindow(),
+            Mock(spec=Tutorial, tr=str),
             {
                 "controller_name": "adb",
                 "controller_display_name": "Android 设备",

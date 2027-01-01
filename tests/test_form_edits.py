@@ -295,6 +295,10 @@ def test_stale_batches_cannot_mount_old_fields_or_clear_unread(form, monkeypatch
 def test_controller_mapping_refresh_keeps_description_and_focus(editor):
     from PySide6.QtWidgets import QApplication
 
+    from app.view.task_interface.components.option_widget_mixin.controller_setting_mixin import (
+        ControllerSettingWidget,
+    )
+
     from app.view.task_interface.components.option_widget import OptionWidget
 
     c, _, _ = editor
@@ -315,6 +319,7 @@ def test_controller_mapping_refresh_keeps_description_and_focus(editor):
     assert c.options.select_task(c.tasks.target, "Controller")
     QApplication.processEvents()
     panel = widget._panel
+    assert isinstance(panel, ControllerSettingWidget)
     combo = panel.resource_setting_widgets["ctrl_combo"]
     combo.setFocus()
     with patch.object(

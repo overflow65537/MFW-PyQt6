@@ -61,6 +61,18 @@ class RunControlsTests(IsolatedAsyncioTestCase):
         self.vm.rejected.connect(lambda *x: self.failures.append(x))
         self.vm.bind()
 
+    async def test_refresh_uses_the_selection_after_synchronous_listeners(self):
+        def select_other(state):
+            if state.config_id == "A":
+                self.value = RuntimeSnapshot("B")
+                self.events.config_changed.emit("B")
+
+        self.vm.changed.connect(select_other)
+        self.value = RuntimeSnapshot("A", RuntimeState.RUNNING, frozenset({"A"}))
+        assert self.vm.refresh().config_id == "B"
+        self.runtime.request_start.assert_not_called()
+        self.runtime.stop.assert_not_called()
+
     async def test_duplicate_bind_stale_click_and_duplicate_submit(self):
         self.vm.bind()
         self.events.config_changed.emit("A")
@@ -72,6 +84,7 @@ class RunControlsTests(IsolatedAsyncioTestCase):
         self.value = RuntimeSnapshot("A")
         self.events.config_changed.emit("A")
         task = self.vm.click()
+        assert task is not None
         self.vm.click()
         assert not self.states[-1].enabled
         await task
@@ -91,9 +104,12 @@ class RunControlsTests(IsolatedAsyncioTestCase):
 
         self.runtime.request_start.side_effect = start
         start_a = self.vm.click()
+        assert start_a is not None
         await asyncio.sleep(0)
         assert self.states[-1].action == "stop" and self.states[-1].enabled
-        await self.vm.click()
+        stop = self.vm.click()
+        assert stop is not None
+        await stop
         self.runtime.stop.assert_awaited_once()
         self.value = RuntimeSnapshot("B", multi=True, running=frozenset({"A"}))
         self.events.config_changed.emit("B")
@@ -104,6 +120,7 @@ class RunControlsTests(IsolatedAsyncioTestCase):
 
     async def test_cancel_exception_and_rejections_release_submission_once(self):
         task = self.vm.click()
+        assert task is not None
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         assert self.states[-1].enabled and not self.failures
@@ -113,7 +130,9 @@ class RunControlsTests(IsolatedAsyncioTestCase):
             RuntimeError("mock"),
         ]
         for _ in range(3):
-            await asyncio.gather(self.vm.click(), return_exceptions=True)
+            task = self.vm.click()
+            assert task is not None
+            await asyncio.gather(task, return_exceptions=True)
             assert self.states[-1].enabled
         assert self.failures == [("A", "missing"), ("A", "failed")]
 
@@ -121,15 +140,20 @@ class RunControlsTests(IsolatedAsyncioTestCase):
         from app.desktop.contracts import EditorTarget
 
         target = EditorTarget("A", 5)
-        await self.vm.start(target, "T", False)
+        command = self.vm.start(target, "T", False)
+        assert command is not None
+        await command
         self.runtime.request_start.assert_awaited_with(
             "A", "T", start_task_id=None, target=target
         )
-        await self.vm.start(target, "T", True)
+        command = self.vm.start(target, "T", True)
+        assert command is not None
+        await command
         self.runtime.request_start.assert_awaited_with(
             "A", None, start_task_id="T", target=target
         )
         command = self.vm.start()
+        assert command is not None
         self.value = RuntimeSnapshot("B")
         self.events.config_changed.emit("B")
         await command

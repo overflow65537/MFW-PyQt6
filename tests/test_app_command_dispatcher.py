@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, Mock
 
 from PySide6.QtCore import Qt
 
-from app.desktop.app_command_dispatcher import AppCommandDispatcher
+from app.desktop.app_command_dispatcher import AppCommandDispatcher, _CoordinatorProtocol
 from app.ipc.protocol import IpcCommand, IpcRequest, IpcStatus
 
 
 class _FakeWindow:
-    def __init__(self, coordinator):
+    def __init__(self, coordinator: _CoordinatorProtocol):
         self.service_coordinator = coordinator
         self.visible = True
         self.minimized = False
@@ -46,7 +46,9 @@ class AppCommandDispatcherTests(unittest.IsolatedAsyncioTestCase):
         self.events = []
         self.running_ids = []
         configs = {"config-a": object(), "config-b": object()}
-        self.coordinator = SimpleNamespace(
+        self.coordinator = Mock(
+            spec=_CoordinatorProtocol,
+            migrating=False,
             configs=SimpleNamespace(
                 current_config_id="config-a",
                 get_config=lambda config_id: configs.get(config_id),
@@ -330,7 +332,9 @@ class AppCommandDispatcherTests(unittest.IsolatedAsyncioTestCase):
 class AppCommandDispatcherStartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_pending_commands_are_fifo_and_attach_drains_once(self):
         events = []
-        coordinator = SimpleNamespace(
+        coordinator = Mock(
+            spec=_CoordinatorProtocol,
+            migrating=False,
             configs=SimpleNamespace(
                 current_config_id="config-a",
                 get_config=lambda config_id: object()
@@ -396,7 +400,9 @@ class AppCommandDispatcherStartupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_startup_shutdown_drops_earlier_mutating_commands(self):
         events = []
-        coordinator = SimpleNamespace(
+        coordinator = Mock(
+            spec=_CoordinatorProtocol,
+            migrating=False,
             configs=SimpleNamespace(
                 current_config_id="config-a",
                 get_config=lambda _config_id: object(),

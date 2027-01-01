@@ -260,10 +260,10 @@ class TaskDragListWidget(BaseListWidget):
         ):
             self.task_opened.emit(widget.task.item_id)
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, e):
         previous = self.currentItem()
-        super().keyPressEvent(event)
-        if self.currentItem() != previous or event.key() in (
+        super().keyPressEvent(e)
+        if self.currentItem() != previous or e.key() in (
             Qt.Key.Key_Return,
             Qt.Key.Key_Enter,
         ):
@@ -576,7 +576,7 @@ class TaskDragListWidget(BaseListWidget):
         if task is None:
             self.remove_task(key)
         elif widget:
-            widget.render(task)
+            widget.apply_row(task)
             self._apply_row_editability(widget)
         elif self._loading_tasks:
             for index, row in self._pending_tasks.items():
@@ -740,6 +740,7 @@ class TaskDragListWidget(BaseListWidget):
             self._editable
             and ids
             and self.rows.current
+            and self._bulk_target is not None
             and not self.rows.set_checked(self._bulk_target, ids, self._bulk_checked)
         ):
             signalBus.info_bar_requested.emit(
@@ -857,8 +858,8 @@ class ConfigListWidget(BaseListWidget):
             return
         for i in range(self.count()):
             widget = self.itemWidget(self.item(i))
-            if widget.item.item_id == key:
-                widget.render(row)
+            if isinstance(widget, ConfigListItem) and widget.item.item_id == key:
+                widget.apply_row(row)
                 break
 
     def _share(self, key):

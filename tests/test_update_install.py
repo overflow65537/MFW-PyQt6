@@ -8,7 +8,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from update_http import OfflineHttp, github, mirror, package, response
+from update_http import (
+    OfflineHttp,
+    github,
+    mirror,
+    package,
+    require_pending_update,
+    response,
+)
 
 from app.core.config.locks import bundle_lock
 from app.update import hotfix
@@ -82,7 +89,7 @@ def assert_installed(request):
     assert (bundle / "res/pipeline/new").read_bytes() == b"new"
     assert not (bundle / "res/pipeline/old").exists()
     assert not (bundle / "ignore").exists()
-    assert pending_update().metadata["version"] == "v0"
+    assert require_pending_update().metadata["version"] == "v0"
 
 
 @pytest.mark.parametrize(
@@ -141,6 +148,7 @@ def test_actual_tar_bundle(operation, source):
     http.replies.append(data)
     result = update(request)
     assert result.outcome == UpdateOutcome.APPLIED
+    assert result.origin is not None
     assert result.origin.value == source
     assert_installed(request)
 
@@ -213,7 +221,7 @@ def test_hotfix_syncs_only_declared_defaults_and_restores_all_layers(
     http.replies.extend([mirror(content=payload), payload])
     result = update(request)
     assert http.hosts == ["mirrorchyan.com", "cdn.invalid"]
-    assert pending_update().metadata["version"] == "v0"
+    assert require_pending_update().metadata["version"] == "v0"
     if broken_controller:
         assert result.outcome == UpdateOutcome.FAILED and not result.version
         assert result.failures[-1].problem == Problem.RESOURCE_LOAD
@@ -243,14 +251,14 @@ def test_default_conflict_leaves_local_data_intact(operation, conflict):
     files = bundle_files()
     if conflict == "escape":
         files["repo-v2/assets/interface.json"] = (
-            '{"resource":[{"path":["../external"]}]}'
+            b'{"resource":[{"path":["../external"]}]}'
         )
     elif conflict == "file_as_dir":
-        files["repo-v2/assets/res/default_pipeline.json/child"] = "bad"
+        files["repo-v2/assets/res/default_pipeline.json/child"] = b"bad"
     else:
-        files["repo-v2/assets/res/default_pipeline.json"] = "{}"
+        files["repo-v2/assets/res/default_pipeline.json"] = b"{}"
         if conflict == "both":
-            files["repo-v2/assets/res/default_pipeline.jsonc"] = "{}"
+            files["repo-v2/assets/res/default_pipeline.jsonc"] = b"{}"
     http.replies.extend([github(), package(**files)])
     assert update(replace(request, cdk="")).outcome == UpdateOutcome.FAILED
     assert target.read_text() == outside.read_text() == "keep"
@@ -322,7 +330,7 @@ def test_project_git_source_requires_a_matched_flag(operation, flag_source):
         assert_installed(request)
     else:
         assert result.outcome == UpdateOutcome.RESTART
-        assert pending_update().metadata["mode"] == "full"
+        assert require_pending_update().metadata["mode"] == "full"
     if flag_source == "reset":
         assert http.hosts == ["api.github.com", "github.com"]
     else:
@@ -402,19 +410,32 @@ def seven_zip(**options):
     return stream.getvalue()
 
 
-def test_incremental_seven_zip_is_not_supported_by_released_updater(operation):
+@pytest.mark.parametrize(
+    "modified,accepted", [("missing.exe", False), ("MFW.exe", True)]
+)
+def test_incremental_seven_zip_requires_valid_manifest(operation, modified, accepted):
     import py7zr
 
     request, http = operation
     request = replace(request, target=replace(request.target, kind=UpdateKind.PROJECT))
     stream = io.BytesIO()
     with py7zr.SevenZipFile(stream, "w") as archive:
-        archive.writestr(b'{"modified":["MFW.exe"]}', "changes.json")
-        archive.writestr(b"new binary", "MFW.exe")
+        archive.writestr(
+            json.dumps({"modified": [modified]}).encode(), "wrapped/changes.json"
+        )
+        archive.writestr(b"new binary", "wrapped/MFW.exe")
     payload = stream.getvalue()
     http.replies.extend(
         [mirror(content=payload, update_type="incremental"), payload, response({}, 404)]
     )
+    if accepted:
+        assert update(request).outcome == UpdateOutcome.RESTART
+        pending = require_pending_update()
+        assert pending.package.name == "update.7z"
+        assert pending.package.read_bytes() == payload
+        assert pending.metadata["mode"] == "hotfix"
+        assert http.calls[0][2]["current_version"] == ["v1"]
+        return
     before = pending_update()
     assert update(request).outcome == UpdateOutcome.FAILED
     assert http.paths[-1].endswith("/releases/tags/v2")
@@ -437,8 +458,9 @@ def test_seven_zip_handoff_preserves_input_and_stages_only_the_archive(operation
         )
     )
     assert result.outcome == UpdateOutcome.RESTART
-    assert pending_update().package.name == "update.7z"
-    assert pending_update().package.read_bytes() == archive
+    pending = require_pending_update()
+    assert pending.package.name == "update.7z"
+    assert pending.package.read_bytes() == archive
     assert source.read_bytes() == payload
     assert not http.calls and not list(Path("update/staging").iterdir())
 
@@ -471,7 +493,7 @@ def test_recovery_directory_is_exposed_if_both_renames_fail(
     operation, local, monkeypatch
 ):
     request, http = operation
-    original = pending_update().package.read_bytes()
+    original = require_pending_update().package.read_bytes()
     data = package()
     if local:
         source = Path("local.zip")
@@ -497,6 +519,7 @@ def test_recovery_directory_is_exposed_if_both_renames_fail(
         context.setattr(Path, "rename", fail)
         result = update(request)
     assert result.outcome == UpdateOutcome.FAILED
+    assert result.recovery is not None
     assert (result.recovery / "update.zip").read_bytes() == original
-    assert pending_update().package.read_bytes() == original
+    assert require_pending_update().package.read_bytes() == original
     assert "api.github.com" not in http.hosts

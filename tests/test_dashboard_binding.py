@@ -35,6 +35,7 @@ def test_header_reads_only_the_newest_readable_note(editor, monkeypatch):
     save_release_note("project A", "v1.10-rc1", "preview")
     save_release_note("project A", "v1.10", "stable")
     corrupt = save_release_note("project A", "v2.0", "")
+    assert corrupt is not None
     corrupt.write_bytes(b"\xff")
     reads = []
     read = Path.read_text
@@ -74,6 +75,7 @@ def test_switch_reloads_title_version_cover_and_release_note(editor, tmp_path):
         assert "v2.0" in page.version_label.text()
         page.show()
         QApplication.processEvents()
+        assert page._hero_cover_pixmap is not None
         assert page._hero_cover_pixmap.toImage().pixelColor(0, 0).name() == "#143f61"
         assert page.release.version.text() == "v2.0"
         assert "new notes" in page.release.content.text()
@@ -120,7 +122,8 @@ def test_switch_while_click_queued_cannot_retarget_the_home_button(editor):
     controls = RunControlsViewModel(c.runtime, c.view_signals)
     controls.bind()
     route = Mock()
-    pages = SimpleNamespace(
+    pages = Mock(
+        spec=DesktopPages,
         services=c,
         tasks=SimpleNamespace(run_controls=controls),
         routes=SimpleNamespace(on_task_start=route),
@@ -137,29 +140,31 @@ def test_switch_while_click_queued_cannot_retarget_the_home_button(editor):
         return StartResult(key, True)
 
     async def exercise():
+        button = page.action_layout.start_button
+        assert button is not None
         with patch.object(c._instances, "start_result", side_effect=admit):
-            page.actions.start_button.click()
+            button.click()
             assert c.select_config("B")
-            page.actions.start_button.click()
+            button.click()
             await asyncio.sleep(0)
             await asyncio.sleep(0)
             assert requests == ["A"]
             route.assert_not_called()
             QApplication.processEvents()
-            page.actions.start_button.click()
+            button.click()
             await asyncio.sleep(0)
             await asyncio.sleep(0)
             assert requests == ["A", "B"]
             route.assert_called_once()
             # The same ID after a round trip belongs to a different editor revision.
-            page.actions.start_button.click()
+            button.click()
             assert c.select_config("A") and c.select_config("B")
             await asyncio.sleep(0)
             await asyncio.sleep(0)
             assert requests == ["A", "B", "B"]
             route.assert_called_once()
             QApplication.processEvents()
-            page.actions.start_button.click()
+            button.click()
             c.begin_shutdown()
             await asyncio.sleep(0)
             await asyncio.sleep(0)
@@ -182,8 +187,10 @@ def test_shortcut_press_and_child_click_each_dispatch_only_once(editor):
         page.resize(1100, 700)
         page.show()
         QApplication.processEvents()
-        button = page.actions.start_button
+        button = page.action_layout.start_button
+        assert button is not None
         card = button.parentWidget()
+        assert card is not None
         QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=QPoint(22, 55))
         navigate.assert_called_once_with()
         start.assert_not_called()
@@ -219,7 +226,8 @@ def test_cover_text_contrast_includes_hover_and_final_composited_gradient(editor
             ("#7e7e7e", "#918282", "#808080"),
         ]:
             ink, palette = hero_palette(tuple(map(QColor, covers)))
-            card.set_palette(*palette, QColor("#999999"))
+            left, middle, right = palette
+            card.set_palette(left, middle, right, QColor("#999999"))
             image = card.grab().toImage()
             ratio = image.devicePixelRatio()
             text = luminance(ink)

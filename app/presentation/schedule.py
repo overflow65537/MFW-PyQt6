@@ -23,8 +23,8 @@ class ScheduleDraft:
     start: datetime
     interval: int = 1
     weekdays: tuple[int, ...] = ()
-    month: int = 0
-    day: int = 1
+    month: int | None = 0
+    day: int | None = 1
     use_ordinal: bool = False
     ordinal: int | None = None
     weekday: int | None = None
@@ -129,7 +129,7 @@ class ScheduleViewModel(QObject):
         super().__init__(parent)
         self.api = schedules
         self._configs = configs
-        self._names = None
+        self._names: dict[str, str] | None = None
         signals.schedules_changed.connect(self.show_entries)
         signals.config_changed.connect(self.refresh_configs)
         signals.config_added.connect(self.refresh_configs)
@@ -148,6 +148,7 @@ class ScheduleViewModel(QObject):
             self.show_entries(self.api.get_schedules())
 
     def show_entries(self, entries):
+        names = self._names or {}
         rows = []
         for task in entries:
             when = task.next_run
@@ -156,7 +157,7 @@ class ScheduleViewModel(QObject):
             rows.append(
                 ScheduleRow(
                     task.entry_id,
-                    self._names.get(task.config_id, task.name),
+                    names.get(task.config_id, task.name or ""),
                     self.api.format_entry_type(task),
                     self.api.format_entry_pattern(task),
                     when.strftime("%Y-%m-%d %H:%M") if when and task.enabled else "",
@@ -169,6 +170,7 @@ class ScheduleViewModel(QObject):
     def submit(self, draft: ScheduleDraft):
         # The configuration may already be gone while the refresh signal is queued.
         self.refresh_configs()
+        assert self._names is not None
         try:
             # OS calendar triggers are specified in local wall time.
             entry = draft.entry(

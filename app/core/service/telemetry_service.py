@@ -506,6 +506,8 @@ class TelemetryService:
         if self._state.transaction is not None:
             self.on_run_cancelled()
         self._active = False
+        if self._client is None:
+            return
         try:
             self._client.close(timeout=1)
         except Exception:
@@ -539,6 +541,8 @@ class TelemetryService:
     ) -> None:
         # Shared debug/ is not attributable to a run. Accept only diagnostic
         # bytes collected by this run, sampled before requesting a screenshot.
+        if self._sentry is None:
+            return
         scope = self._sentry.get_current_scope()
         if self.want_attachments:
             for item in extra_attachments:

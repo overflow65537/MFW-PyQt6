@@ -37,7 +37,8 @@ def _json_error(response, origin: Origin) -> UpdateError:
             origin,
             Stage.DOWNLOAD,
             Problem.BAD_RESPONSE,
-            MIRROR_CODE_TO_CATEGORY.get(code, NetworkErrorCategory.RESPONSE_ERROR),
+            MIRROR_CODE_TO_CATEGORY.get(code, NetworkErrorCategory.RESPONSE_ERROR)
+            if code is not None else NetworkErrorCategory.RESPONSE_ERROR,
             response.status_code,
             code,
         )

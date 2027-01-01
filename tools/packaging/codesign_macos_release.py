@@ -41,9 +41,9 @@ def collect_release_macho_files(release_root: Path) -> list[Path]:
     if maafw_root.is_dir():
         targets.extend(iter_macho_files(maafw_root))
 
-    updater_dir = release_root / "MFWUpdater"
-    if updater_dir.is_dir():
-        targets.extend(iter_macho_files(updater_dir))
+    updater = release_root / "MFWUpdater"
+    if updater.is_file() and is_macho_file(updater):
+        targets.append(updater)
 
     # 路径越深越先签，降低 @loader_path 依赖链上的验签失败概率。
     return sorted(set(targets), key=lambda path: len(path.parts), reverse=True)
@@ -52,6 +52,7 @@ def collect_release_macho_files(release_root: Path) -> list[Path]:
 def codesign_file(path: Path, identity: str) -> None:
     result = subprocess.run(
         ["codesign", "--force", "--sign", identity, str(path)],
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -64,6 +65,7 @@ def codesign_file(path: Path, identity: str) -> None:
 def verify_codesign(path: Path) -> None:
     result = subprocess.run(
         ["codesign", "--verify", str(path)],
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -89,7 +91,7 @@ def codesign_macos_release(release_root: Path, identity: str = "-") -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Ad-hoc codesign Mach-O files in a macOS release root (maafw/, MFWUpdater/)."
+        description="Ad-hoc codesign Mach-O files in a macOS release root (maafw/, MFWUpdater)."
     )
     parser.add_argument(
         "release_root",

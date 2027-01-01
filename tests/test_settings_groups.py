@@ -249,6 +249,15 @@ def test_retired_hooks_cannot_replay_or_dispatch_after_exit(shortcuts):
     stop.assert_not_called()
 
 
+@pytest.mark.parametrize("invalid", ["unknown", None, {}])
+def test_notification_worker_rejects_invalid_destination(preferences, invalid):
+    sender = NoticeSendThread()
+    payload = build_simple_message("test", "offline")
+    assert not sender.add_task(invalid, payload, request_id="invalid")
+    assert not sender.isRunning()
+    assert sender.is_idle()
+
+
 def test_notification_worker_reports_failures_and_releases_queue(preferences):
     import threading
     from dataclasses import replace
@@ -266,7 +275,6 @@ def test_notification_worker_reports_failures_and_releases_queue(preferences):
 
     endpoint = Destination(replace(CHANNELS[0], send=failing_send), {})
     payload = build_simple_message("test", "offline")
-    assert not sender.add_task("unknown", payload, request_id="invalid")
     try:
         assert sender.add_task(endpoint, payload, request_id="first")
         assert pending.wait(3)
@@ -415,6 +423,7 @@ def test_pending_maintenance_and_error_delivery_are_explicit(
     with ZipFile(path, "w") as archive:
         archive.writestr("MFW.exe", b"package")
     pending = stage_local_update_package(path)
+    assert pending is not None
     meta = pending.parent / "update_metadata.json"
     meta.write_text(json.dumps({"attempts": 2, "package_name": pending.name}))
     error = tmp_path / "update/update_error.json"

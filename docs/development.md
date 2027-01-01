@@ -122,7 +122,7 @@ python tests/desktop_entry_probe.py
 
 ## 打包
 
-Windows、Linux 与 macOS 均由 `.github/workflows/install.yml` 中的 Nuitka job 构建主程序。更新器在独立仓库 [overflow65537/MFW-Updater](https://github.com/overflow65537/MFW-Updater) 以 Nuitka `standalone` 编译发布；主仓库 CI 通过 `tools/packaging/fetch_mfw_updater.py` 下载最新 Release 后组装。Linux 主程序使用 `onefile`；macOS 主程序使用 `app-dist`。macOS 还需 `imageio`（见 `requirements-nuitka.txt`）以将 PNG 图标转为 `.icns`：
+Windows、Linux 与 macOS 均由 `.github/workflows/install.yml` 中的 Nuitka job 构建主程序。更新器在独立仓库 [overflow65537/MFW-Updater](https://github.com/overflow65537/MFW-Updater) 使用 Go 编译为单文件。主仓库 CI 通过 `tools/packaging/fetch_mfw_updater.py` 下载最新 Release，将更新器直接放入发行根。Linux 主程序使用 `onefile`；macOS 主程序使用 `app-dist`。macOS 还需 `imageio`（见 `requirements-nuitka.txt`）以将 PNG 图标转为 `.icns`：
 
 ```bash
 python -m pip install -r requirements-nuitka.txt
@@ -134,5 +134,7 @@ python -m nuitka --mode=app-dist --enable-plugin=pyside6 \
 
 更新器源码与打包见独立仓库 [overflow65537/MFW-Updater](https://github.com/overflow65537/MFW-Updater)（本地路径 `D:\WorkSpace\MFW-Updater`）。
 
-Linux CI 会把 onefile 的 `MFW`、自 MFW-Updater Release 下载的 `MFWUpdater/` 与外置 `maafw/` 组装为发行根。macOS 则为 `MFW.app`、`MFWUpdater/`、`maafw/` 同级。`interface.json(c)`、`resource/`、`bundle/` 和 `config/` 必须保留在主程序外部；调试更新流程时也应从该发行根启动程序。
+Windows 的 `MFWUpdater.exe` 与 `MFW.exe` 同级。Linux 和 macOS 的 `MFWUpdater` 与 `MFW` 或 `MFW.app`、`maafw/` 同级。`interface.json(c)`、`resource/`、`bundle/` 和 `config/` 必须保留在主程序外部；调试更新流程时也应从该发行根启动程序。
+
+确认重启后，桌面端将发行根的更新器移到运行路径，留出原路径用于更新器自身升级。Windows 使用 `MFWUpdater1.exe`，Linux 和 macOS 使用 `update/MFWUpdater1`。更新器会保护这两个路径。增量包未包含更新器时，下一次更新沿用运行副本。
 

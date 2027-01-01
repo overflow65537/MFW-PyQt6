@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
     BodyLabel,
+    FluentLabelBase,
     IconWidget,
     PrimaryPushButton,
     SimpleCardWidget,
@@ -28,6 +29,11 @@ ERROR = ("#b3261e", "#ff9892")
 INFO = ("#1261a0", "#8ccbff")
 
 
+def set_text_color(label: FluentLabelBase, pair: tuple[str, str]) -> None:
+    light, dark = pair
+    label.setTextColor(QColor(light), QColor(dark))
+
+
 def color(pair):
     if preferences().high_contrast:
         return QApplication.palette().windowText().color()
@@ -41,8 +47,14 @@ def alpha(base: QColor, opacity: float) -> QColor:
 
 
 def mix(first: QColor, second: QColor, amount: float) -> QColor:
+    def blend(a: float, b: float) -> float:
+        return a + (b - a) * amount
+
     return QColor.fromRgbF(
-        *(a + (b - a) * amount for a, b in zip(first.getRgbF(), second.getRgbF()))
+        blend(first.redF(), second.redF()),
+        blend(first.greenF(), second.greenF()),
+        blend(first.blueF(), second.blueF()),
+        blend(first.alphaF(), second.alphaF()),
     )
 
 
@@ -122,7 +134,7 @@ class PanelCard(SimpleCardWidget):
         # SimpleCardWidget would also run a background animation on every theme change.
         self.update()
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         paint_panel(self, self.getBorderRadius())
 
 
@@ -159,14 +171,17 @@ def paint_panel(widget, radius):
 class SectionIcon(IconWidget):
     """A Fluent glyph on a lightly tinted tile, inside the existing icon slot."""
 
-    def __init__(self, glyph, parent=None):
+    # Fluent wraps the base constructor in a singledispatchmethod descriptor.
+    def __init__(  # pyright: ignore[reportIncompatibleVariableOverride]
+        self, glyph, parent=None
+    ):
         super().__init__(parent)
         self.setIcon(glyph)
         self.glyph = glyph
         qconfig.themeColorChanged.connect(self.update)
         qconfig.themeChanged.connect(self.update)
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         ink = accent()
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -239,9 +254,9 @@ class PrimaryAction(PrimaryPushButton):
         self.feedback = ButtonFeedback(self)
         self.role = "primary"
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         if not self.isEnabled() or not self.icon().isNull():
-            return super().paintEvent(event)
+            return super().paintEvent(e)
         ink = accent()
         foreground = QColor("#101619" if isDarkTheme() else "#ffffff")
         if preferences().high_contrast:
@@ -272,7 +287,7 @@ class ActionButton(ToolButton):
     def _postInit(self):
         self.feedback = ButtonFeedback(self)
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)

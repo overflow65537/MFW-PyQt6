@@ -14,8 +14,9 @@ def prepare_streams(*, attach: bool):
     if sys.platform == "win32" and is_packed():
         _windows_streams(attach)
     for stream in (sys.stdin, sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 
 def _windows_streams(attach: bool):

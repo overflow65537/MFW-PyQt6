@@ -46,6 +46,7 @@ from app.widget.visual import (
     SectionTitle,
     accent,
     alpha,
+    set_text_color,
 )
 
 
@@ -204,7 +205,7 @@ class ScheduleForm(PanelCard):
         card_layout.addWidget(title)
 
         info_label = CaptionLabel(self._schedule_info_text())
-        info_label.setTextColor(*SECONDARY)
+        set_text_color(info_label, SECONDARY)
         info_label.setWordWrap(True)
         card_layout.addWidget(info_label)
 

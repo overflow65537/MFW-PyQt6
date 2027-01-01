@@ -152,6 +152,9 @@ class ConfigItem:
         self.global_options = global_options or {}
         # True：任务列表已与 interface 对齐并冻结，不再因 interface 新增任务而自动插入配置
         self.interface_task_list_materialized = interface_task_list_materialized
+        # Storage metadata is attached by the repository, outside the saved model.
+        self._missing_task_ids: bool
+        self._original: Dict[str, Any]
 
     def to_dict(self) -> Dict[str, Any]:
         return {

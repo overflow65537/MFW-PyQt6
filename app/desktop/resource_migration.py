@@ -27,9 +27,8 @@ _RESERVED = {
     "file_list.txt",
     "mfwupdater",
     "mfwupdater1",
-    "mfw_updater",
-    "mfw_updater1",
-    "mfw_updater1.exe",
+    "mfwupdater.exe",
+    "mfwupdater1.exe",
     "mfw.exe",
     "mfw",
     "mfw.app",
@@ -106,9 +105,9 @@ def find_interface(directory):
     )
 
 
-def validated_bundle_name(value):
+def validated_bundle_name(value) -> str:
     try:
-        validate_id(value)
+        value = validate_id(value)
         if value != value.strip():
             raise ValueError
     except ValueError as exc:

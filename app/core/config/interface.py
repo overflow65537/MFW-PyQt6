@@ -32,7 +32,7 @@ class InterfaceDocument:
     _file_text_fields = {"contact", "license", "welcome", "description"}
 
     def __init__(self, path: Path | str, language: str = "zh_cn", *, strict_imports: bool = False):
-        self._interface_path = interface_path(Path(path).resolve())
+        self._interface_path: Path | None = interface_path(Path(path).resolve())
         self._interface_dir = self._interface_path.parent
         self._current_language = language
         self._i18n_service = I18nService(language=language)
@@ -351,7 +351,8 @@ class InterfaceDocument:
                 )
             if imported.get("pretask") is not None:
                 merged_pretasks.extend(self._normalize_pretask(imported["pretask"]))
-            if isinstance(imported.get("group"), list):
+            groups = imported.get("group")
+            if isinstance(groups, list):
                 base_group = self._original_interface.setdefault("group", [])
                 if not isinstance(base_group, list):
                     base_group = []
@@ -359,7 +360,7 @@ class InterfaceDocument:
                 existing_names = {
                     g.get("name") for g in base_group if isinstance(g, dict)
                 }
-                for grp in imported.get("group"):
+                for grp in groups:
                     if isinstance(grp, dict) and grp.get("name") not in existing_names:
                         base_group.append(deepcopy(grp))
                         existing_names.add(grp["name"])

@@ -30,10 +30,15 @@ class DesktopCase(CoreCase):
         self.signals = ViewSignalBus()
         self.active = []
         self.refreshed = []
+
+        def activate(config_id: str) -> bool:
+            self.active.append(config_id)
+            return True
+
         self.manager = InstanceManager(
             self.repo,
             self.signals,
-            activate=self.active.append,
+            activate=activate,
             refresh=self.refreshed.append,
         )
         self.addAsyncCleanup(self.manager.close)
@@ -51,7 +56,7 @@ class DesktopCase(CoreCase):
             return original(item)
 
         self.enterContext(patch.object(cfg, "get", side_effect=preference))
-        self.enterContext(patch("app.utils.notice.broadcast_enabled_notices"))
+        self.broadcast = self.enterContext(patch("app.utils.notice.broadcast_enabled_notices"))
 
     def trust_both(self):
         for key in ("A", "B"):
@@ -92,6 +97,7 @@ class RuntimeContextIsolationTests(DesktopCase):
         self.a.events.monitor_recognition_roi.emit({"box": [1, 2, 3, 4]})
         self.assertIsNone(self.b.monitor.latest_roi)
         self.assertIsNone(self.b.monitor.latest_frame)
+        assert self.a.monitor.latest_roi is not None
         self.assertEqual([1, 2, 3, 4], self.a.monitor.latest_roi["box"])
 
     async def test_wrong_config_or_stale_answer_never_approves_another_request(self):
@@ -195,6 +201,7 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.assertTrue(await runtime.request_start("A"))
         await self.wait_for(entered)
         original = self.a.run_task
+        assert original is not None
         restart = runtime.restart(EditorTarget("A", 1))
         current = self.b
         self.assertTrue(await asyncio.wait_for(restart, 4))
@@ -228,6 +235,7 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.assertFalse(self.prompts.qsize())
         self.assertIn("old", [item.text for item in self.a.logs.entries])
         self.native.begin_run.assert_not_called()
+        assert self.a.last_result is not None
         self.assertEqual("CONFIG_BUSY", self.a.last_result.code)
 
     async def test_run_button_binds_at_click_and_clears_only_after_acceptance(self):
@@ -242,11 +250,14 @@ class RuntimeContextLifecycleTests(DesktopCase):
         self.a.logs.append("INFO", "old")
         self.b.logs.append("INFO", "untouched")
         with self.repo.execution("A"):
-            self.assertFalse(await controls.click())
+            rejected = controls.click()
+            assert rejected is not None
+            self.assertFalse(await rejected)
             self.assertIn("old", [entry.text for entry in self.a.logs.entries])
 
         entered, _ = self.block(self.native)
         start = controls.click()
+        assert start is not None
         current = self.b
         self.assertTrue(await start)
         await self.wait_for(entered)
@@ -254,6 +265,7 @@ class RuntimeContextLifecycleTests(DesktopCase):
         current = self.a
         self.signals.config_changed.emit("A")
         stop = controls.click()
+        assert stop is not None
         current = self.b
         self.assertTrue(await stop)
         self.assertEqual(Outcome.CANCELLED, (await self.drain(self.a)).outcome)
@@ -477,7 +489,7 @@ class RuntimePreviewTests(DesktopCase):
         (path / "a.json").write_text('{"bad":1,"bad":2}')
         for start in (None, "W"):
             with self.subTest(start_from=start):
-                task = {"name": "Daily", "entry": "Entry"}
+                task: dict[str, object] = {"name": "Daily", "entry": "Entry"}
                 if start is None:
                     task["controller"] = ["Android"]
                 write_case(

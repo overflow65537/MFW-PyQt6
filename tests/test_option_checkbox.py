@@ -50,7 +50,7 @@ class TestOptionCheckbox(unittest.TestCase):
     def test_min_violation(self):
         option = _match_option(min_count=2)
         violation = checkbox_selection_violation(["普通划火柴"], option, "战斗划火柴")
-        self.assertIsNotNone(violation)
+        assert violation is not None
         self.assertEqual("min", violation.kind)
         self.assertEqual(2, violation.min_count)
 
@@ -59,7 +59,7 @@ class TestOptionCheckbox(unittest.TestCase):
         violation = checkbox_selection_violation(
             ["普通划火柴", "蓄力划火柴"], option, "战斗划火柴"
         )
-        self.assertIsNotNone(violation)
+        assert violation is not None
         self.assertEqual("max", violation.kind)
 
     def test_collect_from_nested_resource_and_branches(self):

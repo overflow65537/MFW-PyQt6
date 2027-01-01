@@ -29,6 +29,10 @@ from app.core.runner.run import Run
 
 class TaskFlowRunner:
     def __init__(self, run: Run, inputs: RunInputs, plan: ExecutionPlan):
+        # Run.prepare installs both services before constructing the runner.
+        assert run.telemetry is not None and run.callbacks is not None
+        self.telemetry = run.telemetry
+        self.callbacks = run.callbacks
         self.run = run
         self.inputs = inputs
         self.plan = plan
@@ -59,7 +63,7 @@ class TaskFlowRunner:
             name=self.inputs.config.name,
             bundle=self.plan.bundle_name,
         )
-        run.telemetry.on_run_start([item.task.name for item in tasks], spec.controller)
+        self.telemetry.on_run_start([item.task.name for item in tasks], spec.controller)
         for entry in self.plan.pretasks:
             self.cancel.check()
             await run_pretask(
@@ -298,7 +302,7 @@ class TaskFlowRunner:
     async def _native(self, item: PreparedTask) -> TaskRunResult:
         async def submit():
             self.cancel.check()
-            self.run.telemetry.prepare_task(item.entry, item.options, item.task.name)
+            self.telemetry.prepare_task(item.entry, item.options, item.task.name)
             try:
                 return await self.run.pools.submit(
                     self.native,
@@ -307,7 +311,7 @@ class TaskFlowRunner:
                     self.cancel.requested,
                 )
             finally:
-                self.run.callbacks.drain()
+                self.callbacks.drain()
 
         result = await submit()
         if (

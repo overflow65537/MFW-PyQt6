@@ -11,7 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QSplitter
 
 _ANCHORS = {
-    "home": "title_label subtitle_label version_label _hero_card release actions.start_button",
+    "home": "title_label subtitle_label version_label _hero_card release",
     "tasks": (
         "main_splitter config_selection.task_list config_selection.add_button "
         "config_selection.delete_button task_info.task_list task_info.add_button "
@@ -41,6 +41,9 @@ def geometry(window, page, dialog=None):
         if getattr(window.pages, key, None) is page:
             widgets.update((p, attrgetter(p)(page)) for p in paths.split())
             break
+    if page is window.pages.home:
+        # Preserve the snapshot key across the rename of the action layout.
+        widgets["actions.start_button"] = page.action_layout.start_button
     if page is window.pages.tasks:
         rows = page.task_info.task_list
         row = rows._task_widgets["T0"]
@@ -221,7 +224,7 @@ async def measure_interaction(window, rows, select):
 
         probe = PaintSample(rows.viewport(), showing_target)
         assert select("A")
-        result = {"switch_request": probe.elapsed()}
+        result: dict[str, float | None] = {"switch_request": probe.elapsed()}
         await asyncio.sleep(0)
         while True:
             visible = [

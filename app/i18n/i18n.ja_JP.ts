@@ -5182,12 +5182,6 @@ Please check for updates first, or visit the GitHub releases page.</source>
             <translation>アップデータの起動に失敗しました: {}</translation>
         </message>
         <message>
-            <location filename="../view/setting_interface/setting_interface.py" line="3059" />
-            <location filename="../view/setting_interface/setting_interface.py" line="3204" />
-            <source>Updater not found: {}. Please ensure the MFWUpdater folder exists in the installation directory.</source>
-            <translation>アップデータが見つかりません: {}。インストールディレクトリに MFWUpdater フォルダがあることを確認してください。</translation>
-        </message>
-        <message>
             <location filename="../view/setting_interface/setting_interface.py" line="3086" />
             <source>Access denied while preparing the updater: {}. Please check file permissions or run as administrator.</source>
             <translation>アップデータの準備中にアクセスが拒否されました: {}。ファイル権限を確認するか、管理者として実行してください。</translation>

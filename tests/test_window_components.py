@@ -13,15 +13,20 @@ from app.view.main_window.navigation import WindowNavigation
 from app.view.main_window.tray import WindowTray
 
 
+class _Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.stackedWidget = QStackedWidget(self)
+        self.navigationInterface = Mock()
+
+    def addSubInterface(self, page, *_args, **_kwargs):
+        return self.stackedWidget.addWidget(page)
+
+
 @pytest.fixture
 def shell():
     app = QApplication.instance() or QApplication([])
-    window = QWidget()
-    window.stackedWidget = QStackedWidget(window)
-    window.navigationInterface = Mock()
-    window.addSubInterface = lambda page, *_args, **_kwargs: (
-        window.stackedWidget.addWidget(page)
-    )
+    window = _Window()
     yield window
     window.deleteLater()
     QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
@@ -74,7 +79,7 @@ def test_geometry_restore_and_reject_off_screen(shell):
     shell.resize(320, 240)
     area = QApplication.primaryScreen().availableGeometry()
     rect = QRect(area.x() + 5, area.y() + 7, 260, 210)
-    saved = ",".join(map(str, rect.getRect()))
+    saved = f"{rect.x()},{rect.y()},{rect.width()},{rect.height()}"
     with (
         patch.object(
             cfg, "get", side_effect=[True, saved, True, True, "999999,999999,20,20"]
@@ -129,6 +134,7 @@ def test_extreme_wallpaper_protects_text_but_preserves_source_and_opacity(
         low, high = sorted((luminance(QColor(TEXT[dark])), luminance(pixel)))
         assert (high + 0.05) / (low + 0.05) >= 4.5
         assert bg.opacity.opacity() == 1
+        assert bg.original is not None
         assert bg.original.toImage().pixelColor(30, 30) == original
         bg.set_opacity(10)
         assert bg.label.shade is None and bg.opacity.opacity() == 0.1

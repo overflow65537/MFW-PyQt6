@@ -94,6 +94,7 @@ def test_failed_cleanup_still_reaps_agent_and_finishes_reader(monkeypatch, failu
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
     )
+    assert proc.stdout is not None
     reader = threading.Thread(target=proc.stdout.read, daemon=True)
     reader.start()
     group._children.append(agents._Child(1, client, proc, reader, job))

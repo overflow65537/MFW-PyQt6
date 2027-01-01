@@ -76,7 +76,7 @@ class WindowTray(QObject):
             self.window.activateWindow()
 
     def notify(self, message):
-        if not self._ensure():
+        if not self._ensure() or self.icon is None:
             return False
         self.icon.showMessage(
             self.window.windowTitle() or "MFW",
@@ -91,6 +91,7 @@ class WindowTray(QObject):
             self.icon.hide()
             self.icon.deleteLater()
             self.icon = None
+        if self._menu is not None:
             self._menu.deleteLater()
             self._menu = None
 

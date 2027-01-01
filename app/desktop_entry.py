@@ -43,6 +43,8 @@ def _create_gui(qt_args: list[str]) -> QApplication:
         app = QApplication([sys.argv[0], *qt_args])
         app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
         apply_theme_from_config()
+    if not isinstance(app, QApplication):
+        raise RuntimeError("Desktop mode requires a QApplication")
     return app
 
 

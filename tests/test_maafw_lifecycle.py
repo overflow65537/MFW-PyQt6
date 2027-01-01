@@ -5,11 +5,15 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from maa.controller import Controller
+
 from app.core.runner.maafw import MaaFW
 
 
 class _Pending:
     def __init__(self, *, succeeded: bool = True, on_wait=None):
+        self.done = False
+        self.status = SimpleNamespace(cancelled=False, succeeded=succeeded)
         self.succeeded = succeeded
         self._on_wait = on_wait
 
@@ -19,26 +23,12 @@ class _Pending:
         return self
 
 
-class _Controller:
-    def __init__(
-        self, *, connected: bool = True, inactive_error: Exception | None = None
-    ):
-        self._connected = connected
-        self._inactive_error = inactive_error
-        self.sinks = []
-        self.inactive_calls = 0
-
-    def add_sink(self, sink):
-        self.sinks.append(sink)
-
-    def post_connection(self):
-        return _Pending(succeeded=self._connected)
-
-    def post_inactive(self):
-        self.inactive_calls += 1
-        if self._inactive_error is not None:
-            raise self._inactive_error
-        return _Pending()
+def _controller(*, connected: bool = True, inactive_error: Exception | None = None):
+    controller = Mock(spec=Controller)
+    controller.post_connection.return_value = _Pending(succeeded=connected)
+    controller.post_inactive.return_value = _Pending()
+    controller.post_inactive.side_effect = inactive_error
+    return controller
 
 
 class MaaFWLifecycleTests(unittest.TestCase):
@@ -48,63 +38,63 @@ class MaaFWLifecycleTests(unittest.TestCase):
 
     def test_failed_connection_is_not_published(self):
         runtime = self._make_runtime()
-        controller = _Controller(connected=False)
+        controller = _controller(connected=False)
 
         self.assertFalse(runtime._connect_controller(controller, "failed"))
 
         self.assertIsNone(runtime.controller)
-        self.assertEqual(1, controller.inactive_calls)
+        controller.post_inactive.assert_called_once_with()
 
     def test_successful_connection_is_published(self):
         runtime = self._make_runtime()
-        controller = _Controller()
+        controller = _controller()
 
         self.assertTrue(runtime._connect_controller(controller, "failed"))
 
         self.assertIs(controller, runtime.controller)
-        self.assertEqual(0, controller.inactive_calls)
+        controller.post_inactive.assert_not_called()
 
     def test_successful_connection_replaces_and_deactivates_previous_controller(self):
         runtime = self._make_runtime()
-        previous = _Controller()
-        controller = _Controller()
+        previous = _controller()
+        controller = _controller()
         runtime.controller = previous
 
         self.assertTrue(runtime._connect_controller(controller, "failed"))
 
         self.assertIs(controller, runtime.controller)
-        self.assertEqual(1, previous.inactive_calls)
+        previous.post_inactive.assert_called_once_with()
 
     def test_failed_previous_deactivation_keeps_previous_controller(self):
         runtime = self._make_runtime()
-        previous = _Controller(inactive_error=RuntimeError("inactive failed"))
-        controller = _Controller()
+        previous = _controller(inactive_error=RuntimeError("inactive failed"))
+        controller = _controller()
         runtime.controller = previous
 
         self.assertFalse(runtime._connect_controller(controller, "failed"))
 
         self.assertIs(previous, runtime.controller)
-        self.assertEqual(1, previous.inactive_calls)
-        self.assertEqual(1, controller.inactive_calls)
+        previous.post_inactive.assert_called_once_with()
+        controller.post_inactive.assert_called_once_with()
 
     def test_deactivate_controller_clears_current_controller(self):
         runtime = self._make_runtime()
-        controller = _Controller()
+        controller = _controller()
         runtime.controller = controller
 
         runtime.deactivate_controller()
 
         self.assertIsNone(runtime.controller)
-        self.assertEqual(1, controller.inactive_calls)
+        controller.post_inactive.assert_called_once_with()
 
     def test_release_attempts_all_cleanup_after_sink_and_agent_failures(self):
         fw = MaaFW()
         tasker = fw.tasker = Mock(running=False)
-        fw._task_sinks = (1, 2, object(), object())
+        fw._task_sinks = (1, 2, Mock(), Mock())
         tasker.remove_context_sink.side_effect = RuntimeError("context")
         fw.agents = Mock()
         fw.agents.close.side_effect = RuntimeError("agent")
-        controller = fw.controller = _Controller()
+        controller = fw.controller = _controller()
         resource = fw.resource = Mock()
         fw._load_sink = 3
         resource.remove_sink.side_effect = RuntimeError("resource")
@@ -114,7 +104,7 @@ class MaaFWLifecycleTests(unittest.TestCase):
         tasker.remove_sink.assert_called_once_with(2)
         fw.agents.close.assert_called_once()
         resource.clear.assert_called_once()
-        self.assertEqual(1, controller.inactive_calls)
+        controller.post_inactive.assert_called_once_with()
         self.assertIsNone(fw._task_sinks)
         self.assertIsNone(fw.tasker)
         self.assertIsNone(fw.resource)
@@ -124,7 +114,7 @@ class MaaFWLifecycleTests(unittest.TestCase):
         fw = MaaFW()
         fw.resource = Mock()
         fw.resource.clear.return_value = False
-        controller = fw.controller = _Controller()
+        controller = fw.controller = _controller()
         with self.assertRaises(ExceptionGroup):
             fw.release(keep_controller=True)
         self.assertIs(controller, fw.controller)
@@ -147,7 +137,6 @@ class MaaFWLifecycleTests(unittest.TestCase):
         stopped = threading.Event()
         tasker = fw.tasker = Mock(running=False)
         job = _Pending(on_wait=lambda: (posted.set(), allow_wait.wait(5)))
-        job.done = False
         job.status = SimpleNamespace(cancelled=True, succeeded=False)
         tasker.post_task.return_value = job
         tasker.post_stop.return_value = _Pending(on_wait=stopped.set)
@@ -182,7 +171,6 @@ class MaaFWLifecycleTests(unittest.TestCase):
         tasker = fw.tasker = Mock(running=False)
         job = _Pending(on_wait=lambda: stopped.wait(4))
         job.status = SimpleNamespace(cancelled=True)
-        job.done = False
 
         def submit(*args):
             entering.set()
@@ -209,7 +197,6 @@ class MaaFWLifecycleTests(unittest.TestCase):
         contexts = []
         tasker.add_context_sink.side_effect = contexts.append
         job = _Pending()
-        job.status = SimpleNamespace(cancelled=False, succeeded=True)
         tasker.post_task.return_value = job
         self.assertEqual("succeeded", fw.run_task("one"))
         job._on_wait = lambda: contexts[0].on_raw_notification(
@@ -235,7 +222,6 @@ class MaaFWLifecycleTests(unittest.TestCase):
         tasker = fw.tasker = Mock(running=False)
         resource = fw.resource = Mock()
         job = _Pending(on_wait=lambda: (posted.set(), ready.wait(6)))
-        job.done = False
         job.status = SimpleNamespace(cancelled=True)
         tasker.post_task.return_value = job
 

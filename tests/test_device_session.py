@@ -178,9 +178,9 @@ class DeviceSessionTests(unittest.IsolatedAsyncioTestCase):
         self.native.screencap_test.assert_not_called()
         with self.assertRaisesRegex(CoreError, "INCOMPATIBLE_DEVICE"):
             await self.device.subscribe(spec(display_short_side=32))
-        self.assertTrue(
-            (await self.device.snapshot()).startswith(bytes([137, 80, 78, 71]))
-        )
+        snapshot = await self.device.snapshot()
+        assert snapshot is not None
+        self.assertTrue(snapshot.startswith(bytes([137, 80, 78, 71])))
         await self.device.release_run()
         self.assertIsNone(await self.device.snapshot())
         self.native.screencap_test.assert_called_once()
@@ -272,7 +272,9 @@ class DeviceSessionTests(unittest.IsolatedAsyncioTestCase):
             release.set()
         with self.assertRaises(asyncio.CancelledError) as raised:
             await task
-        self.assertEqual(raised.exception.__cause__.code, "EMPTY_FRAME")
+        cause = raised.exception.__cause__
+        assert isinstance(cause, CoreError)
+        self.assertEqual(cause.code, "EMPTY_FRAME")
         self.native.deactivate_controller.assert_called_once()
 
     async def test_disconnect_ends_subscriptions_without_stopping_a_run(self):

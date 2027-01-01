@@ -299,6 +299,7 @@ class TaskFlowRuntimeSnapshotTests(CoreCase):
         child = psutil.Process(int(marker.read_text()))
         try:
             result = await asyncio.wait_for(self.core.stop(), 3)
+            assert result is not None
             self.assertEqual(Outcome.CANCELLED, result.outcome)
             self.assertIs(await task, result)
             with self.repo.execution("A"):

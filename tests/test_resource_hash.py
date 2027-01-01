@@ -23,7 +23,8 @@ def test_resolve_resource_path_strips_project_dir(tmp_path: Path):
 
 def test_resolve_resource_path_returns_none_for_missing(tmp_path: Path):
     assert resolve_resource_path(tmp_path, "missing") is not None
-    assert not resolve_resource_path(tmp_path, "missing").exists()
+    missing = resolve_resource_path(tmp_path, "missing")
+    assert missing is not None and not missing.exists()
 
 
 class _FakeWaitResult:
@@ -186,7 +187,7 @@ def test_sync_interface_after_hotfix_writes_hash(tmp_path: Path):
 def test_hotfix_requires_each_declared_resource(tmp_path, failure):
     class RejectSecondLayer(_FakeResource):
         def post_bundle(self, path):
-            if path.name == "overlay":
+            if Path(path).name == "overlay":
                 if failure == "exception":
                     raise LookupError("native loader")
                 return MagicMock(wait=lambda: _FakeWaitResult(False))
@@ -238,7 +239,7 @@ def test_hotfix_hash_is_optional_after_successful_load(tmp_path, failure):
 def test_controller_overlays_are_isolated_and_excluded_from_primary_hash(tmp_path):
     class Layered(_FakeResource):
         def post_bundle(self, path):
-            self._hash += "/" + path.name
+            self._hash += "/" + Path(path).name
             return super().post_bundle(path)
 
     for name in ("base", "lang", "a", "b", "excluded"):

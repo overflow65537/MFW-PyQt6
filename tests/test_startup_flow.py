@@ -267,7 +267,7 @@ def test_dispatcher_finishes_startup_switch_before_run(session, monkeypatch):
         dispatcher.submit_startup(
             IpcRequest(IpcCommand.SWITCH_CONFIG, {"config_id": "B"})
         )
-        dispatcher.attach_window(SimpleNamespace(service_coordinator=s.c))
+        dispatcher.attach_window(Mock(service_coordinator=s.c))
         flow = StartupFlow(s.c, dispatcher)
         flow.schedule(loop, direct=True, config_id="B")
         await asyncio.sleep(0)
@@ -306,6 +306,7 @@ def test_restart_dialog_cancel_stops_timer_and_retains_the_retry(session):
     s.flow.start(intent())
     assert presenter.timer.isActive()
     assert s.flow.prompt.auto_accept
+    assert presenter.dialog is not None
     presenter.dialog.finished.emit(QDialog.DialogCode.Rejected)
     assert not presenter.timer.isActive()
     assert presenter.dialog is None

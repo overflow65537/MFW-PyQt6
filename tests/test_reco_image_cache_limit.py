@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import call, patch
 
 from maa.tasker import Tasker
+from qfluentwidgets import RangeValidator
 
 from app.common.config import cfg
 from app.core.runner.maafw import apply_reco_image_cache_limit
@@ -17,6 +18,7 @@ class RecoImageCacheLimitTests(unittest.TestCase):
         self.assertEqual("Task", item.group)
         self.assertEqual("reco_image_cache_limit_mb", item.name)
         self.assertEqual(0, item.defaultValue)
+        assert isinstance(item.validator, RangeValidator)
         self.assertEqual(0, item.validator.min)
         self.assertEqual(4096, item.validator.max)
 

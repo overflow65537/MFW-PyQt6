@@ -221,6 +221,8 @@ def test_second_cli_busy_different_configuration_continues_and_stop_releases(
         **kwargs,
     ) as running:
         try:
+            assert running.stdout is not None
+            assert running.stderr is not None
             for line in running.stdout:
                 if json.loads(line).get("kind") == "task_started":
                     break
