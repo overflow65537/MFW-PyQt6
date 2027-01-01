@@ -208,9 +208,10 @@ class MonitorControls(QObject):
         self._detach()
         self.current = _Binding(self)
         self.cleared.emit()
-        if roi := self.monitor.latest_roi:
+        monitor = self.current.state
+        if roi := monitor.latest_roi:
             self.roi_changed.emit(roi)
-        image = self.monitor.latest_frame
+        image = monitor.latest_frame
         if image is not None:
             self.image_changed.emit(image)
         self.changed.emit()
@@ -238,7 +239,7 @@ class MonitorControls(QObject):
             self.current.start(auto=False)
 
     def click(self, frame, x, y):
-        if frame is not None and frame is self.frame and not self.busy:
+        if self.current and frame is not None and frame is self.frame and not self.busy:
             self.track(self.current.click(frame, x, y))
 
     def _detach(self):

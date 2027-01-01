@@ -197,7 +197,8 @@ class MainWindow(MSFluentWindow):
         self.setAcceptDrops(True)
         self.show()
         self.background = WindowBackground(self)
-        self.appearance.after_show()
+        if self.appearance is not None:
+            self.appearance.after_show()
 
     def _dropped_update_archive_path(self, event) -> Path | None:
         """从拖放事件中取出第一个可读的本地更新压缩包路径。"""
@@ -312,24 +313,27 @@ class MainWindow(MSFluentWindow):
         remember_geometry(self)
 
     def prepare_exit(self):
-        self.exit_flow.prepare()
+        if self.exit_flow is not None:
+            self.exit_flow.prepare()
 
     def request_exit(self):
         """IPC, post-action and installer exit without an interactive draft prompt."""
-        self.exit_flow.request()
+        if self.exit_flow is not None:
+            self.exit_flow.request()
 
     async def finish_shutdown(self):
-        await self.exit_flow.finish()
+        if self.exit_flow is not None:
+            await self.exit_flow.finish()
 
-    def closeEvent(self, event):
+    def closeEvent(self, e):
         if self.exit_flow is None or not self.exit_flow.completed:
-            event.ignore()
+            e.ignore()
             if self.exit_flow:
                 self.exit_flow.user_close()
             return
         self.exit_flow.overlay.end()
-        event.accept()
-        super().closeEvent(event)
+        e.accept()
+        super().closeEvent(e)
 
     def _onThemeChangedFinished(self):
         super()._onThemeChangedFinished()

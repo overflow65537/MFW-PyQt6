@@ -57,7 +57,7 @@ def _exercise_window():
     root = Path.cwd()
     import qasync
     from core_case import fake_native, write_case
-    from PySide6.QtGui import QPalette
+    from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
     from qfluentwidgets import Theme, setTheme
 
@@ -72,9 +72,11 @@ def _exercise_window():
         key: {"name": f"project {key}", "github": f"https://github.com/test/{key}"}
         for key in "AB"
     }
+    repo = None
     for key, identity in identities.items():
         repo = write_case(root, key, trusted=False, interface=identity)
     acknowledge_resource_run(identities["A"], root)
+    assert repo is not None
     entry = repo.load_main_config()
     entry["curr_config_id"] = "B" if "startup" in sys.argv else "A"
     repo.save_main_config(entry)
@@ -118,6 +120,7 @@ def _exercise_window():
     from app.core.item import TaskItem
     from app.desktop.contracts import UpdateSource
     from app.view.main_window.assembly import create_window, dispose_window
+    from app.view.task_interface.components.list_item import TaskListItem
     from app.view.task_interface.components.list_widget import TaskDragListWidget
     from app.view.task_interface.components.logoutput_widget import LogoutputWidget
     from app.view.task_interface.components.monitor_widget import MonitorWidget
@@ -212,6 +215,7 @@ def _exercise_window():
                 w.close()
                 return
             rows = w.findChild(TaskDragListWidget)
+            assert rows is not None
             await wait_for(
                 lambda: rows.count() and not rows._loading_tasks, "task list"
             )
@@ -223,19 +227,26 @@ def _exercise_window():
             # The fallback cover stays dark even when the application goes light.
             dashboard = w.pages.home
             dashboard._apply_hero_palette(None)
+            assert w.appearance is not None
             w.appearance.set_mica(False)
             for theme in (Theme.DARK, Theme.LIGHT):
                 setTheme(theme)
-                assert (w.backgroundColor.lightness() < 128) == (theme == Theme.DARK)
+                background = w.backgroundColor
+                assert isinstance(background, QColor)
+                assert (background.lightness() < 128) == (theme == Theme.DARK)
                 await asyncio.sleep(0)
                 title = dashboard.title_label
                 ink = title.palette().color(QPalette.ColorRole.WindowText)
                 assert ink.lightness() > 200
-                summary = rows.itemWidget(rows.item(0)).option_label
+                first = rows.itemWidget(rows.item(0))
+                assert isinstance(first, TaskListItem)
+                summary = first.option_label
                 assert summary.font().pixelSize() == 11  # fits its 12 px row
             rows.setCurrentRow(rows.count() - 1)
             selected = rows.currentItem()
-            current_id = rows.itemWidget(selected).task.item_id
+            selected_widget = rows.itemWidget(selected)
+            assert isinstance(selected_widget, TaskListItem)
+            current_id = selected_widget.task.item_id
             assert c.options.current_task_id == current_id
             assert c.tasks.insert(c.tasks.target, [TaskItem("Daily", "extra", False, {})])
             await wait_for(lambda: "extra" in rows._task_widgets, "task inserted")
@@ -270,8 +281,10 @@ def _exercise_window():
             )
             monitor = w.pages.monitor
             mini = w.findChild(MonitorWidget)
+            assert mini is not None
             assert not monitor.preview_label.pixmap().isNull()
-            assert not mini.preview_label.pixmap().isNull()
+            preview = mini.preview_label.pixmap()
+            assert preview is not None and not preview.isNull()
             print("A PREVIEW OK", flush=True)
             if mode:
                 assert c.runtime.is_running
@@ -291,7 +304,8 @@ def _exercise_window():
             assert not any(card.isEnabled() for card in modes)
             assert monitor.monitor_state is c.runtime.monitor
             assert monitor.preview_label.pixmap().isNull()
-            assert mini.preview_label.pixmap().isNull()
+            preview = mini.preview_label.pixmap()
+            assert preview is not None and preview.isNull()
             assert monitor._status_badge.text() == monitor.tr("Idle")
             settings_page = w.pages.settings.header
             await wait_for(
@@ -303,7 +317,9 @@ def _exercise_window():
             )
             # An existing bundle has no root Interface to move on startup.
             assert not c.migration.embedded
-            assert Path(c.interface_path).parent == Path(c.configs.get_current_bundle()["path"]).resolve()
+            bundle_path = c.configs.get_current_bundle()["path"]
+            assert c.interface_path is not None and bundle_path is not None
+            assert Path(c.interface_path).parent == Path(bundle_path).resolve()
             # A late check from A must not label B or save its changelog under B.
             finish_check.set()
             await wait_for(lambda: not c.updates.active, "A check drained")
@@ -325,6 +341,7 @@ def _exercise_window():
             )
             row = rows._task_widgets["T"]
             logs = w.findChild(LogoutputWidget)
+            assert logs is not None
             assert c.runtime.logs.entries[0].task_id is None
             assert logs._log_items[0]._data.task_name == logs.tr("System")
             assert not row.checkbox.isEnabled()
@@ -364,7 +381,9 @@ def _exercise_window():
 
             await wait_for(dialog, "B dialog")
             print("B DIALOG WHILE A VISIBLE", flush=True)
-            dialog().yesButton.click()
+            prompt = dialog()
+            assert prompt is not None
+            prompt.yesButton.click()
             await wait_for(b[1].is_set, "B task")
             assert c.runtime.config_id == "A"
             assert is_resource_run_acknowledged(identities["B"], root)
@@ -403,7 +422,8 @@ def _exercise_window():
             rows.deselect_all()
             assert rows._bulk_toggle_queue
             assert monitor.preview_label.pixmap().isNull()
-            assert mini.preview_label.pixmap().isNull()
+            preview = mini.preview_label.pixmap()
+            assert preview is not None and preview.isNull()
             assert c.select_config("A")
             assert not rows._bulk_toggle_queue
             await asyncio.sleep(0.25)
@@ -420,10 +440,13 @@ def _exercise_window():
             assert all(card.isEnabled() for card in modes)
             assert task_page.option_panel.option_stack.isEnabled()
             assert start.text() == task_page.tr("Start") and start.isEnabled()
+            b_result = c.get_runtime_context("B").last_result
+            a_result = c.get_runtime_context("A").last_result
+            assert a_result is not None and b_result is not None
             print(
                 "GUI RUNS OK",
-                c.get_runtime_context("B").last_result.outcome,
-                c.get_runtime_context("A").last_result.outcome,
+                b_result.outcome,
+                a_result.outcome,
                 flush=True,
             )
             success = True
@@ -487,6 +510,7 @@ def _exercise_window():
                 loop.run_until_complete(asyncio.gather(*remain, return_exceptions=True))
         from shiboken6 import isValid
 
+        assert w.exit_flow is not None
         completed = w.exit_flow.completed
         pages = [w.pages.tasks, w.pages.schedule, w.pages.monitor, w.pages.home, w.pages.settings]
         if mode == "developer":

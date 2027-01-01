@@ -6,10 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
+from typing import cast
 from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
-from PySide6.QtCore import QT_TRANSLATE_NOOP, QCoreApplication
+from PySide6 import QtCore
+from PySide6.QtCore import QCoreApplication
 from qfluentwidgets import ConfigItem
 
 from app.common.config import cfg
@@ -41,6 +43,9 @@ class Channel:
     images: bool
     token_required: bool
 
+
+# PySide's stub returns object. The Qt marker returns the source text unchanged.
+QT_TRANSLATE_NOOP = cast(Callable[[str, str], str], QtCore.QT_TRANSLATE_NOOP)
 
 # Keep source strings visible to lupdate, resolving them only after Qt installs
 # the translator. Every channel has exactly one encrypted field, named "token".
@@ -334,6 +339,8 @@ def _validate(channel: Channel, values: Values) -> Code:
             if key != "token" or channel.token_required:
                 return Code.PARAM_EMPTY
             continue
+        if not isinstance(value, str):
+            return Code.PARAM_INVALID
         if key == "url":
             try:
                 url = urlsplit(value)
@@ -420,12 +427,14 @@ def save_values(changes: dict) -> None:
 
 
 def save_channel(target: Destination, enabled: bool, previous_token: str | None):
-    changes = {target.channel.status: enabled}
+    changes: dict[ConfigItem, str | bool] = {target.channel.status: enabled}
     for f in target.channel.fields:
         value = target.values[f.key]
         if f.key == "token":
             if value == previous_token or (previous_token is None and not value):
                 continue
+            if value and not isinstance(value, str):
+                raise TypeError("Expected a text token")
             value = crypto_manager.encrypt_text(value) if value else ""
         changes[f.item] = value
     save_values(changes)

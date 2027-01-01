@@ -242,7 +242,7 @@ class RuntimeContext(QObject):
             self._run_id = event.run_id
             if self._clear:
                 self.events.log_clear_requested.emit()
-            if not self._accepted.done():
+            if self._accepted is not None and not self._accepted.done():
                 self._accepted.set_result(StartResult(self.config_id, True))
             self._holiday = asyncio.create_task(
                 emit_holiday_startup_logs(self._log, lambda title: self.events.display.emit("title", title))
@@ -271,7 +271,7 @@ class RuntimeContext(QObject):
                     self._status(task_id, "waiting")
         elif event.kind == "task_started":
             self.current_task = event.task_id
-            self.current_task_name = self.inputs.task_labels.get(event.task_id) or data.get(
+            self.current_task_name = self.inputs.task_labels.get(event.task_id or "") or data.get(
                 "name"
             )
             self._status(event.task_id, "running")
@@ -401,6 +401,8 @@ class RuntimeContext(QObject):
         return await asyncio.shield(accepted)
 
     async def _drive(self, mode):
+        accepted = self._accepted
+        assert accepted is not None
         failed = False
         follow_up = None
         try:
@@ -427,8 +429,8 @@ class RuntimeContext(QObject):
                     else result.code
                 )
                 self._warning(message)
-                if not self._accepted.done():
-                    self._accepted.set_result(
+                if not accepted.done():
+                    accepted.set_result(
                         StartResult(self.config_id, False, result.code, notified=True)
                     )
                 return
@@ -470,8 +472,8 @@ class RuntimeContext(QObject):
             self._log("ERROR", f"{self.config_id} · {type(exc).__name__}")
         finally:
             self.current_task = self.current_task_name = None
-            if not self._accepted.done():
-                self._accepted.set_result(
+            if not accepted.done():
+                accepted.set_result(
                     StartResult(self.config_id, False, "failed" if failed else "cancelled",
                                 notified=not failed)
                 )

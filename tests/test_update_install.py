@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from update_http import OfflineHttp, github, mirror, package, response
+from update_http import OfflineHttp, github, mirror, package, response, require_pending_update
 
 from app.core.config.locks import bundle_lock
 from app.update import hotfix
@@ -82,7 +82,7 @@ def assert_installed(request):
     assert (bundle / "res/pipeline/new").read_bytes() == b"new"
     assert not (bundle / "res/pipeline/old").exists()
     assert not (bundle / "ignore").exists()
-    assert pending_update().metadata["version"] == "v0"
+    assert require_pending_update().metadata["version"] == "v0"
 
 
 @pytest.mark.parametrize(
@@ -136,6 +136,7 @@ def test_actual_tar_bundle(operation, source):
     http.replies.append(data)
     result = update(request)
     assert result.outcome == UpdateOutcome.APPLIED
+    assert result.origin is not None
     assert result.origin.value == source
     assert_installed(request)
 
@@ -204,7 +205,7 @@ def test_project_git_source_requires_a_matched_flag(operation, flag_source):
         assert_installed(request)
     else:
         assert result.outcome == UpdateOutcome.RESTART
-        assert pending_update().metadata["mode"] == "full"
+        assert require_pending_update().metadata["mode"] == "full"
     if flag_source == "reset":
         assert http.hosts == ["api.github.com", "github.com"]
     else:
@@ -319,8 +320,9 @@ def test_seven_zip_handoff_preserves_input_and_stages_only_the_archive(operation
         )
     )
     assert result.outcome == UpdateOutcome.RESTART
-    assert pending_update().package.name == "update.7z"
-    assert pending_update().package.read_bytes() == archive
+    pending = require_pending_update()
+    assert pending.package.name == "update.7z"
+    assert pending.package.read_bytes() == archive
     assert source.read_bytes() == payload
     assert not http.calls and not list(Path("update/staging").iterdir())
 
@@ -353,7 +355,7 @@ def test_recovery_directory_is_exposed_if_both_renames_fail(
     operation, local, monkeypatch
 ):
     request, http = operation
-    original = pending_update().package.read_bytes()
+    original = require_pending_update().package.read_bytes()
     data = package()
     if local:
         source = Path("local.zip")
@@ -379,6 +381,7 @@ def test_recovery_directory_is_exposed_if_both_renames_fail(
         context.setattr(Path, "rename", fail)
         result = update(request)
     assert result.outcome == UpdateOutcome.FAILED
+    assert result.recovery is not None
     assert (result.recovery / "update.zip").read_bytes() == original
-    assert pending_update().package.read_bytes() == original
+    assert require_pending_update().package.read_bytes() == original
     assert "api.github.com" not in http.hosts

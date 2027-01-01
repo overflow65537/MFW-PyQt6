@@ -34,7 +34,8 @@ class MultiInstanceSettingTests(unittest.TestCase):
 
     def test_rejected_switch_restores_current_list_selection(self):
         select_current = Mock()
-        harness = SimpleNamespace(
+        harness = Mock(
+            spec=ConfigListWidget,
             _permissions=None,
             configs=ConfigListViewModel(
                 SimpleNamespace(current_config_id="config-a"),
@@ -54,7 +55,8 @@ class MultiInstanceSettingTests(unittest.TestCase):
     def test_locked_list_ignores_user_selection_and_restores_current(self):
         select_config = Mock()
         select_current = Mock()
-        harness = SimpleNamespace(
+        harness = Mock(
+            spec=ConfigListWidget,
             _permissions=derive_run_controls(
                 RuntimeSnapshot(
                     "config-a", RuntimeState.RUNNING, frozenset({"config-a"})

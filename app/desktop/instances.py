@@ -36,7 +36,7 @@ class InstanceManager:
         self._signals = view_signals
         self._contexts: dict[str, RuntimeContext] = {}
         self._dialog = asyncio.Lock()
-        self.prompt = None
+        self.prompt: Callable[[dict], Callable[[], None] | None] | None = None
         self._request: tuple[Interaction, asyncio.Future] | None = None
         self._awake: set[str] = set()
         self._stopping = 0

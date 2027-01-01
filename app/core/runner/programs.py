@@ -42,14 +42,14 @@ def _execute(argv, cwd, stop: Event, *, wait=True, capture=False):
     with ExitStack() as stack:
         # A launcher can leave descendants holding its stdout handles. Waiting on
         # the direct child and reading files avoids an unbounded wait for pipe EOF.
-        out = stack.enter_context(TemporaryFile()) if capture else subprocess.DEVNULL
-        err = stack.enter_context(TemporaryFile()) if capture else subprocess.DEVNULL
+        out = stack.enter_context(TemporaryFile()) if capture else None
+        err = stack.enter_context(TemporaryFile()) if capture else None
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=err,
+            stdout=out if out is not None else subprocess.DEVNULL,
+            stderr=err if err is not None else subprocess.DEVNULL,
             close_fds=True,
         )
         if not wait:
@@ -60,7 +60,7 @@ def _execute(argv, cwd, stop: Event, *, wait=True, capture=False):
                     code = proc.wait(timeout=0.2)
                 except subprocess.TimeoutExpired:
                     continue
-                if not capture:
+                if out is None or err is None:
                     return code, b"", b""
                 out.seek(0)
                 err.seek(0)

@@ -280,8 +280,8 @@ class _TaskServiceStub(TaskService):
         self.interface = interface
         self.saved: list[TaskItem] = []
 
-    def update_task(self, task):
-        self.saved.append(task)
+    def update_task(self, task_data):
+        self.saved.append(task_data)
         return True
 
 

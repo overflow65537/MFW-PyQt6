@@ -98,17 +98,21 @@ def _has_non_default_legacy_fields(raw: dict[str, Any]) -> bool:
     return trigger != _LEGACY_DEFAULT_TRIGGER
 
 
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def build_legacy_condition(raw: dict[str, Any]) -> dict[str, Any]:
     """等价于旧版 ``build_condition_from_legacy``，不依赖已删除的 speedrun 包。"""
     mode = _valid_period(raw.get("mode"))
-    run_cfg = raw.get("run") if isinstance(raw.get("run"), dict) else {}
-    trigger = raw.get("trigger") if isinstance(raw.get("trigger"), dict) else {}
-    mode_trigger = trigger.get(mode) if isinstance(trigger.get(mode), dict) else {}
-    weekly = trigger.get("weekly") if isinstance(trigger.get("weekly"), dict) else {}
-    monthly = trigger.get("monthly") if isinstance(trigger.get("monthly"), dict) else {}
+    run_cfg = _as_dict(raw.get("run"))
+    trigger = _as_dict(raw.get("trigger"))
+    mode_trigger = _as_dict(trigger.get(mode))
+    weekly = _as_dict(trigger.get("weekly"))
+    monthly = _as_dict(trigger.get("monthly"))
 
-    weekdays = weekly.get("weekday", [1]) if isinstance(weekly, dict) else [1]
-    days = monthly.get("day", [1]) if isinstance(monthly, dict) else [1]
+    weekdays = weekly.get("weekday", [1])
+    days = monthly.get("day", [1])
     refresh_hour = _normalize_hour_value(mode_trigger.get("hour_start", 0))
     return {
         "type": "run_count",
@@ -136,7 +140,7 @@ def _select_legacy_condition(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _effective_action(raw: dict[str, Any]) -> tuple[str, bool, bool]:
-    action = raw.get("action") if isinstance(raw.get("action"), dict) else {}
+    action = _as_dict(raw.get("action"))
     action_type = str(action.get("type") or "normal_run").lower()
     notify_system = bool(action.get("notify", False))
     notify_external = bool(action.get("external_notify", False))
@@ -236,7 +240,13 @@ def migrate_legacy_config(raw: Any) -> dict[str, Any]:
         weekdays = condition.get("weekdays")
         if not isinstance(weekdays, (list, tuple)):
             weekdays = [weekdays]
-        valid_days = sorted({int(d) % 7 for d in weekdays if str(d).lstrip("-").isdigit() and 1 <= int(d) <= 7})
+        valid_days = sorted(
+            {
+                int(d) % 7
+                for d in weekdays
+                if d is not None and str(d).lstrip("-").isdigit() and 1 <= int(d) <= 7
+            }
+        )
         if valid_days:
             rule["type"] = RULE_WINDOW
             rule["source"] = SOURCE_CRON
@@ -252,7 +262,7 @@ def migrate_legacy_config(raw: Any) -> dict[str, Any]:
             {
                 int(d)
                 for d in days
-                if str(d).lstrip("-").isdigit() and 1 <= int(d) <= 31
+                if d is not None and str(d).lstrip("-").isdigit() and 1 <= int(d) <= 31
             }
         )
         if valid_month_days:

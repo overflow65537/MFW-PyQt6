@@ -127,7 +127,7 @@ def _render_template(
             return replace(obj, True)
         return pattern.sub(lambda match: str(replace(match[0], False)), obj)
 
-    return render(template)
+    return {key: render(value) for key, value in template.items()}
 
 
 def merge_overrides(

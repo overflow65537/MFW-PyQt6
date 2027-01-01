@@ -106,7 +106,7 @@ class ArchiveService(QObject):
         return True
 
     def cancel(self):
-        if self.running:
+        if self._packaging is not None:
             self._packaging.set()
 
     @Slot(object, int, int, str)

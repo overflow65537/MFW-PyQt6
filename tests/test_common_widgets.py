@@ -45,12 +45,14 @@ def test_path_picker_ignores_cancel_and_results_after_rebinding(host):
         field.browse_button.click()
         assert opened.call_count == 1
         first = field.findChild(QFileDialog)
+        assert first is not None
         assert first.nameFilters() == ["Scripts (*.bat)"]
         first.finished.emit(QDialog.DialogCode.Rejected)
         assert not field.text() and not received
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         field.browse_button.click()
         second = field.findChild(QFileDialog)
+        assert second is not None
         with QSignalBlocker(field):
             field.setText("other config")
         second.fileSelected.emit("stale")
@@ -58,6 +60,7 @@ def test_path_picker_ignores_cancel_and_results_after_rebinding(host):
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         field.browse_button.click()
         third = field.findChild(QFileDialog)
+        assert third is not None
         third.fileSelected.emit("picked")
         third.finished.emit(QDialog.DialogCode.Accepted)
         assert received == ["picked"]

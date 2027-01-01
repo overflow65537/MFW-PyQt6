@@ -31,7 +31,10 @@ class PreviewPlaceholder(QWidget):
             self.loading.end()
             self.hide()
             return
-        self.setGeometry(self.parentWidget().rect())
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.setGeometry(parent.rect())
         self.show()
         self.loading.begin(self.feed.loading_since)
 

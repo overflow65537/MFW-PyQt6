@@ -105,7 +105,7 @@ def configure_process(
             _save_draw = save_draw
 
 
-def apply_reco_image_cache_limit(limit_mb: int) -> bool | None:
+def apply_reco_image_cache_limit(limit_mb: int | str) -> bool | None:
     """按配置设置 MaaFw 识别图缓存字节上限，0 用于取消先前的限制。"""
     try:
         limit_mb = int(limit_mb)
@@ -643,16 +643,17 @@ class MaaFW:
             value = value()
         return str(value or "").strip()
 
-    def prepare_tasker(self) -> None:
+    def prepare_tasker(self) -> Tasker:
         with self._lifecycle_lock:
             if self.tasker is not None:
-                return
+                return self.tasker
             if self.resource is None or self.controller is None:
                 raise CoreError("NATIVE_NOT_READY")
             tasker = Tasker()
             if not tasker.bind(self.resource, self.controller) or not tasker.inited:
                 raise CoreError("TASKER_NOT_INITIALIZED")
             self.tasker = tasker
+            return tasker
 
     def start_agents(
         self, entries: tuple[dict, ...], device: DeviceSpec, version: str, language: str
@@ -673,6 +674,7 @@ class MaaFW:
     def _detach_task_sinks(self) -> None:
         if self._task_sinks is None:
             return
+        assert self.tasker is not None
         context_id, sink_id, *_ = self._task_sinks
         try:
             if context_id is not None:
@@ -691,9 +693,8 @@ class MaaFW:
                 return TaskRunResult.CANCELLED
             if not self._returned.is_set():
                 raise CoreError("TASK_BUSY")
-            self.prepare_tasker()
+            tasker = self.prepare_tasker()
             self.agents.check()
-            tasker = self.tasker
             # Per-call sinks also prevent a queued callback from a different job
             # being attributed to this task. Keep them alive through wait().
             token = object()
@@ -752,6 +753,7 @@ class MaaFW:
         self._cancel.set()
         with self._submission:
             if self._job is not None and self._stop_job is None and not self._job.done:
+                assert self.tasker is not None
                 self._stop_job = self.tasker.post_stop()
 
     def wait_stopped(self) -> None:
@@ -810,6 +812,8 @@ class MaaFW:
     def has_cached_image_error(self) -> bool:
         if self.cached_image_failed:
             return True
+        if self.controller is None:
+            return False
         try:
             with screencap_guard():
                 _ = self.controller.cached_image
@@ -822,6 +826,10 @@ class MaaFW:
     def set_display(
         self, short: int | None, long: int | None, raw: bool | None
     ) -> None:
+        if not (short or long or raw):
+            return
+        if self.controller is None:
+            raise CoreError("DEVICE_NOT_CONNECTED")
         if short:
             self.controller.set_screenshot_target_short_side(short)
         if long:

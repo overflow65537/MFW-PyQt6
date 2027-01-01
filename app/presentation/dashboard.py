@@ -47,7 +47,7 @@ class DashboardViewModel(QObject):
     def __init__(self, services, parent=None):
         super().__init__(parent)
         self.services = services
-        self.state = None
+        self.state: DashboardResource
         services.view_signals.config_changed.connect(self.refresh)
         services.updates.completed.connect(self._check)
         self.refresh()

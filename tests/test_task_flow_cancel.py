@@ -44,6 +44,7 @@ class TaskFlowCancellationTests(CoreCase):
                 first, second = await asyncio.gather(self.core.stop(), self.core.stop())
                 self.assertIs(first, second)
                 self.assertIs(await job, first)
+                assert first is not None
                 self.assertEqual(Outcome.CANCELLED, first.outcome)
                 self.assertEqual(raw.value, first.tasks[0].native_outcome)
                 self.assertEqual(Outcome.CANCELLED, first.tasks[0].outcome)
@@ -154,6 +155,7 @@ class TaskFlowCancellationTests(CoreCase):
         waiter = asyncio.create_task(self.core.run())
         await asyncio.sleep(0)
         # Cancel after _execute clears _operation, before the waiter resumes.
+        assert self.core._operation is not None
         self.core._operation.add_done_callback(lambda _: waiter.cancel())
         with self.assertRaises(asyncio.CancelledError):
             await waiter

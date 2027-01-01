@@ -97,6 +97,7 @@ with bundle_lock(Path(sys.argv[1]), update=bool(int(sys.argv[2]))):
         text=True,
     ) as owner:
         try:
+            assert owner.stdout is not None
             assert owner.stdout.readline().strip() == "ready"
             with bundle_lock(tmp_path / "another", update=True):
                 with pytest.raises(ConfigBusy), bundle_lock(alias, update=True):
@@ -136,6 +137,7 @@ def test_execution_ownership_survives_contention_and_recovers(repo, tmp_path, cr
         text=True,
     ) as owner:
         try:
+            assert owner.stdout is not None
             assert owner.stdout.readline().strip() == "ready"
             with repo.execution("B"):
                 with pytest.raises(ConfigBusy):

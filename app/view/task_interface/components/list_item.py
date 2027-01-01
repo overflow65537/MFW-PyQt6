@@ -49,6 +49,7 @@ from app.widget.visual import (
     accent,
     alpha,
     color,
+    set_text_color,
 )
 
 
@@ -74,9 +75,9 @@ class BaseListItem(QWidget):
 
     def _apply_name_color(self):
         if self._interface_allowed:
-            self.name_label.setTextColor(*TEXT)
+            set_text_color(self.name_label, TEXT)
         else:
-            self.name_label.setTextColor(*ERROR)
+            set_text_color(self.name_label, ERROR)
 
     def _init_ui(self):
         # 基础UI布局设置
@@ -236,28 +237,32 @@ class _NewOptionsDot(QWidget):
 
 
 class _ResultIcon(IconWidget):
-    def __init__(self, parent):
+    # Fluent wraps the base constructor in a singledispatchmethod descriptor.
+    def __init__(  # pyright: ignore[reportIncompatibleVariableOverride]
+        self, parent
+    ):
         super().__init__(parent)
         self.setFixedSize(20, 20)
         self.emphasis = Transition(self)
 
-    def present(self, glyph, role, animate):
+    def present(self, glyph: FIF, role, animate):
+        self._glyph = glyph
         self.role = role
         self.setIcon(glyph)
         self.show()
         self.emphasis.to(0, 150, start=float(animate))
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         ink = color(self.role)
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(alpha(ink, 0.09 + 0.18 * self.emphasis.value))
-            if self._icon == FIF.CLOSE:
+            if self._glyph == FIF.CLOSE:
                 painter.drawRoundedRect(self.rect(), 5, 5)
             else:
                 painter.drawEllipse(self.rect())
-            if self._icon == FIF.SKIP_FORWARD:
+            if self._glyph == FIF.SKIP_FORWARD:
                 # Fluent's media glyph contains “30”. A task skip has no duration.
                 painter.setBrush(ink)
                 painter.drawPolygon(
@@ -265,7 +270,7 @@ class _ResultIcon(IconWidget):
                 )
                 painter.drawRoundedRect(QRectF(13, 4.5, 2, 11), 1, 1)
             else:
-                self._icon.render(
+                self._glyph.render(
                     painter, QRectF(self.rect()).adjusted(3, 3, -3, -3), fill=ink.name()
                 )
 
@@ -281,14 +286,14 @@ class TaskListItem(BaseListItem):
         self.target = target
         self._new_options_dot: _NewOptionsDot | None = None
         super().__init__(task, parent)
-        self.render(task)
+        self.apply_row(task)
         self.checkbox.stateChanged.connect(self.on_checkbox_changed)
 
     @property
     def interface_allows(self) -> bool:
         return self.task.allowed
 
-    def render(self, task: TaskRow):
+    def apply_row(self, task: TaskRow):
         previous = self.task
         self.task = self.item = task
         self._interface_allowed = task.allowed
@@ -435,7 +440,7 @@ class TaskListItem(BaseListItem):
         font = label.font()
         font.setPixelSize(11)
         label.setFont(font)
-        label.setTextColor(*SECONDARY)
+        set_text_color(label, SECONDARY)
         # 禁用文本选择，让所有事件（点击、拖动等）直接作用于父组件 ListItem
         label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
 
@@ -637,7 +642,7 @@ class ConfigListItem(BaseListItem):
         super().__init__(config, parent)
         self.set_runtime_state(config.phase)
 
-    def render(self, row: ConfigRow):
+    def apply_row(self, row: ConfigRow):
         self.item = row
         self.name_label.setText(row.name)
         self.set_runtime_state(row.phase)

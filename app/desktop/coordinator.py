@@ -276,8 +276,10 @@ class ServiceCoordinator:
                 return False
             bundles = index.get("bundle") or {}
             bundle = self._normalize_bundle_name(raw.get("bundle"))
-            if bundle not in bundles:
-                bundle = next(iter(bundles), self._interface.get("name", "Default Bundle"))
+            if not bundle or bundle not in bundles:
+                bundle = next(iter(bundles), self._interface.get("name"))
+            if not isinstance(bundle, str) or not bundle:
+                bundle = "Default Bundle"
             config = ConfigItem(
                 name=raw.get("name") or "Default Config",
                 item_id=key,

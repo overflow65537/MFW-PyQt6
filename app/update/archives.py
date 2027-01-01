@@ -124,7 +124,10 @@ def _check_tar(path: Path, incremental: bool, checkpoint: Callable) -> None:
                 if incremental and name.name in ("change.json", "changes.json"):
                     if not info.isfile():
                         raise ValueError("Invalid manifest")
-                    with archive.extractfile(info) as entry:
+                    entry = archive.extractfile(info)
+                    if entry is None:
+                        raise ValueError("Missing manifest data")
+                    with entry:
                         manifests[name] = entry.read()
         # tarfile stops at the tar end blocks. Read the gzip trailer as well.
         while stream.read(1024 * 1024):
@@ -135,10 +138,10 @@ def _check_tar(path: Path, incremental: bool, checkpoint: Callable) -> None:
 
 
 def _check_seven(path: Path, incremental: bool, checkpoint: Callable) -> None:
-    import py7zr
+    from py7zr import SevenZipFile, exceptions
 
     try:
-        with py7zr.SevenZipFile(path, mode="r") as archive:
+        with SevenZipFile(path, mode="r") as archive:
             files = set()
             for item in archive.list():
                 name = _file_name(item.filename, item.is_directory)
@@ -152,9 +155,9 @@ def _check_seven(path: Path, incremental: bool, checkpoint: Callable) -> None:
             if archive.testzip() is not None:
                 raise ValueError("Invalid 7-Zip contents")
     except (
-        py7zr.exceptions.ArchiveError,
-        py7zr.exceptions.PasswordRequired,
-        py7zr.exceptions.AbsolutePathError,
+        exceptions.ArchiveError,
+        exceptions.PasswordRequired,
+        exceptions.AbsolutePathError,
         struct.error,
         KeyError,
         IndexError,

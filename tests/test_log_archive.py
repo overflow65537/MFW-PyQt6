@@ -59,6 +59,7 @@ def request_data(tmp_path):
 def test_real_zip_with_live_snapshot_and_categories(tmp_path, request_data):
     progress = Mock()
     result = package(tmp_path, request_data, Event(), progress)
+    assert result.path is not None
     assert result.path.name.startswith("猫_项目-v1-")
     with ZipFile(result.path) as archive:
         assert archive.read("live/0001_T_One_00_00_01.png") == b"snapshot"
@@ -85,6 +86,7 @@ def test_only_merge_adjacent_frames_with_matching_attribution(tmp_path, request_
     )
     request = replace(request_data, images=images)
     result = package(tmp_path, request, Event(), Mock())
+    assert result.path is not None
     with ZipFile(result.path) as archive:
         assert [name for name in archive.namelist() if name.startswith("live/")] == [
             "live/0001_[0001-0002]_Daily_00_00_01.png",
@@ -118,6 +120,7 @@ def test_archive_resolves_pending_images_and_skips_failed_frames(
         work = pool.submit(package, tmp_path, request, Event(), Mock())
         good.set_result(b"finished")
         result = work.result(timeout=5)
+    assert result.path is not None
     with ZipFile(result.path) as archive:
         entries = [name for name in archive.namelist() if name.startswith("live/")]
         assert entries == ["live/0000_Task_00_00_01.png", "live/0004_Task_00_00_01.png"]
@@ -149,6 +152,7 @@ def test_cancelling_a_preview_leaves_its_image_available_for_export(
         finally:
             pending.set_result(b"late image")
     result = package(tmp_path, request, Event(), Mock())
+    assert result.path is not None
     with ZipFile(result.path) as archive:
         assert archive.read("live/0001_T_One_00_00_01.png") == b"late image"
 
@@ -168,6 +172,7 @@ def test_other_files_do_not_reintroduce_unchecked_or_expired_categories(
         vision_time_range=timedelta(days=1),
     )
     result = package(tmp_path, replace(request_data, options=options), Event(), Mock())
+    assert result.path is not None
     with ZipFile(result.path) as archive:
         assert archive.namelist() == ["agent.bin", "on_error/three.webp"]
 
@@ -187,6 +192,7 @@ def test_log_tail_only_for_uncompressed_active_files_and_skip_unreadable(
     monkeypatch.setattr(Path, "open", locked)
     result = package(tmp_path, request_data, Event(), Mock())
     assert result.skipped == ("clash.log (locked)",)
+    assert result.path is not None
     with ZipFile(result.path) as archive:
         assert archive.read("maafw.log") == b"last"
         assert archive.read("maafw.bak.234.log.gz") == b"maafw.bak.234.log.gz"
@@ -196,6 +202,7 @@ def test_cancel_and_failure_keep_previous_and_unrelated_archives(
     tmp_path, request_data
 ):
     original = package(tmp_path, request_data, Event(), Mock()).path
+    assert original is not None
     unrelated = original.with_name("other.zip")
     with ZipFile(unrelated, "w") as archive:
         archive.writestr("user", "data")
@@ -209,6 +216,7 @@ def test_cancel_and_failure_keep_previous_and_unrelated_archives(
         package(tmp_path, request_data, Event(), Mock())
     assert set(original.parent.iterdir()) == {original, unrelated}
     latest = package(tmp_path, request_data, Event(), Mock()).path
+    assert latest is not None
     assert set(original.parent.iterdir()) == {latest, unrelated}
 
 

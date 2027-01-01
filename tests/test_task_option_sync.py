@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -20,7 +20,7 @@ from app.desktop.facade.task_facade import TaskFacade
 from app.core.item import ConfigItem, TaskItem
 from app.desktop.signals import EditorSignals, ViewSignalBus, RuntimeSignals
 from app.core.config.repository import JsonConfigRepository
-from app.desktop.coordinator import open_editor_services
+from app.desktop.coordinator import ServiceCoordinator, open_editor_services
 from app.desktop.option_service import OptionService
 from app.desktop.task_service import TaskService
 from app.core.utils.pipeline_helper import get_pipeline_override_from_task_option
@@ -30,6 +30,12 @@ from app.view.task_interface.components.option_framework.option_form_widget impo
     OptionFormWidget,
 )
 from app.view.task_interface.components.option_widget import OptionWidget
+
+
+def _task(service: TaskService, key: str) -> TaskItem:
+    task = service.get_task(key)
+    assert task is not None, key
+    return task
 
 
 def _interface():
@@ -278,21 +284,21 @@ class TaskOptionUpgradeTests(unittest.TestCase):
             service.reload_interface(self.interface)
             save.assert_called_once()
         self.assertTrue(service.set_checked(self.configs.target, ["t1"], False))
-        self.assertEqual(["collect"], service.get_task("t1").unread_options)
+        self.assertEqual(["collect"], _task(service, "t1").unread_options)
         self.assertTrue(service.mark_options_read("t1", ["collect"]))
         self.assertFalse(service.mark_options_read("t1", ["collect"]))
         self.assertNotIn(
             "unread_options", self.configs.repo.load_config(self.config_id)["tasks"][3]
         )
         service = TaskService(self.configs, self.bus, self.interface)
-        self.assertEqual([], service.get_task("t1").unread_options)
-        self.assertEqual(["collect"], service.get_task("t2").unread_options)
+        self.assertEqual([], _task(service, "t1").unread_options)
+        self.assertEqual(["collect"], _task(service, "t2").unread_options)
         service.add_task("Daily")
         added = service.get_tasks()[-2]
         self.assertEqual([], added.unread_options)
         self.assertEqual({"value": "Yes"}, added.task_option["collect"])
         added.task_option["collect"]["value"] = "No"
-        self.assertEqual("Yes", service.get_task("t2").task_option["collect"]["value"])
+        self.assertEqual("Yes", _task(service, "t2").task_option["collect"]["value"])
 
     def test_filtered_options_wait_for_the_matching_resource(self):
         self.interface["task"][0]["option"].append("hidden")
@@ -309,7 +315,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         self.assertEqual(
             ["hidden"], self.configs.get_current_config().tasks[3].unread_options
         )
-        service.get_task(_RESOURCE_).task_option["resource"] = "Other"
+        _task(service, _RESOURCE_).task_option["resource"] = "Other"
         self.assertEqual(["hidden"], options.get_visible_unread_options("t1"))
 
     def test_unread_child_is_acknowledged_only_in_the_branch_that_added_it(self):
@@ -325,7 +331,8 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         self.assertTrue(service.mark_options_read("t1", ["extra"]))
         self.assertEqual([], options.get_visible_unread_options("t1"))
         service.on_config_changed(self.config_id)
-        task = service.get_task("t1")
+        task = _task(service, "t1")
+        assert task is not None
         self.assertEqual([["collect", "No", "extra"]], task.unread_option_paths)
         self.assertFalse(service.mark_options_read("t1", ["extra"]))
         task.task_option["collect"]["value"] = "No"
@@ -338,7 +345,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         old["task"][0].pop("option")
         service = TaskService(self.configs, self.bus, old)
         service.reload_interface(self.interface)
-        self.assertEqual(["collect"], service.get_task("t1").unread_options)
+        self.assertEqual(["collect"], _task(service, "t1").unread_options)
         other = ConfigItem(
             "Other",
             "other",
@@ -354,9 +361,11 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         interface["option"]["different"] = {"cases": [{"name": "v"}]}
         service.reload_interface(interface)
         self.assertEqual(
-            {"different": {"value": "v"}}, service.get_task("t3").task_option
+            {"different": {"value": "v"}}, _task(service, "t3").task_option
         )
-        original = self.configs.get_config(self.config_id).tasks[3]
+        config = self.configs.get_config(self.config_id)
+        assert config is not None
+        original = config.tasks[3]
         self.assertEqual({"collect": {"value": "Yes"}}, original.task_option)
 
     def test_dot_clears_only_after_user_opens_form(self):
@@ -369,11 +378,14 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         self.bus.options_loaded.connect(
             signals.options_loaded.emit, Qt.ConnectionType.QueuedConnection
         )
-        coordinator = SimpleNamespace(
+        coordinator = Mock(
+            spec=ServiceCoordinator,
             tasks=TaskFacade(service),
             options=OptionFacade(options),
             view_signals=signals,
-            runtime=SimpleNamespace(is_running=False, task_status=lambda _: None, events=RuntimeSignals()),
+            runtime=SimpleNamespace(
+                is_running=False, task_status=lambda _: None, events=RuntimeSignals()
+            ),
             interface_api=SimpleNamespace(data=self.interface),
         )
         rows = TaskDragListWidget(coordinator)
@@ -395,6 +407,7 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         wait_until(lambda: not rows._loading_tasks)
         row = rows._task_widgets["t1"]
         dot = row._new_options_dot
+        assert dot is not None
         self.assertTrue(dot.isVisible())
         self.assertIn("领取奖励", dot.toolTip())
         self.assertEqual(row.width(), dot.geometry().right() + 1)
@@ -407,5 +420,6 @@ class TaskOptionUpgradeTests(unittest.TestCase):
         self.assertEqual([], self.configs.get_current_config().tasks[3].unread_options)
         second = rows._task_widgets["t2"]
         QTest.mouseClick(second.name_label, Qt.MouseButton.LeftButton)
+        assert second._new_options_dot is not None
         self.assertTrue(second._new_options_dot.isVisible())
         wait_until(second._new_options_dot.isHidden)

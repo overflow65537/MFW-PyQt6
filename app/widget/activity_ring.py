@@ -59,9 +59,9 @@ class ActivityRing(IndeterminateProgressRing):
         self._spin(False)
         super().hideEvent(event)
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         if self._spinning:
-            return super().paintEvent(event)
+            return super().paintEvent(e)
         if self._active:
             with QPainter(self) as painter:
                 self._fallback.render(

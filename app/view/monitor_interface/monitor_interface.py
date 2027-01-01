@@ -626,7 +626,10 @@ class MonitorInterface(QWidget):
     def _on_preview_clicked(self, x: int, y: int) -> None:
         frame = self._display_frame
         coords = self._map_visual_click_to_device(x, y)
-        if coords and frame and frame.size == self._current_pil_image.size:
+        if (
+            coords and frame and self._current_pil_image is not None
+            and frame.size == self._current_pil_image.size
+        ):
             self.controls.click(frame, *coords)
 
     def _map_visual_click_to_device(self, x: int, y: int) -> tuple[int, int] | None:

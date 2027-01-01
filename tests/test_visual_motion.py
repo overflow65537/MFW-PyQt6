@@ -1,5 +1,7 @@
 """Motion is a view concern. Exercise it without configuration writes or a real device."""
 
+from unittest.mock import Mock
+
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QImage
@@ -36,7 +38,7 @@ def test_list_titles_fit_the_toolbar_without_cutting_off_glyphs(surface):
         BaseListToolBarWidget,
     )
 
-    bar = BaseListToolBarWidget(None, surface)
+    bar = BaseListToolBarWidget(Mock(), surface)
     label = bar.selection_title
     bar.selection_title_row.removeWidget(label)
 
@@ -385,6 +387,7 @@ def test_task_status_is_idempotent_and_offscreen_rings_pause(surface):
     item.update_status("running")
     QApplication.processEvents()
     ring = item._status_progress
+    assert ring is not None
     assert ring.isVisible() and ring._spinning
     item.update_status("running")
     assert item._status_progress is ring
@@ -401,6 +404,7 @@ def test_task_status_is_idempotent_and_offscreen_rings_pause(surface):
     surface.show()
     item.update_status("completed", animate=False)
     icon = item._status_icon
+    assert icon is not None
     assert icon._icon == FIF.ACCEPT and icon.emphasis.value == 0
     assert ring.isHidden() and not ring._active
     names = set()
@@ -502,5 +506,6 @@ def test_stack_entry_never_moves_or_blocks_the_target(surface):
     assert len(fired) == 20
     preferences().set_static(True)
     routes.open(second)
+    assert routes._arrival is not None
     assert routes._arrival.isHidden()
     assert stack.currentWidget() is second and second.y() == 0

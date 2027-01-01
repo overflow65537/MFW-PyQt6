@@ -47,11 +47,11 @@ class HttpClient:
     ) -> Iterator[requests.Response]:
         self.checkpoint()
         stream = stage == Stage.DOWNLOAD
-        proxies = None
+        proxies: dict[str, str] | None = None
         headers = {"Accept-Encoding": "identity"} if stream else {}
         if origin == Origin.GITHUB:
             if self.request.proxy:
-                proxies = dict.fromkeys(("http", "https"), self.request.proxy)
+                proxies = {"http": self.request.proxy, "https": self.request.proxy}
             if self.request.token and url.startswith("https://api.github.com/"):
                 headers["Authorization"] = f"token {self.request.token}"
         try:

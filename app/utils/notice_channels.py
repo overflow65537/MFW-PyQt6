@@ -33,6 +33,14 @@ class Code(IntEnum):
     SMTP_CONNECT_FAILED = 8
 
 
+def _text(values: Values, key: str) -> str:
+    # Only the SMTP SSL switch is a boolean.
+    value = values[key]
+    if not isinstance(value, str):
+        raise TypeError(f"Expected a text field for {key}")
+    return value
+
+
 def _truncate(text: str, limit: int) -> str:
     encoded = text.encode("utf-8")
     if len(encoded) <= limit:
@@ -57,7 +65,7 @@ def _status(accepted: bool) -> Code:
 
 def dingtalk(values: Values, message: NoticePayload) -> Code:
     params = {}
-    if secret := values["token"]:
+    if secret := _text(values, "token"):
         timestamp = str(round(time.time() * 1000))
         digest = hmac.digest(
             secret.encode(), f"{timestamp}\n{secret}".encode(), "sha256"
@@ -70,12 +78,13 @@ def dingtalk(values: Values, message: NoticePayload) -> Code:
             "text": _truncate(message.markdown_body, 19000),
         },
     }
-    return _status(_post_json(values["url"], body, params=params).get("errcode") == 0)
+    data = _post_json(_text(values, "url"), body, params=params)
+    return _status(data.get("errcode") == 0)
 
 
 def lark(values: Values, message: NoticePayload) -> Code:
     timestamp = str(round(time.time()))
-    key = f"{timestamp}\n{values['token']}".encode()
+    key = f"{timestamp}\n{_text(values, 'token')}".encode()
     digest = hmac.digest(key, b"", "sha256")
     body = {
         "timestamp": timestamp,
@@ -95,10 +104,10 @@ def lark(values: Values, message: NoticePayload) -> Code:
             ],
         },
     }
-    return _status(_post_json(values["url"], body).get("code") == 0)
+    return _status(_post_json(_text(values, "url"), body).get("code") == 0)
 
 
-def _mail(values: Values, message: NoticePayload):
+def _mail(user: str, receiver: str, message: NoticePayload):
     if message.image_bytes:
         image = encode_image_payload(message.image_bytes)
         mail = MIMEMultipart("related")
@@ -116,22 +125,22 @@ def _mail(values: Values, message: NoticePayload):
     else:
         mail = MIMEText(message.html_body, "html", "utf-8")
     mail["Subject"] = message.title
-    mail["From"] = values["user"]
-    mail["To"] = values["receiver"]
+    mail["From"] = user
+    mail["To"] = receiver
     return mail
 
 
 def smtp(values: Values, message: NoticePayload) -> Code:
-    mail = _mail(values, message)
+    user, receiver = _text(values, "user"), _text(values, "receiver")
+    host, port = _text(values, "host"), int(_text(values, "port"))
+    mail = _mail(user, receiver, message)
     connect = smtplib.SMTP_SSL if values["ssl"] else smtplib.SMTP
     logged_in = False
     try:
-        with connect(values["host"], int(values["port"]), timeout=TIMEOUT) as client:
-            client.login(values["user"], values["token"])
+        with connect(host, port, timeout=TIMEOUT) as client:
+            client.login(user, _text(values, "token"))
             logged_in = True
-            refused = client.sendmail(
-                values["user"], values["receiver"], mail.as_string()
-            )
+            refused = client.sendmail(user, receiver, mail.as_string())
             return _status(not refused)
     except TimeoutError:
         raise
@@ -156,7 +165,7 @@ def wxpusher(values: Values, message: NoticePayload) -> Code:
         "content": content,
         "summary": message.title,
         "contentType": 2,
-        "spt": values["token"],
+        "spt": _text(values, "token"),
     }
     data = _post_json(
         "https://wxpusher.zjiecode.com/api/send/message/simple-push", body
@@ -166,7 +175,7 @@ def wxpusher(values: Values, message: NoticePayload) -> Code:
 
 def qywx(values: Values, message: NoticePayload) -> Code:
     url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send"
-    params = {"key": values["token"]}
+    params = {"key": _text(values, "token")}
     body = {
         "msgtype": "markdown",
         "markdown": {"content": _truncate(message.markdown_body, 3900)},
@@ -195,13 +204,13 @@ def qywx(values: Values, message: NoticePayload) -> Code:
 
 def gotify(values: Values, message: NoticePayload) -> Code:
     response = requests.post(
-        values["url"],
+        _text(values, "url"),
         json={
             "title": message.title,
             "message": message.plain_text,
-            "priority": int(values["priority"]),
+            "priority": int(_text(values, "priority")),
         },
-        headers={"X-Gotify-Key": values["token"]},
+        headers={"X-Gotify-Key": _text(values, "token")},
         timeout=TIMEOUT,
     )
     return _status(response.status_code == 200)
@@ -212,7 +221,7 @@ def _bearer(token: str) -> dict:
 
 
 def webhook(values: Values, message: NoticePayload) -> Code:
-    headers = _bearer(values["token"])
+    headers = _bearer(_text(values, "token"))
     fields = {
         "title": message.title,
         "message": message.plain_text,
@@ -228,10 +237,10 @@ def webhook(values: Values, message: NoticePayload) -> Code:
             image_md5=image.md5,
             image_content_type=image.mime_type,
         )
-    response = requests.post(values["url"], json=body, headers=headers, timeout=TIMEOUT)
+    response = requests.post(_text(values, "url"), json=body, headers=headers, timeout=TIMEOUT)
     if image and response.status_code in {400, 413, 415, 422}:
         response = requests.post(
-            values["url"],
+            _text(values, "url"),
             data={**fields, "content": message.plain_text},
             files={"image": (image.filename, image.data, image.mime_type)},
             headers=headers,
@@ -255,12 +264,12 @@ def onebot(values: Values, message: NoticePayload) -> Code:
     if not segments:
         return Code.PARAM_EMPTY
 
-    target = values["target_type"]
+    target = _text(values, "target_type")
     key = "group_id" if target == "group" else "user_id"
     data = _post_json(
-        f"{values['url'].rstrip('/')}/send_{target}_msg",
-        {key: int(values["target_id"]), "message": segments},
-        headers=_bearer(values["token"]),
+        f"{_text(values, 'url').rstrip('/')}/send_{target}_msg",
+        {key: int(_text(values, "target_id")), "message": segments},
+        headers=_bearer(_text(values, "token")),
     )
     return _status(
         str(data.get("status")).lower() == "ok" and data.get("retcode") in (0, "0")

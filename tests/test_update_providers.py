@@ -72,6 +72,7 @@ def test_check_with_cdk_discards_links(
     )
     assert result.origin == Origin.MIRROR
     assert (result.version, result.release_note) == (version, "mirror")
+    assert result.cdk_status is not None
     assert result.cdk_status.state == CdkState.VALID
     assert result.cdk_status.expires == 2000000000
     assert len(http.calls) == 1
@@ -125,6 +126,7 @@ def test_rejected_cdk_survives_every_fallback(
     request, http = metadata
     http.replies.extend([response({"code": code, **fields}, 403), github_reply])
     result = check(request)
+    assert result.cdk_status is not None
     assert result.cdk_status.state == state
     assert (
         result.cdk_status.rid,
@@ -167,6 +169,7 @@ def test_bad_metadata_is_not_a_cdk_rejection(metadata, bad, caplog):
     http.replies.extend([bad, github("v3")])
     result = check(request)
     assert result.version == "v3"
+    assert result.cdk_status is not None
     assert result.cdk_status.state == CdkState.UNKNOWN
     assert len(result.failures) == 1
     assert "secret" not in repr(result) + caplog.text
@@ -178,6 +181,7 @@ def test_without_key_still_checks_mirror(metadata, unreadable):
     http.replies.append(mirror())
     result = check(replace(request, cdk="", cdk_unreadable=unreadable))
     assert result.outcome == UpdateOutcome.AVAILABLE
+    assert result.cdk_status is not None
     assert result.cdk_status.state == (
         CdkState.UNREADABLE if unreadable else CdkState.UNSET
     )
@@ -192,6 +196,7 @@ def test_no_repository_only_fails_when_needed(metadata):
     assert check(request).outcome == UpdateOutcome.AVAILABLE
     failed = check(request)
     assert failed.outcome == UpdateOutcome.FAILED
+    assert failed.cdk_status is not None
     assert failed.cdk_status.state == CdkState.MISMATCH
     assert failed.failures[-1].problem == Problem.NO_REPOSITORY
     result = check(replace(request, query=replace(request.query, force_github=True)))
@@ -216,8 +221,10 @@ def test_github_rejection_is_terminal(metadata, reply):
 def test_previous_cdk_rejection_does_not_prevent_another_attempt(metadata):
     request, http = metadata
     http.replies.extend([mirror(code=7003), github(), mirror(content=package())])
-    assert check(request).cdk_status.state == CdkState.QUOTA
-    assert check(request).cdk_status.state == CdkState.VALID
+    first = check(request).cdk_status
+    assert first is not None and first.state == CdkState.QUOTA
+    second = check(request).cdk_status
+    assert second is not None and second.state == CdkState.VALID
     assert http.calls[0][2]["cdk"] == http.calls[2][2]["cdk"]
 
 

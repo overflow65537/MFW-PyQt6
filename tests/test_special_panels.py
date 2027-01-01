@@ -25,19 +25,19 @@ def test_post_actions_are_exclusive_and_failed_text_never_leaks(editor):
     ) as save:
         panel = PostActionPanel(c.options, c.configs, state)
         save.assert_not_called()
-        panel.actions["run_other"].setChecked(True)
+        panel.action_boxes["run_other"].setChecked(True)
         save.assert_called_once()
         assert panel.configs.isEnabled()
-        panel.actions["shutdown"].setChecked(True)
-        assert not panel.actions["run_other"].isChecked()
+        panel.action_boxes["shutdown"].setChecked(True)
+        assert not panel.action_boxes["run_other"].isChecked()
         assert not panel.configs.isEnabled()
-        panel.actions["run_program"].setChecked(True)
+        panel.action_boxes["run_program"].setChecked(True)
         save.return_value = False
         panel.program_args.setText("draft")
-        panel.actions["none"].setChecked(True)
-        assert not panel.actions["none"].isChecked()
-        assert panel.actions["run_program"].isChecked()
-    panel.actions["always_run"].setChecked(True)
+        panel.action_boxes["none"].setChecked(True)
+        assert not panel.action_boxes["none"].isChecked()
+        assert panel.action_boxes["run_program"].isChecked()
+    panel.action_boxes["always_run"].setChecked(True)
     saved = c.options.get_options()["post_action"]
     assert saved["always_run"] and saved["shutdown"]
     assert not saved["program_args"] and not saved["target_config"]
@@ -45,7 +45,7 @@ def test_post_actions_are_exclusive_and_failed_text_never_leaks(editor):
     assert c.options.get_options()["post_action"]["program_args"] == "draft"
     assert c.select_config("B")
     assert select(c, POST_ACTION)
-    panel.actions["run_program"].setChecked(False)
+    panel.action_boxes["run_program"].setChecked(False)
     assert c.options.get_options() == {}
     panel.deleteLater()
 

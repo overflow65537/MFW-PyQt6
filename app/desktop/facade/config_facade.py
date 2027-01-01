@@ -85,7 +85,7 @@ class ConfigFacade:
 
         config = self._service.get_config(config_id)
         path = self._interface_path(config.bundle) if config and config.bundle else None
-        if not path:
+        if config is None or not path:
             raise ValueError("Missing configuration or resource")
         # Sharing may target an inactive bundle. A missing import could hide a password flag.
         document = InterfaceDocument(path, strict_imports=True)

@@ -454,6 +454,7 @@ class OptionWidget(QWidget):
         if (
             task_id
             and self._rendering is not None
+            and self._opened_target is not None
             and self._opened_target == self._rendering
             and self.forms.current(self._rendering)
             and task_id == self._displayed_task_id

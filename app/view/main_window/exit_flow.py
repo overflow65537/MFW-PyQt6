@@ -42,7 +42,10 @@ class ShutdownOverlay(QWidget):
         self._cursor = False
 
     def begin(self):
-        self.setGeometry(self.parentWidget().rect())
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.setGeometry(parent.rect())
         self.retry.hide()
         self.detail.setText(self.tr("Please wait..."))
         self.raise_()

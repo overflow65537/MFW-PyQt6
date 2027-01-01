@@ -154,4 +154,4 @@ def test_frozen_settings_and_unreadable_credential(target, monkeypatch, mode, sc
         replace(request, cdk="secret", token="secret", proxy="secret")
     )
     with pytest.raises(FrozenInstanceError):
-        request.query.rid = "other"
+        setattr(request.query, "rid", "other")

@@ -73,7 +73,10 @@ class OptionFormWidget(QWidget):
         self.option_items.clear()
         self.form_structure = {}
         while self.main_layout.count():
-            item = self.main_layout.takeAt(0).widget()
+            row = self.main_layout.takeAt(0)
+            if row is None:
+                break
+            item = row.widget()
             if item is not None:
                 item.hide()
                 item.deleteLater()

@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import time
-from contextlib import nullcontext
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from enum import StrEnum
 
 from mfw_cli import StartupOptions
@@ -100,7 +101,7 @@ async def recover_instance(
     owner,
     action: ExistingInstanceAction,
     *,
-    closing=nullcontext,
+    closing: Callable[[], AbstractContextManager] = nullcontext,
     timeout: float = 10.0,
     clock=time.monotonic,
     sleep=asyncio.sleep,

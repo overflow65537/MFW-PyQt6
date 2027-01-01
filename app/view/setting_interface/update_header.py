@@ -44,6 +44,7 @@ from app.widget.visual import (
     alpha,
     paint_panel,
     paint_title,
+    set_text_color,
 )
 
 _CONTACT_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s，,]+")
@@ -64,7 +65,7 @@ class _DetailButton(TransparentPushButton):
     def _postInit(self):
         self.feedback = ButtonFeedback(self)
 
-    def paintEvent(self, event):
+    def paintEvent(self, e):
         emphasis = self.feedback.value if self.isEnabled() else 0.0
         keyboard_focus = self.hasFocus() and self.window().testAttribute(
             Qt.WidgetAttribute.WA_KeyboardFocusChange
@@ -77,7 +78,7 @@ class _DetailButton(TransparentPushButton):
                 painter.setPen(QPen(ink, 1.5) if keyboard_focus else Qt.PenStyle.NoPen)
                 painter.setBrush(alpha(ink, 0.04 * emphasis))
                 painter.drawRoundedRect(rect, 5, 5)
-        super().paintEvent(event)
+        super().paintEvent(e)
 
 
 class UpdateHeader(QFrame):
@@ -180,7 +181,7 @@ class UpdateHeader(QFrame):
         )
         self.resource_name_label.setToolTip(title_text)
         self.contact_label = BodyLabel("", self)
-        self.contact_label.setTextColor(*SECONDARY)
+        set_text_color(self.contact_label, SECONDARY)
         self.contact_label.setWordWrap(True)
         info_column.addWidget(self.resource_name_label)
         info_column.addWidget(self.contact_label)
@@ -189,7 +190,7 @@ class UpdateHeader(QFrame):
 
         # 版本信息统一放到一行里展示：当前版本 / 最新版本 / UI版本 / MaaFW版本
         self.version_label = BodyLabel("", self)
-        self.version_label.setTextColor(*SECONDARY)
+        set_text_color(self.version_label, SECONDARY)
 
         version_layout = QHBoxLayout()
         version_layout.setSpacing(12)
@@ -231,7 +232,7 @@ class UpdateHeader(QFrame):
         )
         self.progress_bar.setVisible(True)
         self.progress_info_label = BodyLabel("", self)
-        self.progress_info_label.setTextColor(*SECONDARY)
+        set_text_color(self.progress_info_label, SECONDARY)
         self.progress_info_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -273,7 +274,7 @@ class UpdateHeader(QFrame):
         header_layout.addLayout(detail_row)
 
         self.description_label = BodyLabel("", self)
-        self.description_label.setTextColor(*SECONDARY)
+        set_text_color(self.description_label, SECONDARY)
         self.description_label.setWordWrap(True)
         header_layout.addWidget(self.description_label)
 

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.common.constants import _CONTROLLER_
 from app.core.item import TaskItem
-from controller_case import controller_coordinator
+from controller_case import ControllerWidgetCase
 from pathlib import Path
 from app.core.device.connection import Connector
 from app.core.plan import DeviceSpec
@@ -24,11 +24,7 @@ WIN32 = "Win32-Window"
 ANDROID = "Android"
 
 
-class ControllerWaitTimePersistenceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
+class ControllerWaitTimePersistenceTests(ControllerWidgetCase):
     def _build_widget(self, task_option: dict):
         interface = {
             "controller": [
@@ -57,11 +53,7 @@ class ControllerWaitTimePersistenceTests(unittest.TestCase):
             is_checked=True,
             task_option=task_option,
         )
-        coordinator = controller_coordinator(task, interface)
-        widget = ControllerSettingWidget(coordinator)
-        widget.create_settings()
-        self.app.processEvents()
-        return widget, task
+        return self.controller_widget(task, interface), task
 
     def _select_controller(self, widget: ControllerSettingWidget, name: str):
         combo = widget.resource_setting_widgets["ctrl_combo"]
