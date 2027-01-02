@@ -368,6 +368,8 @@ class Config(QConfig):
 cfg = Config()
 cfg.themeMode.value = Theme.AUTO
 qconfig.load("config/config.json", cfg)
+# Fluent forwards themeChanged on load, but emits themeColorChanged only on cfg.
+cfg.themeColorChanged.connect(qconfig.themeColorChanged)
 # Fluent setting cards call the library singleton directly. Use the same locked
 # merge as cfg.set() so a preferences edit cannot discard a Core confirmation.
 qconfig.save = cfg.save

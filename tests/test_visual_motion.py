@@ -75,6 +75,27 @@ def test_text_and_accent_contrast(dark):
         assert contrast(ink.darker(107), foreground) >= 4.5
 
 
+def test_task_and_config_selection_follow_theme_color(editor, surface):
+    from qfluentwidgets import setThemeColor
+
+    from app.common.config import cfg
+    from app.view.task_interface.components import list_widget as lists
+    from app.widget.visual import accent
+
+    services, _, _ = editor
+    tasks = lists.TaskDragListWidget(services, surface)
+    configs = lists.ConfigListWidget(services, surface)
+    original = cfg.get(cfg.themeColor)
+    try:
+        for color in ("#fff72f", "#009faa"):
+            setThemeColor(QColor(color), save=False)
+            for view in (tasks, configs):
+                assert view.delegate.lightCheckedColor == accent()
+                assert view.delegate.darkCheckedColor == accent()
+    finally:
+        setThemeColor(original, save=False)
+
+
 def test_reverse_hide_and_static_settle_without_moving(surface):
     original = surface.geometry()
     transition = Transition(surface)
