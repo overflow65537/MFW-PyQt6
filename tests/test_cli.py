@@ -148,6 +148,21 @@ def test_noninteractive_wait_ignores_post_actions_and_reports_only_notification_
     assert [t["task_id"] for t in one[-1]["tasks"]] == ["N"]
 
 
+def test_single_unavailable_task_skips_pretasks_and_other_tasks(tmp_path, env):
+    write_case(
+        tmp_path,
+        tasks=[TaskItem("Removed", "old", True, {}), wait(0)],
+        interface={"pretask": [{"exec": "must-not-run"}]},
+    )
+    events = cli(tmp_path, env, "run", "--config", "A", "--task", "old")
+    result = events[-1]
+    assert result["outcome"] == "skipped" and not result["started"]
+    assert [(t["task_id"], t["outcome"], t["code"]) for t in result["tasks"]] == [
+        ("old", "skipped", "INVALID_TASK")
+    ]
+    assert not any(e.get("kind") in {"pretask", "task_started", "error"} for e in events)
+
+
 def test_headless_needs_confirmation_and_invalid_configuration_are_distinct(
     tmp_path, env
 ):

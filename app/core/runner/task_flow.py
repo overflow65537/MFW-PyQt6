@@ -12,7 +12,7 @@ import time
 from app.core.builtin_task_loader import BuiltinTaskContext
 from app.core.device.targets import window_owner
 from app.core.model import CoreError, Outcome, Phase, TaskResult
-from app.core.plan import ExecutionPlan, PreparedTask
+from app.core.plan import ExecutionPlan, PreparedTask, SkippedTask
 from app.core.run_rule import (
     CODE_DISABLED,
     CODE_INVALID_RULE,
@@ -42,13 +42,20 @@ class TaskFlowRunner:
         self.cancel = run.cancel
 
     async def execute(self):
-        run = self.run
         for code in self.plan.warnings:
             self.emit("warning", code=code)
         tasks = self.plan.tasks
-        if not tasks:
+        if tasks:
+            await self._start(tasks)
+        else:
             self.emit("warning", code="NO_TASKS")
-            return
+        for item in self.plan.steps:
+            self.cancel.check()
+            await self._execute_one(item)
+            self.cancel.check()
+
+    async def _start(self, tasks: tuple[PreparedTask, ...]):
+        run = self.run
         spec = self.plan.device
         native_tasks = any(not t.task.is_builtin_task() for t in tasks)
         if native_tasks:
@@ -57,8 +64,8 @@ class TaskFlowRunner:
         run.started = True
         self.emit(
             "run_started",
-            count=len(tasks),
-            task_ids=[item.task.item_id for item in tasks],
+            count=len(self.plan.steps),
+            task_ids=[item.task.item_id for item in self.plan.steps],
             single=bool(run.mode.task_id),
             name=self.inputs.config.name,
             bundle=self.plan.bundle_name,
@@ -77,10 +84,6 @@ class TaskFlowRunner:
             await self._start_device()
         self.cancel.check()
         run.transition(Phase.RUNNING)
-        for item in tasks:
-            self.cancel.check()
-            await self._execute_one(item)
-            self.cancel.check()
 
     async def _load(self):
         spec = self.plan.device
@@ -218,7 +221,7 @@ class TaskFlowRunner:
         )
         return not decision.allow
 
-    async def _execute_one(self, item: PreparedTask):
+    async def _execute_one(self, item: PreparedTask | SkippedTask):
         run, task = self.run, item.task
         start = time.monotonic()
         run.status = replace(run.status, task_id=task.item_id, task_started_at=start)
@@ -227,7 +230,9 @@ class TaskFlowRunner:
         native = None
         code = ""
         try:
-            if self._skip(item):
+            if isinstance(item, SkippedTask):
+                outcome, code = Outcome.SKIPPED, item.code
+            elif self._skip(item):
                 outcome = Outcome.SKIPPED
                 code = "RULE_SKIPPED"
             else:
@@ -274,6 +279,7 @@ class TaskFlowRunner:
         run.status = replace(run.status, task_id=None, task_started_at=None)
         if (
             outcome == Outcome.SUCCEEDED
+            and isinstance(item, PreparedTask)
             and not run.mode.task_id
             and item.rule.get("enabled")
         ):

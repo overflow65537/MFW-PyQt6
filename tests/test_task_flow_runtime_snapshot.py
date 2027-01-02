@@ -127,6 +127,67 @@ class TaskFlowRuntimeSnapshotTests(CoreCase):
                     self.assertFalse(options["_speedrun_config"]["enabled"])
                     self.assertEqual(1, len(options["_run_rule_state"]["successes"]))
 
+    async def test_invalid_task_definitions_are_skipped_in_queue_order(self):
+        self.write(
+            [
+                TaskItem("Daily", "first", True, {}),
+                TaskItem("Removed", "old", True, {}),
+                TaskItem("Duplicate", "dup", True, {}),
+                TaskItem("NoEntry", "empty", True, {}),
+                TaskItem("Daily", "last", True, {}),
+            ],
+            interface={
+                "task": [
+                    {"name": "Daily", "entry": "Entry"},
+                    {"name": "Duplicate", "entry": "A"},
+                    {"name": "Duplicate", "entry": "B"},
+                    {"name": "NoEntry"},
+                ]
+            },
+        )
+        result = await self.core.run()
+        self.assertEqual(Outcome.SUCCEEDED, result.outcome)
+        self.assertEqual(
+            [
+                ("first", Outcome.SUCCEEDED, ""),
+                ("old", Outcome.SKIPPED, "INVALID_TASK"),
+                ("dup", Outcome.SKIPPED, "INVALID_TASK"),
+                ("empty", Outcome.SKIPPED, "MISSING_ENTRY"),
+                ("last", Outcome.SUCCEEDED, ""),
+            ],
+            [(t.task_id, t.outcome, t.code) for t in result.tasks],
+        )
+        self.assertEqual(
+            ["Entry", "Entry"], [d["entry"] for d in self.data("task_started")]
+        )
+        self.assertFalse(self.data("error"))
+
+    async def test_invalid_option_after_stale_task_still_blocks_the_whole_run(self):
+        self.write(
+            [
+                TaskItem("Daily", "first", True, {}),
+                TaskItem("Removed", "old", True, {}),
+                TaskItem("Flags", "last", True, {"flags": {"value": []}}),
+            ],
+            interface={
+                "task": [
+                    {"name": "Daily", "entry": "Daily"},
+                    {"name": "Flags", "entry": "Flags", "option": ["flags"]},
+                ],
+                "option": {
+                    "flags": {
+                        "type": "checkbox", "min_count": 1, "cases": [{"name": "x"}]
+                    }
+                },
+            },
+        )
+        result = await self.core.run()
+        self.assertEqual("INVALID_OPTION", result.code)
+        self.assertIn("flags", result.detail)
+        self.assertFalse(result.started)
+        self.assertFalse(result.tasks)
+        self.native.run_task.assert_not_called()
+
     async def test_checkbox_limits_apply_only_to_active_branch_and_scope(self):
         interface = {
             "task": [{"name": "Daily", "entry": "Entry", "option": ["parent"]}],

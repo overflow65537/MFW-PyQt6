@@ -37,6 +37,12 @@ class PreparedTask:
 
 
 @dataclass(frozen=True, slots=True)
+class SkippedTask:
+    task: TaskItem = field(repr=False)
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
 class PreTask:
     index: int
     executable: str
@@ -59,16 +65,19 @@ class ExecutionPlan:
     mode: RunMode
     device: DeviceSpec
     pretasks: tuple[PreTask, ...]
-    tasks: tuple[PreparedTask, ...]
+    steps: tuple[PreparedTask | SkippedTask, ...]
     agents: tuple[dict, ...] = field(repr=False)
     warnings: tuple[str, ...] = ()
 
+    @property
+    def tasks(self) -> tuple[PreparedTask, ...]:
+        """Only runnable tasks participate in previews and resource setup."""
+        return tuple(step for step in self.steps if isinstance(step, PreparedTask))
 
-def _definition(interface: dict, kind: str, name: str) -> dict:
+
+def _definition(interface: dict, kind: str, name: str) -> dict | None:
     matches = [d for d in interface.get(kind, []) if d.get("name") == name]
-    if len(matches) != 1:
-        raise CoreError(f"INVALID_{kind.upper()}", name, name=name)
-    return matches[0]
+    return matches[0] if len(matches) == 1 else None
 
 
 def resolve_device(config: ConfigItem, interface: dict, bundle: Path) -> DeviceSpec:
@@ -78,7 +87,11 @@ def resolve_device(config: ConfigItem, interface: dict, bundle: Path) -> DeviceS
     name = selection_name(settings.get("controller_type"))
     selected = selection_name(base.get(_RESOURCE_, {}).get("resource"))
     definition = _definition(interface, "controller", name)
+    if definition is None:
+        raise CoreError("INVALID_CONTROLLER", name, name=name)
     resource = _definition(interface, "resource", selected)
+    if resource is None:
+        raise CoreError("INVALID_RESOURCE", selected, name=selected)
     if not is_applicable(resource, name, selected):
         raise CoreError(
             "INCOMPATIBLE_CONTROLLER", name, controller=name, resource=selected
@@ -138,14 +151,16 @@ def _base_override(
 
 def compile_task(
     task: TaskItem, resolver: OptionResolver, defaults: dict, keymap: str | None
-) -> PreparedTask:
+) -> PreparedTask | SkippedTask:
     """One implementation for both preview and execution, including nested options."""
     if task.is_builtin_task():
         return PreparedTask(task, "", {}, task.task_option, {})
     definition = _definition(resolver.interface, "task", task.name)
+    if definition is None:
+        return SkippedTask(task, "INVALID_TASK")
     entry = definition.get("entry")
-    if not entry:
-        raise CoreError("MISSING_ENTRY", task.name)
+    if not isinstance(entry, str) or not entry.strip():
+        return SkippedTask(task, "MISSING_ENTRY")
     options = resolver.resolve(definition.get("option"), task.task_option)
     _check(options, resolver.interface)
     merged = deepcopy(defaults)
@@ -156,7 +171,7 @@ def compile_task(
     saved = task.task_option.get("_speedrun_config")
     rule = rule_config(definition.get("speedrun"), saved)
     migrate_task_state(task.task_option, saved)
-    return PreparedTask(task, str(entry), merged, options, rule)
+    return PreparedTask(task, entry, merged, options, rule)
 
 
 def _pretasks(resolver: OptionResolver, saved: dict):

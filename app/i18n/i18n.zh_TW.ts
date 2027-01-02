@@ -6731,6 +6731,18 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <translation>依執行規則略過</translation>
         </message>
         <message>
+            <source>Skipped because the task definition is missing or duplicated</source>
+            <translation>PI 中找不到此任務或有同名定義，已略過</translation>
+        </message>
+        <message>
+            <source>Skipped because the task has no valid entry</source>
+            <translation>任務缺少有效入口，已略過</translation>
+        </message>
+        <message>
+            <source>Check the option value against the interface definition</source>
+            <translation>選項值不符合 PI 定義，請檢查並修正</translation>
+        </message>
+        <message>
             <source>Task cancelled</source>
             <translation>任務已取消</translation>
         </message>

@@ -281,13 +281,24 @@ class RuntimeContext(QObject):
                 event.task_id,
                 "completed" if outcome == Outcome.SUCCEEDED else outcome.value,
             )
-            level = "ERROR" if outcome == Outcome.FAILED else "INFO"
-            text = {
-                Outcome.FAILED: tr("Task Failed"),
-                Outcome.CANCELLED: tr("Task cancelled"),
-                Outcome.SKIPPED: tr("Skipped by run rule"),
-                Outcome.SUCCEEDED: tr("Task Completed"),
-            }[outcome]
+            if outcome == Outcome.SKIPPED:
+                level, text = {
+                    "INVALID_TASK": (
+                        "ERROR",
+                        tr("Skipped because the task definition is missing or duplicated"),
+                    ),
+                    "MISSING_ENTRY": (
+                        "ERROR",
+                        tr("Skipped because the task has no valid entry"),
+                    ),
+                }.get(data.get("code", ""), ("INFO", tr("Skipped by run rule")))
+            else:
+                level = "ERROR" if outcome == Outcome.FAILED else "INFO"
+                text = {
+                    Outcome.FAILED: tr("Task Failed"),
+                    Outcome.CANCELLED: tr("Task cancelled"),
+                    Outcome.SUCCEEDED: tr("Task Completed"),
+                }[outcome]
             self._log(level, f"{data['name']} · {text}")
             self.current_task = self.current_task_name = None
         elif event.kind == "native":
@@ -351,6 +362,7 @@ class RuntimeContext(QObject):
                 "Resource hash differs from the declared value"
             ),
             "NO_TASKS": tr("No tasks to run"),
+            "INVALID_OPTION": tr("Check the option value against the interface definition"),
             "SCREENSHOT_UNAVAILABLE": tr(
                 "No screenshot available for this notification"
             ),

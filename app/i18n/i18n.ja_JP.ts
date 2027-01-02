@@ -6731,6 +6731,18 @@ You can copy the detailed stack trace below and report it to the developer.</sou
             <translation>実行ルールによりスキップ</translation>
         </message>
         <message>
+            <source>Skipped because the task definition is missing or duplicated</source>
+            <translation>PI にタスクの定義がないか、同名の定義が複数あるためスキップしました</translation>
+        </message>
+        <message>
+            <source>Skipped because the task has no valid entry</source>
+            <translation>タスクに有効なエントリがないためスキップしました</translation>
+        </message>
+        <message>
+            <source>Check the option value against the interface definition</source>
+            <translation>オプションの値が PI の定義に合っていません。設定を確認してください</translation>
+        </message>
+        <message>
             <source>Task cancelled</source>
             <translation>タスクをキャンセルしました</translation>
         </message>

@@ -503,6 +503,24 @@ class RuntimePreviewTests(DesktopCase):
                 self.assertEqual(["W"], [t.task_id for t in result.tasks])
         self.native.load_resource.assert_not_called()
 
+    async def test_stale_task_logs_its_reason_without_a_device_for_builtins(self):
+        from test_cli import wait
+
+        from app.core.item import TaskItem
+
+        self.write([TaskItem("Removed", "old", True, {}), wait(0)])
+        with patch("app.desktop.preflight.check_resource_pipeline") as check:
+            self.assertTrue(await self.manager.start("A"))
+            result = await self.drain(self.a)
+        self.assertEqual(Outcome.SUCCEEDED, result.outcome)
+        check.assert_not_called()
+        self.native.load_resource.assert_not_called()
+        self.native.connect_custom_controller.assert_not_called()
+        errors = [e.text for e in self.a.logs.entries if e.level == "ERROR"]
+        self.assertEqual(1, len(errors))
+        self.assertIn("Removed", errors[0])
+        self.assertNotIn("Skipped by run rule", errors[0])
+
     async def test_manual_and_background_logs_stay_with_their_run(self):
         self.trust_both()
         self.a.logs.append("INFO", "old")
